@@ -8,17 +8,18 @@ pub mod window_coordinator;
 
 use config::secrets;
 use config::settings::{AppSettings, WhisperModelId, load_settings, save_settings};
-use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput};
+use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput, read_dropped_text_file};
 use platform::traits::{CaptureRect, KeyTyper, StealthStatus, TyperOptions};
 use serde::Serialize;
 use skills::loader::save_custom_skill;
 use skills::profile::{CandidateProfile, load_profile, save_profile};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use stt::vad::SILERO_VAD_MODEL_URL;
 use stt::whisper::{ModelDownloadProgress, WhisperModelSpec, download_file_atomic};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing::{info, warn};
 use window_coordinator::{HudVisibilitySnapshot, WindowCoordinator};
@@ -202,6 +203,11 @@ fn set_input_focus_unlock(
 }
 
 #[tauri::command]
+fn begin_window_drag(window: WebviewWindow, state: State<AppState>) -> Result<(), String> {
+    state.coordinator.begin_window_drag(&window)
+}
+
+#[tauri::command]
 fn complete_onboarding(
     app: AppHandle,
     state: State<AppState>,
@@ -243,6 +249,60 @@ fn clear_session_history(state: State<AppState>) {
     state.pipeline.clear_history();
 }
 
+struct StreamDispatchRequest {
+    request_id: String,
+    preview_prompt: String,
+    prompt: String,
+    source: String,
+    ocr_elapsed_ms: Option<u64>,
+    image_jpeg: Option<Vec<u8>>,
+}
+
+async fn dispatch_answer_prompt(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    req: StreamDispatchRequest,
+) -> Result<(), String> {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let profile = state
+        .profile
+        .lock()
+        .map_err(|_| "profile lock poisoned".to_string())?
+        .clone();
+
+    state
+        .coordinator
+        .open_answer_deck(app, settings.window_gap_px)?;
+    let mut init_payload = serde_json::json!({
+        "requestId": req.request_id,
+        "prompt": req.preview_prompt,
+        "source": req.source,
+        "skillId": settings.active_skill,
+    });
+    if let Some(ms) = req.ocr_elapsed_ms {
+        init_payload["ocrElapsedMs"] = serde_json::json!(ms);
+    }
+    let _ = app.emit_to("answer", "hud:answer-init", init_payload);
+
+    let _ = state
+        .pipeline
+        .run_prompt_with_stream(
+            app,
+            &settings,
+            &profile,
+            PromptRunInput {
+                request_id: req.request_id,
+                prompt: req.prompt,
+                image_jpeg: req.image_jpeg,
+            },
+            |delta| {
+                let _ = app.emit_to("answer", "hud:answer-delta", &delta);
+            },
+        )
+        .await?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn capture_and_solve(
     app: AppHandle,
@@ -256,11 +316,6 @@ async fn capture_and_solve(
         .settings
         .lock()
         .map_err(|_| "settings lock poisoned".to_string())?
-        .clone();
-    let profile = state
-        .profile
-        .lock()
-        .map_err(|_| "profile lock poisoned".to_string())?
         .clone();
     let scale = app
         .get_webview_window("pill")
@@ -279,43 +334,28 @@ async fn capture_and_solve(
         return Ok(summary);
     }
 
-    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let final_prompt = match custom_prompt.filter(|p| !p.trim().is_empty()) {
         Some(custom) => format!("{custom}\n\n{base_prompt}"),
         None => base_prompt,
     };
 
-    state
-        .coordinator
-        .open_answer_deck(&app, settings.window_gap_px)?;
-    let _ = app.emit_to(
-        "answer",
-        "hud:answer-init",
-        serde_json::json!({
-            "requestId": request_id,
-            "prompt": summary.ocr_preview,
-            "source": if rect.is_some() { "snip" } else { "screen" },
-            "skillId": settings.active_skill,
-            "ocrElapsedMs": summary.ocr_elapsed_ms,
-        }),
-    );
-
-    let _ = state
-        .pipeline
-        .run_prompt_with_stream(
-            &app,
-            &settings,
-            &profile,
-            PromptRunInput {
-                request_id,
-                prompt: final_prompt,
-                image_jpeg: jpeg,
+    dispatch_answer_prompt(
+        &app,
+        &state,
+        StreamDispatchRequest {
+            request_id,
+            preview_prompt: summary.ocr_preview.clone(),
+            prompt: final_prompt,
+            source: if rect.is_some() {
+                "snip".to_string()
+            } else {
+                "screen".to_string()
             },
-            |delta| {
-                let _ = app.emit_to("answer", "hud:answer-delta", &delta);
-            },
-        )
-        .await?;
+            ocr_elapsed_ms: summary.ocr_elapsed_ms,
+            image_jpeg: jpeg,
+        },
+    )
+    .await?;
 
     Ok(summary)
 }
@@ -328,44 +368,55 @@ async fn ask_ai_prompt(
     prompt: String,
     source: Option<String>,
 ) -> Result<(), String> {
+    dispatch_answer_prompt(
+        &app,
+        &state,
+        StreamDispatchRequest {
+            request_id,
+            preview_prompt: prompt.clone(),
+            prompt,
+            source: source.unwrap_or_else(|| "chat".to_string()),
+            ocr_elapsed_ms: None,
+            image_jpeg: None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn solve_dropped_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    path: String,
+) -> Result<(), String> {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
-    let profile = state
-        .profile
-        .lock()
-        .map_err(|_| "profile lock poisoned".to_string())?
-        .clone();
+    let pipeline = Arc::clone(&state.pipeline);
+    let drop_path = PathBuf::from(path);
+    let prepared = tokio::task::spawn_blocking(move || {
+        pipeline.prepare_dropped_file_for_solve(&drop_path, &settings)
+    })
+    .await
+    .map_err(|e| format!("drop worker panicked: {e}"))??;
 
-    state
-        .coordinator
-        .open_answer_deck(&app, settings.window_gap_px)?;
-    let _ = app.emit_to(
-        "answer",
-        "hud:answer-init",
-        serde_json::json!({
-            "requestId": request_id,
-            "prompt": prompt,
-            "source": source.unwrap_or_else(|| "chat".to_string()),
-            "skillId": settings.active_skill,
-        }),
-    );
+    dispatch_answer_prompt(
+        &app,
+        &state,
+        StreamDispatchRequest {
+            request_id,
+            preview_prompt: prepared.preview,
+            prompt: prepared.prompt,
+            source: "screen".to_string(),
+            ocr_elapsed_ms: prepared.ocr_elapsed_ms,
+            image_jpeg: prepared.image_jpeg,
+        },
+    )
+    .await
+}
 
-    let _ = state
-        .pipeline
-        .run_prompt_with_stream(
-            &app,
-            &settings,
-            &profile,
-            PromptRunInput {
-                request_id,
-                prompt,
-                image_jpeg: None,
-            },
-            |delta| {
-                let _ = app.emit_to("answer", "hud:answer-delta", &delta);
-            },
-        )
-        .await?;
-    Ok(())
+#[tauri::command]
+fn read_dropped_text(path: String) -> Result<String, String> {
+    read_dropped_text_file(&PathBuf::from(path))
 }
 
 #[tauri::command]
@@ -598,12 +649,15 @@ pub fn run() {
             close_snipper,
             toggle_settings_window,
             set_input_focus_unlock,
+            begin_window_drag,
             complete_onboarding,
             start_listening,
             stop_listening,
             clear_session_history,
             capture_and_solve,
             ask_ai_prompt,
+            solve_dropped_file,
+            read_dropped_text,
             list_whisper_models,
             download_whisper_model,
             get_candidate_profile,
