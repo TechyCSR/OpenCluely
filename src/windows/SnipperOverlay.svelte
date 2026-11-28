@@ -60,7 +60,13 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeyDown} />
+<svelte:window
+  onkeydown={handleKeyDown}
+  onblur={() => {
+    dragging = false;
+    onCancel();
+  }}
+/>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
