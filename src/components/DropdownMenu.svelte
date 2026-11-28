@@ -33,7 +33,7 @@
   }
 </script>
 
-<div class="relative inline-block text-left" data-no-drag>
+<div class="relative inline-block text-left" data-no-drag data-tauri-drag-region="false">
   <button
     type="button"
     onclick={() => setOpen(!open)}
