@@ -1,19 +1,44 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ArrowRight, CheckCircle2, Cpu, GripHorizontal, Mic, Shield } from 'lucide-svelte';
+  import { ArrowRight, Check, CheckCircle2, Cpu, GripHorizontal, KeyRound, Mic, Shield } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import type { AppSettings, StealthStatus } from '../lib/types';
 
   interface Props {
     settings: AppSettings;
     stealth: StealthStatus;
+    apiKeysConfigured?: Record<string, boolean>;
+    onSaveKey?: (provider: string, key: string) => void;
     onFinish: (next: AppSettings) => void;
   }
 
-  let { settings, stealth, onFinish }: Props = $props();
+  let {
+    settings,
+    stealth,
+    apiKeysConfigured = {},
+    onSaveKey,
+    onFinish,
+  }: Props = $props();
 
   let step = $state(1);
   let draft = $state<AppSettings>(untrack(() => structuredClone(settings)));
+  let apiKeyDraft = $state('');
+  let keySavedNotice = $state<string | null>(null);
+
+  const activeProvider = $derived(
+    draft.routes.find((r) => r.enabled)?.provider ?? 'gemini'
+  );
+
+  function saveInlineKey() {
+    const trimmed = apiKeyDraft.trim();
+    if (!trimmed || !onSaveKey) return;
+    onSaveKey(activeProvider, trimmed);
+    apiKeyDraft = '';
+    keySavedNotice = `Saved ${activeProvider.toUpperCase()} key to Windows Credential Manager`;
+    setTimeout(() => {
+      keySavedNotice = null;
+    }, 3000);
+  }
 
   function finish() {
     draft.onboardingCompleted = true;
@@ -58,7 +83,7 @@
           </div>
           <h1 class="text-lg font-semibold">Connect Primary AI Route</h1>
           <p class="text-xs text-slate-400">
-            Choose Google Gemini, Groq, OpenRouter, or local Ollama. You can configure fallback routes any time in Preferences (`Ctrl+,`).
+            Choose Google Gemini, Groq, OpenRouter, or local Ollama, then paste your API key below or manage all 7 providers any time in Settings (<kbd class="font-mono text-slate-200">Ctrl+,</kbd>).
           </p>
           <div class="grid grid-cols-2 gap-2">
             {#each ['gemini', 'groq', 'openrouter', 'ollama'] as p (p)}
@@ -69,18 +94,66 @@
                     ...r,
                     enabled: r.provider === p,
                   }));
+                  keySavedNotice = null;
                 }}
                 class="rounded-xl border p-3 text-left text-xs transition-colors cursor-pointer {draft.routes.find((r) => r.provider === p)?.enabled
                   ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-100'
                   : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'}"
               >
-                <div class="font-medium capitalize">{p}</div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-medium capitalize">{p}</span>
+                  {#if apiKeysConfigured[p]}
+                    <span class="inline-flex items-center gap-0.5 text-[10px] font-mono text-emerald-300">
+                      <Check class="w-3 h-3" /> Key
+                    </span>
+                  {/if}
+                </div>
                 <div class="text-[10px] text-slate-400 mt-0.5">
                   {p === 'ollama' ? 'Local offline model' : 'BYOK via Windows Credential Manager'}
                 </div>
               </button>
             {/each}
           </div>
+
+          {#if activeProvider === 'ollama'}
+            <div class="rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-[11px] text-slate-300">
+              No API key required — uses local Ollama endpoint <span class="font-mono text-emerald-300">http://127.0.0.1:11434</span>.
+            </div>
+          {:else}
+            <div class="rounded-xl border border-white/10 bg-black/25 p-3 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="inline-flex items-center gap-1.5 font-medium text-slate-200 capitalize">
+                  <KeyRound class="w-3.5 h-3.5 text-emerald-300" />
+                  {activeProvider} API Key
+                </span>
+                {#if apiKeysConfigured[activeProvider]}
+                  <span class="text-[10px] font-mono text-emerald-300">Key Stored</span>
+                {/if}
+              </div>
+              <div class="flex items-center gap-1.5">
+                <input
+                  type="password"
+                  bind:value={apiKeyDraft}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') saveInlineKey();
+                  }}
+                  placeholder={apiKeysConfigured[activeProvider] ? '•••••••••••• (enter new to replace)' : `Paste ${activeProvider} API key...`}
+                  class="flex-1 rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50"
+                />
+                <button
+                  type="button"
+                  disabled={!apiKeyDraft.trim()}
+                  onclick={saveInlineKey}
+                  class="rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-40 px-3 py-1.5 text-[11px] font-medium text-emerald-100 cursor-pointer"
+                >
+                  Save Key
+                </button>
+              </div>
+              {#if keySavedNotice}
+                <div class="text-[10px] text-emerald-300">{keySavedNotice}</div>
+              {/if}
+            </div>
+          {/if}
         </div>
       {:else}
         <div class="space-y-4">

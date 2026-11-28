@@ -60,7 +60,21 @@
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
   let collapsePopoversTick = $state(0);
+  let globalSettingsHotkeyRegistered = $state(false);
   let dropFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    if (!globalSettingsHotkeyRegistered && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === ',') {
+      e.preventDefault();
+      void hud.toggleSettings();
+      return;
+    }
+    if (surface === 'settings' && e.key === 'Escape' && !(e.target instanceof HTMLSelectElement)) {
+      e.preventDefault();
+      void hud.toggleSettings(false);
+    }
+  }
 
   function showDropFeedback(message: string) {
     dropFeedback = message;
@@ -151,6 +165,7 @@
         stealth = boot.stealth;
         answerOpen = boot.visibility.answerOpen;
         apiKeysConfigured = boot.apiKeysConfigured;
+        globalSettingsHotkeyRegistered = await hud.isSettingsShortcutRegistered();
         if (surface === 'settings') {
           whisperModels = await hud.listWhisperModels();
           profile = await hud.getCandidateProfile();
@@ -259,6 +274,8 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 {#if surface === 'pill'}
   <CommandPill
     {settings}
@@ -338,6 +355,9 @@
   <Onboarding
     {settings}
     {stealth}
+    {apiKeysConfigured}
+    onSaveKey={(provider, key) =>
+      void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
     onFinish={(next) => void hud.completeOnboarding(next)}
   />
 {/if}
