@@ -1,0 +1,55 @@
+[package]
+name = "opencluely"
+version = "2.0.0-alpha.1"
+description = "Private stealth desktop AI copilot built with Tauri v2 and Rust"
+authors = ["OpenCluely Contributors"]
+edition = "2024"
+rust-version = "1.92"
+
+[lib]
+name = "opencluely_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-clipboard-manager = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+reqwest = { version = "0.13", features = ["json", "stream", "multipart"] }
+eventsource-stream = "0.2"
+futures-util = "0.3"
+whisper-rs = "0.16"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.27"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Security_Credentials",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Threading",
+  "Win32_System_Com",
+  "Globalization",
+  "Media_Ocr",
+  "Graphics_Imaging",
+  "Security_Cryptography",
+  "Storage_Streams",
+  "Foundation",
+  "Foundation_Collections",
+] }
