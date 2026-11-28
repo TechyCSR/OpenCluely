@@ -1,0 +1,286 @@
+use crate::platform::traits::{StealthConfig, StealthOverlay, StealthStatus};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use tauri::WebviewWindow;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetWindowLongPtrW, HTCLIENT, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETCURSOR,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+};
+
+const SUBCLASS_ID: usize = 0x0C10_E11A;
+
+static NON_ACTIVATING_LOCK: AtomicBool = AtomicBool::new(true);
+static FOCUS_UNLOCKED: AtomicBool = AtomicBool::new(false);
+static CURSOR_LOCK: AtomicBool = AtomicBool::new(true);
+static SUBCLASSED_HWNDS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn subclass_registry() -> &'static Mutex<HashSet<usize>> {
+    SUBCLASSED_HWNDS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn set_runtime_focus_unlock(unlocked: bool) {
+    FOCUS_UNLOCKED.store(unlocked, Ordering::SeqCst);
+}
+
+/// Pure bitflag transformation tested across glass, opaque, click-through, and focus modes.
+pub fn compute_ex_style_bits(
+    current_ex_style: isize,
+    config: &StealthConfig,
+    focus_unlocked: bool,
+) -> isize {
+    let mut style = current_ex_style;
+
+    // Never appear in Alt+Tab or taskbar switchers.
+    style |= WS_EX_TOOLWINDOW.0 as isize;
+    style &= !(WS_EX_APPWINDOW.0 as isize);
+
+    if config.non_activating && !focus_unlocked {
+        style |= WS_EX_NOACTIVATE.0 as isize;
+    } else {
+        style &= !(WS_EX_NOACTIVATE.0 as isize);
+    }
+
+    if config.click_through {
+        style |= WS_EX_TRANSPARENT.0 as isize;
+    } else {
+        style &= !(WS_EX_TRANSPARENT.0 as isize);
+    }
+
+    if config.opaque_mode {
+        style &= !(WS_EX_LAYERED.0 as isize);
+    } else {
+        style |= WS_EX_LAYERED.0 as isize;
+    }
+
+    style
+}
+
+unsafe extern "system" fn overlay_subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _uid_subclass: usize,
+    _ref_data: usize,
+) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => {
+            if NON_ACTIVATING_LOCK.load(Ordering::Acquire)
+                && !FOCUS_UNLOCKED.load(Ordering::Acquire)
+            {
+                return LRESULT(MA_NOACTIVATE as isize);
+            }
+        }
+        WM_SETCURSOR => {
+            if CURSOR_LOCK.load(Ordering::Acquire) && !FOCUS_UNLOCKED.load(Ordering::Acquire) {
+                let hit_test = (lparam.0 & 0xFFFF) as u32;
+                if hit_test == HTCLIENT
+                    && let Ok(arrow) = unsafe { LoadCursorW(None, IDC_ARROW) }
+                {
+                    unsafe {
+                        let _ = SetCursor(Some(arrow));
+                    }
+                    return LRESULT(1);
+                }
+            }
+        }
+        WM_NCDESTROY => {
+            if let Ok(mut set) = subclass_registry().lock() {
+                set.remove(&(hwnd.0 as usize));
+            }
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), SUBCLASS_ID);
+            }
+        }
+        _ => {}
+    }
+
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+fn to_win32_hwnd(window: &WebviewWindow) -> Result<HWND, String> {
+    let raw = window
+        .hwnd()
+        .map_err(|e| format!("failed resolving HWND: {e}"))?;
+    Ok(HWND(raw.0))
+}
+
+fn ensure_subclass_installed(hwnd: HWND) {
+    let key = hwnd.0 as usize;
+    let Ok(mut set) = subclass_registry().lock() else {
+        return;
+    };
+    if set.contains(&key) {
+        return;
+    }
+    let ok = unsafe { SetWindowSubclass(hwnd, Some(overlay_subclass_proc), SUBCLASS_ID, 0) };
+    if ok.as_bool() {
+        set.insert(key);
+    }
+}
+
+pub fn show_window_no_activate(window: &WebviewWindow, topmost: bool) -> Result<(), String> {
+    let hwnd = to_win32_hwnd(window)?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let z_insert = if topmost { Some(HWND_TOPMOST) } else { None };
+        let flags = if topmost {
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+        } else {
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+        };
+        SetWindowPos(hwnd, z_insert, 0, 0, 0, 0, flags)
+            .map_err(|e| format!("SetWindowPos show failed: {e}"))?;
+    }
+    Ok(())
+}
+
+pub fn hide_window_instant(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = to_win32_hwnd(window)?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    Ok(())
+}
+
+pub fn set_window_rect_no_activate(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    let hwnd = to_win32_hwnd(window)?;
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        )
+        .map_err(|e| format!("SetWindowPos move/resize failed: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Real Win32 stealth enforcement: capture exclusion, non-activating clicks, cursor lock, opaque toggle.
+#[derive(Default)]
+pub struct WindowsStealth;
+
+impl WindowsStealth {
+    pub fn apply_with_focus_state(
+        &self,
+        window: &WebviewWindow,
+        config: &StealthConfig,
+        allow_focus: bool,
+    ) -> Result<StealthStatus, String> {
+        let hwnd = to_win32_hwnd(window)?;
+
+        NON_ACTIVATING_LOCK.store(config.non_activating, Ordering::Release);
+        CURSOR_LOCK.store(config.lock_cursor, Ordering::Release);
+        ensure_subclass_installed(hwnd);
+
+        let affinity = if config.exclude_from_capture {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        let affinity_ok = unsafe { SetWindowDisplayAffinity(hwnd, affinity).is_ok() };
+
+        let current_ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        let next_ex = compute_ex_style_bits(current_ex, config, allow_focus);
+        if next_ex != current_ex {
+            unsafe {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+
+        let summary = if affinity_ok && config.exclude_from_capture {
+            if config.opaque_mode {
+                "Protected: WDA_EXCLUDEFROMCAPTURE + Opaque Anti-Proctor".to_string()
+            } else {
+                "Protected: WDA_EXCLUDEFROMCAPTURE + Frosted Glass".to_string()
+            }
+        } else if !config.exclude_from_capture {
+            "Capture exclusion disabled by user".to_string()
+        } else {
+            "Warning: SetWindowDisplayAffinity failed on this display driver".to_string()
+        };
+
+        Ok(StealthStatus {
+            capture_excluded: affinity_ok && config.exclude_from_capture,
+            non_activating: config.non_activating && !allow_focus,
+            layered_stripped: config.opaque_mode,
+            summary,
+        })
+    }
+}
+
+impl StealthOverlay for WindowsStealth {
+    fn capabilities(&self) -> StealthStatus {
+        StealthStatus {
+            capture_excluded: true,
+            non_activating: true,
+            layered_stripped: false,
+            summary: "Windows WDA_EXCLUDEFROMCAPTURE + WS_EX_NOACTIVATE ready".to_string(),
+        }
+    }
+
+    fn apply(
+        &self,
+        window: &WebviewWindow,
+        config: &StealthConfig,
+    ) -> Result<StealthStatus, String> {
+        self.apply_with_focus_state(window, config, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_ex_style_sets_noactivate_toolwindow_and_layered_by_default() {
+        let cfg = StealthConfig::default();
+        let next = compute_ex_style_bits(WS_EX_APPWINDOW.0 as isize, &cfg, false);
+        assert_ne!(next & (WS_EX_TOOLWINDOW.0 as isize), 0);
+        assert_eq!(next & (WS_EX_APPWINDOW.0 as isize), 0);
+        assert_ne!(next & (WS_EX_NOACTIVATE.0 as isize), 0);
+        assert_ne!(next & (WS_EX_LAYERED.0 as isize), 0);
+        assert_eq!(next & (WS_EX_TRANSPARENT.0 as isize), 0);
+    }
+
+    #[test]
+    fn opaque_mode_strips_ws_ex_layered_and_focus_unlock_drops_noactivate() {
+        let cfg = StealthConfig {
+            opaque_mode: true,
+            click_through: true,
+            ..Default::default()
+        };
+
+        let initial = (WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0) as isize;
+        let next = compute_ex_style_bits(initial, &cfg, true);
+
+        assert_eq!(next & (WS_EX_LAYERED.0 as isize), 0);
+        assert_eq!(next & (WS_EX_NOACTIVATE.0 as isize), 0);
+        assert_ne!(next & (WS_EX_TRANSPARENT.0 as isize), 0);
+    }
+}
