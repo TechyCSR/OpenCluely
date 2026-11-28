@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview';
 import type {
   AnswerInitPayload,
   AppSettings,
@@ -135,6 +136,13 @@ export function createHudClient() {
         source,
       });
     },
+    async solveDroppedFile(path: string): Promise<void> {
+      const requestId = crypto.randomUUID();
+      return invoke('solve_dropped_file', { requestId, path });
+    },
+    async readDroppedText(path: string): Promise<string> {
+      return invoke<string>('read_dropped_text', { path });
+    },
     async listWhisperModels(): Promise<WhisperModelSpec[]> {
       return invoke<WhisperModelSpec[]>('list_whisper_models');
     },
@@ -187,6 +195,9 @@ export function createHudClient() {
     },
     onPanicWipe(cb: () => void) {
       return listen('hud:panic-wipe', () => cb());
+    },
+    onDragDrop(cb: (payload: DragDropEvent) => void) {
+      return getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
     },
   };
 }
