@@ -57,6 +57,40 @@
   let entries = $state<AnswerEntry[]>([]);
   let activeIndex = $state(0);
   let liveTranscript = $state<TranscriptLine | null>(null);
+  let fileDragActive = $state(false);
+  let dropFeedback = $state<string | null>(null);
+  let dropFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function showDropFeedback(message: string) {
+    dropFeedback = message;
+    if (dropFeedbackTimer) clearTimeout(dropFeedbackTimer);
+    dropFeedbackTimer = setTimeout(() => {
+      dropFeedback = null;
+    }, 3500);
+  }
+
+  async function handleDroppedFiles(paths: string[]) {
+    const firstPath = paths[0];
+    if (!firstPath) return;
+
+    try {
+      if (surface === 'settings') {
+        const text = await hud.readDroppedText(firstPath);
+        const nextProfile: CandidateProfile = {
+          ...profile,
+          resumeSummary: text.trim(),
+        };
+        profile = nextProfile;
+        await hud.saveCandidateProfile(nextProfile);
+        const fileName = firstPath.split(/[/\\]/).pop() ?? 'file';
+        showDropFeedback(`Loaded resume from ${fileName}`);
+      } else if (surface === 'pill' || surface === 'answer') {
+        await hud.solveDroppedFile(firstPath);
+      }
+    } catch (err) {
+      showDropFeedback(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   function applyDelta(delta: StreamDelta) {
     const idx = entries.findIndex((e) => e.id === delta.requestId);
@@ -172,6 +206,18 @@
         listening = false;
         answerOpen = false;
       }),
+      hud
+        .onDragDrop((payload) => {
+          if (payload.type === 'enter' || payload.type === 'over') {
+            fileDragActive = true;
+          } else if (payload.type === 'leave') {
+            fileDragActive = false;
+          } else if (payload.type === 'drop') {
+            fileDragActive = false;
+            void handleDroppedFiles(payload.paths);
+          }
+        })
+        .catch(() => () => {}),
     ]);
 
     return () => {
@@ -215,6 +261,8 @@
     {stealth}
     {listening}
     {answerOpen}
+    {fileDragActive}
+    {dropFeedback}
     onSnap={() => void hud.captureAndSolve(undefined, undefined, false)}
     onSnip={() => void hud.openSnipper()}
     onToggleMic={() => void toggleMicListening()}
@@ -237,6 +285,8 @@
     {entries}
     {activeIndex}
     {liveTranscript}
+    {fileDragActive}
+    {dropFeedback}
     onChangeIndex={(idx) => (activeIndex = idx)}
     onSubmitFollowUp={(prompt) => void hud.askAiPrompt(prompt, 'chat')}
     onSolveTranscript={(text) => void hud.askAiPrompt(text, 'voice')}
@@ -266,6 +316,8 @@
     {whisperModels}
     {downloadProgress}
     {profile}
+    {fileDragActive}
+    {dropFeedback}
     onSave={saveSettings}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
