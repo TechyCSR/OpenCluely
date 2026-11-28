@@ -23,6 +23,7 @@
     answerOpen: boolean;
     fileDragActive?: boolean;
     dropFeedback?: string | null;
+    collapsePopoversTick?: number;
     onSnap: () => void;
     onSnip: () => void;
     onToggleMic: () => void;
@@ -43,6 +44,7 @@
     answerOpen,
     fileDragActive = false,
     dropFeedback = null,
+    collapsePopoversTick = 0,
     onSnap,
     onSnip,
     onToggleMic,
@@ -58,6 +60,9 @@
 
   let skillMenuOpen = $state(false);
   let langMenuOpen = $state(false);
+  let manualCollapseCount = $state(0);
+  let leaveCollapseTimer: ReturnType<typeof setTimeout> | null = null;
+  const effectiveCollapseSignal = $derived(collapsePopoversTick + manualCollapseCount);
 
   const activeSkillMeta = $derived(findSkill(settings.activeSkill));
   const surfaceStyle = $derived(
@@ -66,7 +71,28 @@
       : `background: rgba(11, 13, 18, ${Math.max(0.35, Math.min(0.98, settings.stealth.opacity)).toFixed(2)});`
   );
 
+  function cancelLeaveCollapse() {
+    if (leaveCollapseTimer) {
+      clearTimeout(leaveCollapseTimer);
+      leaveCollapseTimer = null;
+    }
+  }
+
+  function scheduleLeaveCollapse() {
+    if (!skillMenuOpen && !langMenuOpen) return;
+    cancelLeaveCollapse();
+    leaveCollapseTimer = setTimeout(() => {
+      if (skillMenuOpen || langMenuOpen) {
+        manualCollapseCount += 1;
+        skillMenuOpen = false;
+        langMenuOpen = false;
+        onPopoverStateChange(false);
+      }
+    }, 260);
+  }
+
   function updatePopoverHeight(which: 'skill' | 'lang', open: boolean) {
+    cancelLeaveCollapse();
     if (which === 'skill') skillMenuOpen = open;
     else langMenuOpen = open;
     onPopoverStateChange(skillMenuOpen || langMenuOpen);
@@ -79,7 +105,12 @@
   }
 </script>
 
-<div class="w-full h-full flex flex-col items-stretch p-1">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="w-full h-full flex flex-col items-stretch p-1"
+  onmouseenter={cancelLeaveCollapse}
+  onmouseleave={scheduleLeaveCollapse}
+>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     onmousedown={handleDragRegionMouseDown}
@@ -163,6 +194,7 @@
     <div class="flex items-center gap-0.5">
       <DropdownMenu
         value={settings.activeSkill}
+        collapseSignal={effectiveCollapseSignal}
         options={BUILTIN_SKILLS.map((s) => ({
           id: s.id,
           label: s.name,
@@ -176,6 +208,7 @@
       {#if activeSkillMeta.requiresCodeLanguage !== false}
         <DropdownMenu
           value={settings.codingLanguage}
+          collapseSignal={effectiveCollapseSignal}
           options={CODING_LANGUAGES.map((l) => ({
             id: l.id,
             label: l.label,
