@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
 /// User-configurable stealth and presentation options applied across overlay surfaces.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StealthConfig {
     pub exclude_from_capture: bool,
