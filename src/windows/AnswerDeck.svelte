@@ -10,6 +10,7 @@
     Trash2,
     X,
   } from 'lucide-svelte';
+  import { handleDragRegionMouseDown } from '../lib/drag';
   import { renderAssistantMarkdown } from '../lib/markdown';
   import { stripReasoningTags } from '../lib/sanitizer';
   import type { AnswerEntry, AppSettings, TranscriptLine } from '../lib/types';
@@ -19,6 +20,8 @@
     entries: AnswerEntry[];
     activeIndex: number;
     liveTranscript: TranscriptLine | null;
+    fileDragActive?: boolean;
+    dropFeedback?: string | null;
     onChangeIndex: (index: number) => void;
     onSubmitFollowUp: (prompt: string) => void;
     onSolveTranscript: (text: string) => void;
@@ -34,6 +37,8 @@
     entries,
     activeIndex,
     liveTranscript,
+    fileDragActive = false,
+    dropFeedback = null,
     onChangeIndex,
     onSubmitFollowUp,
     onSolveTranscript,
@@ -104,17 +109,18 @@
 
 <div class="w-full h-full p-1">
   <div
-    class="hud-surface w-full h-full rounded-2xl flex flex-col overflow-hidden text-slate-100 {settings.stealth.opaqueMode ? 'opaque-mode' : ''}"
+    class="hud-surface relative w-full h-full rounded-2xl flex flex-col overflow-hidden text-slate-100 {settings.stealth.opaqueMode ? 'opaque-mode' : ''} {fileDragActive ? 'ring-1 ring-emerald-400/75' : ''}"
     style={surfaceStyle}
   >
     <!-- Header -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      data-tauri-drag-region
-      class="h-9 px-3 border-b border-white/10 bg-white/[0.03] flex items-center justify-between gap-2 shrink-0 cursor-grab active:cursor-grabbing"
+      onmousedown={handleDragRegionMouseDown}
+      class="h-9 px-3 border-b border-white/10 bg-white/[0.03] flex items-center justify-between gap-2 shrink-0 select-none cursor-grab active:cursor-grabbing"
     >
-      <div class="flex items-center gap-2 min-w-0">
+      <div class="flex items-center gap-2 min-w-0 pointer-events-none">
         <GripHorizontal class="w-3.5 h-3.5 text-slate-500 shrink-0 pointer-events-none" />
-        <Sparkles class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <Sparkles class="w-3.5 h-3.5 text-emerald-400 shrink-0 pointer-events-none" />
         <span class="text-[11px] font-medium truncate text-slate-200">
           {#if currentEntry}
             {currentEntry.model ?? currentEntry.provider ?? 'Ready'}
@@ -202,6 +208,16 @@
         </button>
       </div>
     </div>
+
+    {#if fileDragActive}
+      <div class="px-3 py-1.5 bg-emerald-500/15 border-b border-emerald-400/30 text-[11px] font-medium text-emerald-200 text-center shrink-0">
+        Drop image or text/code file to solve
+      </div>
+    {:else if dropFeedback}
+      <div class="px-3 py-1.5 bg-amber-500/15 border-b border-amber-400/30 text-[11px] text-amber-200 shrink-0">
+        {dropFeedback}
+      </div>
+    {/if}
 
     <!-- Live Transcription Ticker (only visible when listening) -->
     {#if liveTranscript}
