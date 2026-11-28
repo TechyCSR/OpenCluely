@@ -1,0 +1,192 @@
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type {
+  AnswerInitPayload,
+  AppSettings,
+  CandidateProfile,
+  CaptureRect,
+  HudVisibilitySnapshot,
+  ModelDownloadProgress,
+  StealthStatus,
+  StreamDelta,
+  TranscriptLine,
+  WhisperModelId,
+  WhisperModelSpec,
+} from '../lib/types';
+
+export interface AppBootstrapPayload {
+  os: string;
+  settings: AppSettings;
+  stealth: StealthStatus;
+  visibility: HudVisibilitySnapshot;
+  apiKeysConfigured: Record<string, boolean>;
+}
+
+export const defaultSettings: AppSettings = {
+  codingLanguage: 'cpp',
+  activeSkill: 'dsa',
+  audioSourceMode: 'dual',
+  sttEngine: 'local_whisper',
+  whisperModel: 'small.q5_0',
+  whisperLanguage: 'en',
+  vadSilenceMs: 1800,
+  ocrPreferTextFastPath: true,
+  liveWatchEnabled: false,
+  liveWatchIntervalMs: 2500,
+  stealth: {
+    excludeFromCapture: true,
+    nonActivating: true,
+    opaqueMode: false,
+    clickThrough: false,
+    lockCursor: true,
+    opacity: 0.94,
+  },
+  windowGapPx: 10,
+  routes: [
+    { provider: 'gemini', model: 'gemini-2.5-flash', enabled: true },
+    { provider: 'groq', model: 'llama-3.3-70b-versatile', enabled: false },
+    { provider: 'openrouter', model: 'openrouter/auto', enabled: false },
+    {
+      provider: 'ollama',
+      model: 'qwen2.5-coder:7b',
+      baseUrl: 'http://127.0.0.1:11434',
+      enabled: false,
+    },
+  ],
+  typerWpm: 88,
+  typerTrimIndent: true,
+  onboardingCompleted: false,
+};
+
+export function createHudClient() {
+  return {
+    async bootstrap(): Promise<AppBootstrapPayload> {
+      return invoke<AppBootstrapPayload>('get_app_state');
+    },
+    async updateSettings(next: AppSettings): Promise<StealthStatus> {
+      return invoke<StealthStatus>('update_settings', { next });
+    },
+    async setProviderApiKey(provider: string, apiKey: string): Promise<Record<string, boolean>> {
+      return invoke<Record<string, boolean>>('set_provider_api_key', { provider, apiKey });
+    },
+    async setPillPopover(expanded: boolean): Promise<void> {
+      return invoke('set_pill_popover', { expanded });
+    },
+    async openAnswerDeck(): Promise<void> {
+      return invoke('open_answer_deck');
+    },
+    async closeAnswerDeck(): Promise<void> {
+      return invoke('close_answer_deck');
+    },
+    async openSnipper(): Promise<void> {
+      return invoke('open_snipper');
+    },
+    async closeSnipper(): Promise<void> {
+      return invoke('close_snipper');
+    },
+    async toggleSettings(open?: boolean): Promise<void> {
+      return invoke('toggle_settings_window', { open });
+    },
+    async toggleClickThrough(): Promise<StealthStatus> {
+      return invoke<StealthStatus>('toggle_click_through');
+    },
+    async toggleVisibility(): Promise<unknown> {
+      return invoke('toggle_hud_visibility');
+    },
+    async panicWipe(): Promise<unknown> {
+      return invoke('panic_wipe_hud');
+    },
+    async setFocusUnlock(windowLabel: string, unlocked: boolean): Promise<StealthStatus> {
+      return invoke<StealthStatus>('set_input_focus_unlock', { windowLabel, unlocked });
+    },
+    async completeOnboarding(next: AppSettings): Promise<void> {
+      return invoke('complete_onboarding', { next });
+    },
+    async startListening(): Promise<void> {
+      return invoke('start_listening');
+    },
+    async stopListening(): Promise<void> {
+      return invoke('stop_listening');
+    },
+    async clearHistory(): Promise<void> {
+      return invoke('clear_session_history');
+    },
+    async captureAndSolve(
+      rect?: CaptureRect,
+      customPrompt?: string,
+      skipIfUnchanged = false
+    ): Promise<unknown> {
+      const requestId = crypto.randomUUID();
+      return invoke('capture_and_solve', {
+        requestId,
+        rect: rect ?? null,
+        customPrompt: customPrompt ?? null,
+        skipIfUnchanged,
+      });
+    },
+    async askAiPrompt(
+      prompt: string,
+      source: 'chat' | 'voice' = 'chat'
+    ): Promise<void> {
+      const requestId = crypto.randomUUID();
+      return invoke('ask_ai_prompt', {
+        requestId,
+        prompt,
+        source,
+      });
+    },
+    async listWhisperModels(): Promise<WhisperModelSpec[]> {
+      return invoke<WhisperModelSpec[]>('list_whisper_models');
+    },
+    async downloadWhisperModel(
+      modelId: WhisperModelId,
+      onProgressCb: (prog: ModelDownloadProgress) => void
+    ): Promise<string> {
+      const onProgress = new Channel<ModelDownloadProgress>();
+      onProgress.onmessage = (msg) => onProgressCb(msg);
+      return invoke<string>('download_whisper_model', { modelId, onProgress });
+    },
+    async getCandidateProfile(): Promise<CandidateProfile> {
+      return invoke<CandidateProfile>('get_candidate_profile');
+    },
+    async saveCandidateProfile(profile: CandidateProfile): Promise<void> {
+      return invoke('save_candidate_profile', { profile });
+    },
+    async autoTypeText(text: string): Promise<void> {
+      return invoke('auto_type_text', { text });
+    },
+    async cancelAutoType(): Promise<void> {
+      return invoke('cancel_auto_type');
+    },
+    async quitApp(): Promise<void> {
+      return invoke('quit_app');
+    },
+    onSettingsUpdated(cb: (settings: AppSettings) => void) {
+      return listen<AppSettings>('hud:settings-updated', (e) => cb(e.payload));
+    },
+    onStealthChanged(cb: (stealth: StealthStatus) => void) {
+      return listen<StealthStatus>('hud:stealth-changed', (e) => cb(e.payload));
+    },
+    onKeysUpdated(cb: (keys: Record<string, boolean>) => void) {
+      return listen<Record<string, boolean>>('hud:keys-updated', (e) => cb(e.payload));
+    },
+    onAnswerInit(cb: (payload: AnswerInitPayload) => void) {
+      return listen<AnswerInitPayload>('hud:answer-init', (e) => cb(e.payload));
+    },
+    onAnswerDelta(cb: (delta: StreamDelta) => void) {
+      return listen<StreamDelta>('hud:answer-delta', (e) => cb(e.payload));
+    },
+    onTranscriptLine(cb: (line: TranscriptLine) => void) {
+      return listen<TranscriptLine>('hud:transcript-line', (e) => cb(e.payload));
+    },
+    onShortcutSnap(cb: () => void) {
+      return listen('hud:shortcut-snap', () => cb());
+    },
+    onShortcutMic(cb: () => void) {
+      return listen('hud:shortcut-mic', () => cb());
+    },
+    onPanicWipe(cb: () => void) {
+      return listen('hud:panic-wipe', () => cb());
+    },
+  };
+}
