@@ -3,7 +3,7 @@ use crate::ai::router::{StreamDelta, run_with_failover};
 use crate::config::secrets;
 use crate::config::settings::{AppSettings, AudioSourceMode, SttEngineMode};
 use crate::platform::traits::{
-    AudioCapture, AudioChunk, AudioSourceKind, CaptureRect, OcrEngine, ScreenGrabber,
+    AudioCapture, AudioChunk, AudioSourceKind, CaptureRect, CapturedFrame, OcrEngine, ScreenGrabber,
 };
 use crate::skills::loader::resolve_system_prompt;
 use crate::skills::profile::CandidateProfile;
@@ -11,7 +11,7 @@ use crate::stt::cloud_stt;
 use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, VadScorer};
 use crate::stt::whisper::WhisperEngine;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
@@ -25,6 +25,64 @@ use crate::platform::windows::{
 };
 
 const MAX_HISTORY_MESSAGES: usize = 12;
+const MAX_DROPPED_TEXT_BYTES: u64 = 512 * 1024;
+const MAX_DROPPED_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroppedFileKind {
+    Text,
+    Image,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedDropPrompt {
+    pub preview: String,
+    pub prompt: String,
+    pub ocr_elapsed_ms: Option<u64>,
+    pub image_jpeg: Option<Vec<u8>>,
+}
+
+/// Validates and classifies an OS-dropped file path by canonical lowercase extension.
+pub fn classify_dropped_file(path: &Path) -> Result<DroppedFileKind, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    match ext.as_str() {
+        "txt" | "md" | "markdown" | "json" | "csv" | "log" | "rs" | "py" | "ts" | "js" | "jsx"
+        | "tsx" | "cpp" | "cc" | "c" | "h" | "hpp" | "java" | "go" | "cs" | "sql" | "yaml"
+        | "yml" | "toml" | "sh" => Ok(DroppedFileKind::Text),
+        "png" | "jpg" | "jpeg" | "webp" => Ok(DroppedFileKind::Image),
+        "" => Err(
+            "Dropped file has no extension; drop a .txt/.md/code file or PNG/JPEG/WEBP screenshot"
+                .to_string(),
+        ),
+        other => Err(format!(
+            "Unsupported dropped file `.{other}` (supported: text/code files and PNG/JPEG/WEBP images)"
+        )),
+    }
+}
+
+/// Reads a bounded UTF-8 text/code/resume file after validating extension and size.
+pub fn read_dropped_text_file(path: &Path) -> Result<String, String> {
+    if classify_dropped_file(path)? != DroppedFileKind::Text {
+        return Err("Drop a UTF-8 text or markdown file (.txt, .md, code)".to_string());
+    }
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Failed inspecting dropped file {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err("Dropped item is not a regular file".to_string());
+    }
+    if meta.len() > MAX_DROPPED_TEXT_BYTES {
+        return Err(format!(
+            "Dropped text file exceeds {} KB limit",
+            MAX_DROPPED_TEXT_BYTES / 1024
+        ));
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("Failed reading UTF-8 text file: {e}"))
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -299,56 +357,7 @@ impl PipelineRuntime {
                 *guard = Some(hash);
             }
 
-            if settings.ocr_prefer_text_fast_path {
-                match WindowsOcrEngine.extract_text(&frame) {
-                    Ok(ocr) if ocr.text.len() >= 24 => {
-                        let preview = ocr.text.chars().take(120).collect::<String>();
-                        let prompt = format!(
-                            "Analyze this extracted screen content ({} lines, {}ms local OCR) and provide the best solution:\n\n{}",
-                            ocr.line_count, ocr.elapsed_ms, ocr.text
-                        );
-                        return Ok((
-                            CaptureSummary {
-                                skipped_unchanged: false,
-                                used_ocr_fast_path: true,
-                                ocr_elapsed_ms: Some(ocr.elapsed_ms),
-                                ocr_preview: preview,
-                            },
-                            prompt,
-                            None,
-                        ));
-                    }
-                    Ok(ocr) => {
-                        let jpeg = encode_frame_jpeg(&frame, 1600, 84)?;
-                        return Ok((
-                            CaptureSummary {
-                                skipped_unchanged: false,
-                                used_ocr_fast_path: false,
-                                ocr_elapsed_ms: Some(ocr.elapsed_ms),
-                                ocr_preview: ocr.text,
-                            },
-                            "Analyze the captured screenshot and solve or explain clearly."
-                                .to_string(),
-                            Some(jpeg),
-                        ));
-                    }
-                    Err(err) => {
-                        warn!(error = %err, "Windows.Media.Ocr fallback to JPEG vision");
-                    }
-                }
-            }
-
-            let jpeg = encode_frame_jpeg(&frame, 1600, 84)?;
-            Ok((
-                CaptureSummary {
-                    skipped_unchanged: false,
-                    used_ocr_fast_path: false,
-                    ocr_elapsed_ms: None,
-                    ocr_preview: String::new(),
-                },
-                "Analyze the captured screenshot and solve or explain clearly.".to_string(),
-                Some(jpeg),
-            ))
+            analyze_captured_frame(&frame, settings, "captured screen")
         }
 
         #[cfg(not(target_os = "windows"))]
@@ -356,6 +365,142 @@ impl PipelineRuntime {
             let _ = (scale_factor, rect, settings, skip_if_unchanged);
             Err("Screen capture implemented on Windows in Milestone 1".to_string())
         }
+    }
+
+    /// Reads an OS-dropped image or text file and converts it into a structured AI prompt payload.
+    pub fn prepare_dropped_file_for_solve(
+        &self,
+        path: &Path,
+        settings: &AppSettings,
+    ) -> Result<PreparedDropPrompt, String> {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("dropped-file");
+
+        match classify_dropped_file(path)? {
+            DroppedFileKind::Text => {
+                let text = read_dropped_text_file(path)?;
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return Err(format!("Dropped file `{file_name}` is empty"));
+                }
+                let snippet: String = trimmed.chars().take(120).collect();
+                Ok(PreparedDropPrompt {
+                    preview: format!("[File: {file_name}] {snippet}"),
+                    prompt: format!(
+                        "Analyze this dropped file (`{file_name}`) and provide a concise, actionable answer:\n\n{trimmed}"
+                    ),
+                    ocr_elapsed_ms: None,
+                    image_jpeg: None,
+                })
+            }
+            DroppedFileKind::Image => {
+                let meta = std::fs::metadata(path)
+                    .map_err(|e| format!("Failed inspecting dropped image `{file_name}`: {e}"))?;
+                if !meta.is_file() {
+                    return Err("Dropped item is not a regular file".to_string());
+                }
+                if meta.len() > MAX_DROPPED_IMAGE_BYTES {
+                    return Err(format!(
+                        "Dropped image `{file_name}` exceeds {} MB limit",
+                        MAX_DROPPED_IMAGE_BYTES / (1024 * 1024)
+                    ));
+                }
+                let bytes = std::fs::read(path)
+                    .map_err(|e| format!("Failed reading dropped image `{file_name}`: {e}"))?;
+                let decoded = image::load_from_memory(&bytes)
+                    .map_err(|e| format!("Failed decoding dropped image `{file_name}`: {e}"))?
+                    .to_rgba8();
+                let frame = CapturedFrame {
+                    width: decoded.width(),
+                    height: decoded.height(),
+                    scale_factor: 1.0,
+                    rgba: decoded.into_raw(),
+                };
+                let (summary, prompt, image_jpeg) = analyze_captured_frame(
+                    &frame,
+                    settings,
+                    &format!("dropped image `{file_name}`"),
+                )?;
+                let preview = if summary.ocr_preview.trim().is_empty() {
+                    format!("[Image: {file_name}]")
+                } else {
+                    summary.ocr_preview
+                };
+                Ok(PreparedDropPrompt {
+                    preview,
+                    prompt,
+                    ocr_elapsed_ms: summary.ocr_elapsed_ms,
+                    image_jpeg,
+                })
+            }
+        }
+    }
+}
+
+fn analyze_captured_frame(
+    frame: &CapturedFrame,
+    settings: &AppSettings,
+    source_label: &str,
+) -> Result<(CaptureSummary, String, Option<Vec<u8>>), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if settings.ocr_prefer_text_fast_path {
+            match WindowsOcrEngine.extract_text(frame) {
+                Ok(ocr) if ocr.text.len() >= 24 => {
+                    let preview = ocr.text.chars().take(120).collect::<String>();
+                    let prompt = format!(
+                        "Analyze this extracted {source_label} content ({} lines, {}ms local OCR) and provide the best solution:\n\n{}",
+                        ocr.line_count, ocr.elapsed_ms, ocr.text
+                    );
+                    return Ok((
+                        CaptureSummary {
+                            skipped_unchanged: false,
+                            used_ocr_fast_path: true,
+                            ocr_elapsed_ms: Some(ocr.elapsed_ms),
+                            ocr_preview: preview,
+                        },
+                        prompt,
+                        None,
+                    ));
+                }
+                Ok(ocr) => {
+                    let jpeg = encode_frame_jpeg(frame, 1600, 84)?;
+                    return Ok((
+                        CaptureSummary {
+                            skipped_unchanged: false,
+                            used_ocr_fast_path: false,
+                            ocr_elapsed_ms: Some(ocr.elapsed_ms),
+                            ocr_preview: ocr.text,
+                        },
+                        format!("Analyze this {source_label} and solve or explain clearly."),
+                        Some(jpeg),
+                    ));
+                }
+                Err(err) => {
+                    warn!(error = %err, "Windows.Media.Ocr fallback to JPEG vision");
+                }
+            }
+        }
+
+        let jpeg = encode_frame_jpeg(frame, 1600, 84)?;
+        Ok((
+            CaptureSummary {
+                skipped_unchanged: false,
+                used_ocr_fast_path: false,
+                ocr_elapsed_ms: None,
+                ocr_preview: String::new(),
+            },
+            format!("Analyze this {source_label} and solve or explain clearly."),
+            Some(jpeg),
+        ))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (frame, settings, source_label);
+        Err("Image OCR and capture encoding implemented on Windows in Milestone 1".to_string())
     }
 }
 
@@ -429,4 +574,39 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_dropped_file_accepts_text_and_images_case_insensitively() {
+        assert_eq!(
+            classify_dropped_file(Path::new("resume.MD")).unwrap(),
+            DroppedFileKind::Text
+        );
+        assert_eq!(
+            classify_dropped_file(Path::new("solution.rs")).unwrap(),
+            DroppedFileKind::Text
+        );
+        assert_eq!(
+            classify_dropped_file(Path::new("screenshot.PNG")).unwrap(),
+            DroppedFileKind::Image
+        );
+        assert!(classify_dropped_file(Path::new("archive.zip")).is_err());
+        assert!(classify_dropped_file(Path::new("README")).is_err());
+    }
+
+    #[test]
+    fn read_dropped_text_file_reads_valid_utf8_and_rejects_images() {
+        let dir = std::env::temp_dir();
+        let file = dir.join("opencluely_drag_drop_test.txt");
+        std::fs::write(&file, "Senior Rust & TypeScript Engineer").expect("write test fixture");
+        let loaded = read_dropped_text_file(&file).expect("read dropped text");
+        assert_eq!(loaded, "Senior Rust & TypeScript Engineer");
+        let _ = std::fs::remove_file(&file);
+
+        assert!(read_dropped_text_file(Path::new("photo.png")).is_err());
+    }
 }
