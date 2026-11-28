@@ -3,20 +3,26 @@ use crate::platform;
 use crate::platform::traits::{StealthConfig, StealthStatus};
 use serde::Serialize;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "windows")]
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tracing::warn;
 
 #[cfg(target_os = "windows")]
 use crate::platform::windows::stealth::{
-    WindowsStealth, begin_window_drag_windows, hide_window_instant, set_runtime_focus_unlock,
-    set_window_rect_no_activate, show_window_no_activate,
+    WindowsStealth, any_mouse_button_down, begin_window_drag_windows, cursor_inside_window_raw,
+    foreground_hwnd_raw, hide_window_instant, is_window_visible_raw, set_runtime_focus_unlock,
+    set_window_focusable_style, set_window_rect_no_activate, show_window_no_activate,
 };
 
 pub const ALL_OVERLAY_LABELS: [&str; 5] = ["pill", "answer", "snipper", "settings", "onboarding"];
 pub const PILL_WIDTH_LOGICAL: i32 = 560;
 pub const PILL_HEIGHT_COLLAPSED: i32 = 48;
-pub const PILL_HEIGHT_POPOVER: i32 = 340;
+pub const PILL_HEIGHT_POPOVER: i32 = 260;
 pub const TOP_MARGIN_LOGICAL: i32 = 14;
+
+static POPOVER_WATCH_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,12 +125,14 @@ impl WindowCoordinator {
         app: &AppHandle,
         config: &StealthConfig,
     ) -> Result<StealthStatus, String> {
-        let unlocked = self.snapshot().focus_unlocked;
+        let snap = self.snapshot();
         let mut latest = platform::current_stealth_status();
         for label in ALL_OVERLAY_LABELS {
             if let Some(win) = app.get_webview_window(label) {
-                let window_focus_allowed =
-                    label == "settings" || label == "onboarding" || (unlocked && label == "answer");
+                let window_focus_allowed = label == "settings"
+                    || label == "onboarding"
+                    || (label == "snipper" && snap.snipper_open)
+                    || (snap.focus_unlocked && label == "answer");
                 latest = apply_window_stealth_state(&win, config, window_focus_allowed)?;
             }
         }
@@ -231,6 +239,20 @@ impl WindowCoordinator {
         if let Ok(mut guard) = self.state.lock() {
             guard.pill_origin = Some((x, y));
         }
+
+        let watch_gen = POPOVER_WATCH_GEN
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
+        #[cfg(target_os = "windows")]
+        if expanded && let Ok(raw_hwnd) = pill.hwnd() {
+            let pill_hwnd = raw_hwnd.0 as usize;
+            let initial_fg = foreground_hwnd_raw();
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                watch_popover_outside_interaction(app_handle, pill_hwnd, initial_fg, watch_gen)
+                    .await;
+            });
+        }
         Ok(())
     }
 
@@ -299,7 +321,7 @@ impl WindowCoordinator {
                 size.height as i32,
             )?;
         }
-        self.set_window_visible(app, "snipper", true, false)
+        self.set_window_visible(app, "snipper", true, true)
     }
 
     pub fn close_snipper(&self, app: &AppHandle) -> Result<(), String> {
@@ -335,14 +357,19 @@ impl WindowCoordinator {
             }
             if focus {
                 set_focus_unlock_flag(true);
+                set_focusable_flag(&win, true);
                 let _ = win.show();
                 let _ = win.set_focus();
             } else {
+                set_focusable_flag(&win, false);
                 show_no_activate(&win, true)?;
             }
         } else {
             hide_instant(&win)?;
-            if focus || label == "settings" || label == "onboarding" {
+            if label == "snipper" {
+                set_focusable_flag(&win, false);
+            }
+            if focus || label == "settings" || label == "onboarding" || label == "snipper" {
                 set_focus_unlock_flag(false);
             }
         }
@@ -503,5 +530,65 @@ fn set_focus_unlock_flag(unlocked: bool) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = unlocked;
+    }
+}
+
+fn set_focusable_flag(window: &WebviewWindow, focusable: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = set_window_focusable_style(window, focusable);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window.set_focusable(focusable);
+    }
+}
+
+#[cfg(target_os = "windows")]
+async fn watch_popover_outside_interaction(
+    app: AppHandle,
+    pill_hwnd: usize,
+    initial_fg: usize,
+    generation: u64,
+) {
+    let mut saw_mouse_down = any_mouse_button_down();
+    for _ in 0..500 {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        if POPOVER_WATCH_GEN.load(Ordering::Acquire) != generation {
+            return;
+        }
+        if !is_window_visible_raw(pill_hwnd) {
+            break;
+        }
+        let fg = foreground_hwnd_raw();
+        let fg_switched = initial_fg != 0 && fg != 0 && fg != initial_fg && fg != pill_hwnd;
+        let mouse_down = any_mouse_button_down();
+        let clicked_outside = mouse_down && !saw_mouse_down && !cursor_inside_window_raw(pill_hwnd);
+        saw_mouse_down = mouse_down;
+
+        if fg_switched || clicked_outside {
+            break;
+        }
+    }
+
+    if POPOVER_WATCH_GEN.load(Ordering::Acquire) != generation {
+        return;
+    }
+    let _ = app.emit_to("pill", "hud:collapse-popovers", ());
+    if let Some(pill) = app.get_webview_window("pill") {
+        let app_clone = app.clone();
+        let _ = pill.run_on_main_thread(move || {
+            if POPOVER_WATCH_GEN.load(Ordering::Acquire) != generation {
+                return;
+            }
+            if let Some(pill_win) = app_clone.get_webview_window("pill") {
+                let scale = pill_win.scale_factor().unwrap_or(1.0);
+                let w = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
+                let h = (f64::from(PILL_HEIGHT_COLLAPSED) * scale).round() as i32;
+                if let Ok(pos) = pill_win.outer_position() {
+                    let _ = set_rect_no_activate(&pill_win, pos.x, pos.y, w, h);
+                }
+            }
+        });
     }
 }
