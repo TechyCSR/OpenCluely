@@ -15,14 +15,15 @@ use skills::loader::save_custom_skill;
 use skills::profile::{CandidateProfile, load_profile, save_profile};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use stt::vad::SILERO_VAD_MODEL_URL;
 use stt::whisper::{ModelDownloadProgress, WhisperModelSpec, download_file_atomic};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing::{info, warn};
-use window_coordinator::{HudVisibilitySnapshot, WindowCoordinator};
+use window_coordinator::{HudVisibilitySnapshot, WindowCoordinator, stealth_hw_changed};
 
 #[cfg(target_os = "windows")]
 use platform::windows::typer::WindowsKeyTyper;
@@ -67,12 +68,12 @@ fn key_presence_map() -> HashMap<String, bool> {
 }
 
 #[tauri::command]
-fn get_app_state(app: AppHandle, state: State<AppState>) -> AppBootstrapPayload {
+fn get_app_state(_app: AppHandle, state: State<AppState>) -> AppBootstrapPayload {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
-    let stealth = state
-        .coordinator
-        .apply_stealth_to_all(&app, &settings.stealth)
-        .unwrap_or_else(|_| platform::current_stealth_status());
+    let mut stealth = platform::current_stealth_status();
+    stealth.non_activating = settings.stealth.non_activating;
+    stealth.capture_excluded = settings.stealth.exclude_from_capture;
+    stealth.layered_stripped = settings.stealth.opaque_mode || !settings.stealth.click_through;
     AppBootstrapPayload {
         os: std::env::consts::OS,
         settings,
@@ -89,16 +90,26 @@ fn update_settings(
     next: AppSettings,
 ) -> Result<StealthStatus, String> {
     save_settings(&app, &next)?;
-    {
+    let prev_stealth = {
         let mut guard = state
             .settings
             .lock()
             .map_err(|_| "settings lock poisoned".to_string())?;
+        let old = guard.stealth.clone();
         *guard = next.clone();
-    }
-    let stealth = state
-        .coordinator
-        .apply_stealth_to_all(&app, &next.stealth)?;
+        old
+    };
+    let stealth = if stealth_hw_changed(&prev_stealth, &next.stealth) {
+        state
+            .coordinator
+            .apply_stealth_to_all(&app, &next.stealth)?
+    } else {
+        let mut status = platform::current_stealth_status();
+        status.non_activating = next.stealth.non_activating;
+        status.capture_excluded = next.stealth.exclude_from_capture;
+        status.layered_stripped = next.stealth.opaque_mode || !next.stealth.click_through;
+        status
+    };
     let _ = app.emit("hud:settings-updated", &next);
     Ok(stealth)
 }
@@ -168,12 +179,50 @@ fn close_answer_deck(app: AppHandle, state: State<AppState>) -> Result<(), Strin
 
 #[tauri::command]
 fn open_snipper(app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    state.coordinator.open_snipper(&app)
+    let stealth = state
+        .settings
+        .lock()
+        .map(|s| s.stealth.clone())
+        .unwrap_or_default();
+    state.coordinator.open_snipper(&app, &stealth)
 }
 
 #[tauri::command]
 fn close_snipper(app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    state.coordinator.close_snipper(&app)
+    let stealth = state
+        .settings
+        .lock()
+        .map(|s| s.stealth.clone())
+        .unwrap_or_default();
+    state.coordinator.close_snipper(&app, &stealth)
+}
+
+static SETTINGS_HOTKEY_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+fn toggle_settings_surface(
+    app: &AppHandle,
+    state: &AppState,
+    open: Option<bool>,
+) -> Result<(), String> {
+    let tracked_open = state.coordinator.snapshot().settings_open;
+    let actually_visible = state
+        .coordinator
+        .is_window_actually_visible(app, "settings");
+    let is_focused = app
+        .get_webview_window("settings")
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false);
+    // Only close on toggle when Settings is genuinely open, OS-visible, and focused.
+    let currently_active = tracked_open && actually_visible && is_focused;
+    let next_open = open.unwrap_or(!currently_active);
+    let stealth = state
+        .settings
+        .lock()
+        .map(|s| s.stealth.clone())
+        .unwrap_or_default();
+    state
+        .coordinator
+        .set_window_visible(app, "settings", next_open, next_open, &stealth)
 }
 
 #[tauri::command]
@@ -182,11 +231,12 @@ fn toggle_settings_window(
     state: State<AppState>,
     open: Option<bool>,
 ) -> Result<(), String> {
-    let currently_open = state.coordinator.snapshot().settings_open;
-    let next_open = open.unwrap_or(!currently_open);
-    state
-        .coordinator
-        .set_window_visible(&app, "settings", next_open, next_open)
+    toggle_settings_surface(&app, &state, open)
+}
+
+#[tauri::command]
+fn is_settings_shortcut_registered() -> bool {
+    SETTINGS_HOTKEY_REGISTERED.load(Ordering::Acquire)
 }
 
 #[tauri::command]
@@ -219,9 +269,13 @@ fn complete_onboarding(
     if let Ok(mut guard) = state.settings.lock() {
         *guard = final_settings.clone();
     }
-    state
-        .coordinator
-        .set_window_visible(&app, "onboarding", false, false)?;
+    state.coordinator.set_window_visible(
+        &app,
+        "onboarding",
+        false,
+        false,
+        &final_settings.stealth,
+    )?;
     let _ = state
         .coordinator
         .apply_stealth_to_all(&app, &final_settings.stealth);
@@ -569,7 +623,12 @@ fn register_global_shortcuts(app: &AppHandle) {
                     let _ = app_handle.emit("hud:shortcut-snap", ());
                 }
                 "snip" => {
-                    let _ = state.coordinator.open_snipper(app_handle);
+                    let stealth = state
+                        .settings
+                        .lock()
+                        .map(|s| s.stealth.clone())
+                        .unwrap_or_default();
+                    let _ = state.coordinator.open_snipper(app_handle, &stealth);
                     let _ = app_handle.emit("hud:shortcut-snip", ());
                 }
                 "mic_toggle" => {
@@ -581,15 +640,17 @@ fn register_global_shortcuts(app: &AppHandle) {
                     let _ = app_handle.emit("hud:focus-followup", ());
                 }
                 "settings" => {
-                    let open = !state.coordinator.snapshot().settings_open;
-                    let _ = state
-                        .coordinator
-                        .set_window_visible(app_handle, "settings", open, open);
+                    let _ = toggle_settings_surface(app_handle, &state, None);
                 }
                 _ => {}
             }
         }) {
             warn!(shortcut = %accelerator, error = %err, "failed registering global shortcut");
+            if *action == "settings" {
+                SETTINGS_HOTKEY_REGISTERED.store(false, Ordering::Release);
+            }
+        } else if *action == "settings" {
+            SETTINGS_HOTKEY_REGISTERED.store(true, Ordering::Release);
         }
     }
 }
@@ -635,6 +696,24 @@ pub fn run() {
             info!("OpenCluely v2 HUD & Native Core active");
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let label = window.label();
+                if matches!(label, "settings" | "answer" | "snipper" | "onboarding") {
+                    api.prevent_close();
+                    let app = window.app_handle();
+                    let state = app.state::<AppState>();
+                    let stealth = state
+                        .settings
+                        .lock()
+                        .map(|s| s.stealth.clone())
+                        .unwrap_or_default();
+                    let _ = state
+                        .coordinator
+                        .set_window_visible(app, label, false, false, &stealth);
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_state,
             update_settings,
@@ -648,6 +727,7 @@ pub fn run() {
             open_snipper,
             close_snipper,
             toggle_settings_window,
+            is_settings_shortcut_registered,
             set_input_focus_unlock,
             begin_window_drag,
             complete_onboarding,
