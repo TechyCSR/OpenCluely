@@ -12,14 +12,29 @@
     value: string;
     options: readonly DropdownOption[];
     compact?: boolean;
+    collapseSignal?: number;
     onSelect: (id: string) => void;
     onOpenChange?: (open: boolean) => void;
   }
 
-  let { value, options, compact = true, onSelect, onOpenChange }: Props = $props();
+  let {
+    value,
+    options,
+    compact = true,
+    collapseSignal = 0,
+    onSelect,
+    onOpenChange,
+  }: Props = $props();
   let open = $state(false);
+  let menuRoot = $state<HTMLDivElement | null>(null);
 
   const selected = $derived(options.find((o) => o.id === value) ?? options[0]);
+
+  $effect(() => {
+    if (collapseSignal > 0 && open) {
+      setOpen(false);
+    }
+  });
 
   function setOpen(next: boolean) {
     if (open === next) return;
@@ -31,9 +46,24 @@
     onSelect(id);
     setOpen(false);
   }
+
+  function handleDocumentPointerDown(e: PointerEvent) {
+    if (!open || !menuRoot) return;
+    if (e.target instanceof Node && !menuRoot.contains(e.target)) {
+      setOpen(false);
+    }
+  }
+
+  function handleDocumentKeyDown(e: KeyboardEvent) {
+    if (open && e.key === 'Escape') {
+      setOpen(false);
+    }
+  }
 </script>
 
-<div class="relative inline-block text-left" data-no-drag data-tauri-drag-region="false">
+<svelte:document onpointerdown={handleDocumentPointerDown} onkeydown={handleDocumentKeyDown} />
+
+<div bind:this={menuRoot} class="relative inline-block text-left" data-no-drag data-tauri-drag-region="false">
   <button
     type="button"
     onclick={() => setOpen(!open)}
@@ -46,15 +76,9 @@
   </button>
 
   {#if open}
-    <button
-      type="button"
-      aria-label="Close menu"
-      onclick={() => setOpen(false)}
-      class="fixed inset-0 z-40 bg-transparent cursor-default"
-    ></button>
     <div
       role="listbox"
-      class="absolute left-0 mt-1.5 z-50 min-w-[196px] max-h-[250px] overflow-y-auto hud-scroll rounded-xl border border-white/15 bg-[#0e1118]/95 backdrop-blur-2xl p-1 shadow-2xl"
+      class="absolute left-0 mt-1.5 z-50 min-w-[196px] max-h-[196px] overflow-y-auto hud-scroll rounded-xl border border-white/15 bg-[#0e1118]/95 backdrop-blur-2xl p-1 shadow-2xl"
     >
       {#each options as option (option.id)}
         <button
