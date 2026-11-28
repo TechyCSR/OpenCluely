@@ -196,6 +196,9 @@ export function createHudClient() {
     onPanicWipe(cb: () => void) {
       return listen('hud:panic-wipe', () => cb());
     },
+    onCollapsePopovers(cb: () => void) {
+      return listen('hud:collapse-popovers', () => cb());
+    },
     onDragDrop(cb: (payload: DragDropEvent) => void) {
       return getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
     },
