@@ -8,8 +8,8 @@ use tracing::warn;
 
 #[cfg(target_os = "windows")]
 use crate::platform::windows::stealth::{
-    WindowsStealth, hide_window_instant, set_runtime_focus_unlock, set_window_rect_no_activate,
-    show_window_no_activate,
+    WindowsStealth, begin_window_drag_windows, hide_window_instant, set_runtime_focus_unlock,
+    set_window_rect_no_activate, show_window_no_activate,
 };
 
 pub const ALL_OVERLAY_LABELS: [&str; 5] = ["pill", "answer", "snipper", "settings", "onboarding"];
@@ -37,6 +37,7 @@ struct CoordinatorState {
     snipper_open: bool,
     onboarding_open: bool,
     focus_unlocked: bool,
+    settings_centered: bool,
     pill_origin: Option<(i32, i32)>,
 }
 
@@ -49,6 +50,7 @@ impl Default for CoordinatorState {
             snipper_open: false,
             onboarding_open: false,
             focus_unlocked: false,
+            settings_centered: false,
             pill_origin: None,
         }
     }
@@ -103,6 +105,7 @@ impl WindowCoordinator {
                 guard.onboarding_open = true;
                 guard.focus_unlocked = true;
             }
+            set_focus_unlock_flag(true);
             let _ = onboarding.center();
             let _ = onboarding.show();
             let _ = onboarding.set_focus();
@@ -121,7 +124,7 @@ impl WindowCoordinator {
         for label in ALL_OVERLAY_LABELS {
             if let Some(win) = app.get_webview_window(label) {
                 let window_focus_allowed =
-                    unlocked && (label == "answer" || label == "settings" || label == "onboarding");
+                    label == "settings" || label == "onboarding" || (unlocked && label == "answer");
                 latest = apply_window_stealth_state(&win, config, window_focus_allowed)?;
             }
         }
@@ -314,8 +317,21 @@ impl WindowCoordinator {
             .get_webview_window(label)
             .ok_or_else(|| format!("window `{label}` not found"))?;
         if visible {
-            if label == "settings" || label == "onboarding" {
+            if label == "onboarding" {
                 let _ = win.center();
+            } else if label == "settings" {
+                let should_center = self
+                    .state
+                    .lock()
+                    .map(|mut g| {
+                        let first = !g.settings_centered;
+                        g.settings_centered = true;
+                        first
+                    })
+                    .unwrap_or(false);
+                if should_center {
+                    let _ = win.center();
+                }
             }
             if focus {
                 set_focus_unlock_flag(true);
@@ -362,6 +378,17 @@ impl WindowCoordinator {
             let _ = win.set_focus();
         }
         Ok(status)
+    }
+
+    pub fn begin_window_drag(&self, window: &WebviewWindow) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            begin_window_drag_windows(window)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            window.start_dragging().map_err(|e| e.to_string())
+        }
     }
 
     fn position_pill_top_center(
