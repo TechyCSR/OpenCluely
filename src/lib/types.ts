@@ -1,0 +1,157 @@
+export type HudWindowLabel = 'pill' | 'answer' | 'snipper' | 'settings' | 'onboarding';
+
+export type AudioSourceMode = 'mic' | 'loopback' | 'dual';
+
+export type LlmProviderId =
+  | 'gemini'
+  | 'groq'
+  | 'openrouter'
+  | 'openai'
+  | 'anthropic'
+  | 'ollama'
+  | 'custom';
+
+export type SttEngineMode = 'local_whisper' | 'groq_whisper' | 'deepgram' | 'azure_rest';
+
+export type WhisperModelId = 'base.en.q5_1' | 'small.q5_0' | 'large-v3-turbo-q5_0';
+
+export interface StealthConfig {
+  excludeFromCapture: boolean;
+  nonActivating: boolean;
+  opaqueMode: boolean;
+  clickThrough: boolean;
+  lockCursor: boolean;
+  opacity: number;
+}
+
+export interface StealthStatus {
+  captureExcluded: boolean;
+  nonActivating: boolean;
+  layeredStripped: boolean;
+  summary: string;
+}
+
+export interface HudVisibilitySnapshot {
+  hudVisible: boolean;
+  answerOpen: boolean;
+  settingsOpen: boolean;
+  snipperOpen: boolean;
+  onboardingOpen: boolean;
+  focusUnlocked: boolean;
+}
+
+export interface PlatformInfo {
+  os: string;
+  stealth: StealthStatus;
+}
+
+export interface CodingLanguageMeta {
+  id: string;
+  label: string;
+  shortLabel: string;
+  shikiLang: string;
+}
+
+export interface SkillMeta {
+  id: string;
+  name: string;
+  shortLabel: string;
+  description: string;
+  requiresCodeLanguage?: boolean;
+}
+
+export interface ProviderRoute {
+  provider: LlmProviderId;
+  model: string;
+  baseUrl?: string;
+  enabled: boolean;
+}
+
+export interface AnswerEntry {
+  id: string;
+  prompt: string;
+  source: 'screen' | 'snip' | 'voice' | 'chat';
+  skillId: string;
+  provider?: string;
+  model?: string;
+  latencyMs?: number;
+  ocrElapsedMs?: number;
+  content: string;
+  streaming: boolean;
+  error?: string;
+  createdAt: number;
+}
+
+export interface TranscriptLine {
+  id: string;
+  speaker: 'you' | 'interviewer';
+  text: string;
+  timestamp: number;
+  isFinal: boolean;
+}
+
+export interface StreamDelta {
+  requestId: string;
+  kind: 'start' | 'chunk' | 'done' | 'error';
+  provider?: string;
+  model?: string;
+  text?: string;
+  error?: string;
+  latencyMs?: number;
+}
+
+export interface WhisperModelSpec {
+  id: WhisperModelId;
+  filename: string;
+  url: string;
+  approxMb: number;
+  installed: boolean;
+}
+
+export interface ModelDownloadProgress {
+  modelId: WhisperModelId;
+  downloadedBytes: number;
+  totalBytes?: number;
+  percent: number;
+  done: boolean;
+}
+
+export interface CandidateProfile {
+  resumeSummary: string;
+  targetRole: string;
+  jobDescription: string;
+}
+
+export interface CaptureRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AnswerInitPayload {
+  requestId: string;
+  prompt: string;
+  source: 'screen' | 'snip' | 'voice' | 'chat';
+  skillId: string;
+  ocrElapsedMs?: number;
+}
+
+export interface AppSettings {
+  codingLanguage: string;
+  activeSkill: string;
+  audioSourceMode: AudioSourceMode;
+  sttEngine: SttEngineMode;
+  whisperModel: WhisperModelId;
+  whisperLanguage: string;
+  vadSilenceMs: number;
+  ocrPreferTextFastPath: boolean;
+  liveWatchEnabled: boolean;
+  liveWatchIntervalMs: number;
+  stealth: StealthConfig;
+  windowGapPx: number;
+  routes: ProviderRoute[];
+  typerWpm: number;
+  typerTrimIndent: boolean;
+  onboardingCompleted: boolean;
+}
