@@ -66,17 +66,60 @@
   let draft = $state<AppSettings>(untrack(() => structuredClone(settings)));
   let profileDraft = $state<CandidateProfile>(untrack(() => structuredClone(profile)));
   let keyInputs = $state<Record<string, string>>({});
+  let keyStatus = $state<string | null>(null);
+  let lastSettingsJson = '';
+  let lastProfileJson = '';
+
+  function normalizeRoutes(routes: AppSettings['routes']): AppSettings['routes'] {
+    const out = structuredClone(routes);
+    for (const preset of PROVIDER_PRESETS) {
+      if (!out.some((r) => r.provider === preset.id)) {
+        out.push({
+          provider: preset.id,
+          model: preset.defaultModel,
+          baseUrl: preset.defaultBaseUrl,
+          enabled: false,
+        });
+      }
+    }
+    return out;
+  }
 
   $effect(() => {
-    draft = structuredClone(settings);
+    const incoming = JSON.stringify(settings);
+    if (incoming !== lastSettingsJson) {
+      lastSettingsJson = incoming;
+      const cloned = structuredClone(settings);
+      cloned.routes = normalizeRoutes(cloned.routes);
+      draft = cloned;
+    }
   });
 
   $effect(() => {
-    profileDraft = structuredClone(profile);
+    const incomingProfile = JSON.stringify(profile);
+    if (incomingProfile !== lastProfileJson) {
+      lastProfileJson = incomingProfile;
+      profileDraft = structuredClone(profile);
+    }
   });
+
+  function saveKeyInput(provider: string, label: string) {
+    const raw = (keyInputs[provider] ?? '').trim();
+    if (!raw) {
+      keyStatus = `Enter a valid ${label} key before clicking Save`;
+      return;
+    }
+    onSaveKey(provider, raw);
+    keyInputs[provider] = '';
+    keyStatus = `Saved ${label} key in Windows Credential Manager`;
+    setTimeout(() => {
+      keyStatus = null;
+    }, 3200);
+  }
 
   function commit(next: AppSettings) {
     draft = next;
+    lastSettingsJson = JSON.stringify(next);
     onSave(structuredClone(next));
   }
 </script>
@@ -162,9 +205,14 @@
     <div class="flex-1 overflow-y-auto hud-scroll p-4 space-y-4 text-xs">
       {#if activeTab === 'models'}
         <div class="space-y-2.5">
-          <p class="text-[11px] text-slate-400">
-            Enable ordered fallback providers. Keys save directly into Windows Credential Manager.
-          </p>
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-[11px] text-slate-400">
+              Enable ordered fallback providers. Keys save directly into Windows Credential Manager.
+            </p>
+            {#if keyStatus}
+              <span class="text-[10px] font-medium text-emerald-300 shrink-0">{keyStatus}</span>
+            {/if}
+          </div>
           {#each draft.routes as route, idx (route.provider)}
             {@const preset = PROVIDER_PRESETS.find((p) => p.id === route.provider)}
             {@const hasStoredKey = apiKeysConfigured[route.provider] ?? false}
@@ -226,15 +274,15 @@
                       type="password"
                       value={keyInputs[route.provider] ?? ''}
                       oninput={(e) => (keyInputs[route.provider] = e.currentTarget.value)}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter') saveKeyInput(route.provider, preset?.name ?? route.provider);
+                      }}
                       placeholder={hasStoredKey ? '•••••••••••• (enter new to replace)' : 'Paste API Key'}
                       class="flex-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
                     />
                     <button
                       type="button"
-                      onclick={() => {
-                        onSaveKey(route.provider, keyInputs[route.provider] ?? '');
-                        keyInputs[route.provider] = '';
-                      }}
+                      onclick={() => saveKeyInput(route.provider, preset?.name ?? route.provider)}
                       class="rounded-lg bg-white/10 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 cursor-pointer"
                     >
                       Save
@@ -242,6 +290,27 @@
                   </div>
                 {/if}
               </div>
+              {#if route.provider === 'custom'}
+                <div class="flex items-center gap-1.5">
+                  <input
+                    type="password"
+                    value={keyInputs.custom ?? ''}
+                    oninput={(e) => (keyInputs.custom = e.currentTarget.value)}
+                    onkeydown={(e) => {
+                      if (e.key === 'Enter') saveKeyInput('custom', 'OpenAI-Compatible');
+                    }}
+                    placeholder={hasStoredKey ? '•••••••••••• (enter new to replace)' : 'Optional Bearer API Key'}
+                    class="flex-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+                  />
+                  <button
+                    type="button"
+                    onclick={() => saveKeyInput('custom', 'OpenAI-Compatible')}
+                    class="rounded-lg bg-white/10 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              {/if}
             </div>
           {/each}
         </div>
@@ -309,6 +378,70 @@
               class="w-36 accent-emerald-400"
             />
           </div>
+
+          {#if draft.sttEngine === 'deepgram' || draft.sttEngine === 'azure_rest'}
+            <div class="pt-2 border-t border-white/10 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-medium">Cloud Speech API Key ({draft.sttEngine === 'deepgram' ? 'Deepgram' : 'Azure Speech'})</span>
+                {#if apiKeysConfigured[draft.sttEngine === 'deepgram' ? 'deepgram' : 'azure_speech']}
+                  <span class="text-[10px] font-mono text-emerald-300">Key Stored</span>
+                {/if}
+              </div>
+              {#if draft.sttEngine === 'deepgram'}
+                <div class="flex items-center gap-1.5">
+                  <input
+                    type="password"
+                    value={keyInputs.deepgram ?? ''}
+                    oninput={(e) => (keyInputs.deepgram = e.currentTarget.value)}
+                    placeholder="Paste Deepgram API Key"
+                    class="flex-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+                  />
+                  <button
+                    type="button"
+                    onclick={() => saveKeyInput('deepgram', 'Deepgram')}
+                    class="rounded-lg bg-white/10 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              {:else}
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <div class="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      value={keyInputs.azure_speech ?? ''}
+                      oninput={(e) => (keyInputs.azure_speech = e.currentTarget.value)}
+                      placeholder="Azure Speech Key"
+                      class="flex-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+                    />
+                    <button
+                      type="button"
+                      onclick={() => saveKeyInput('azure_speech', 'Azure Speech')}
+                      class="rounded-lg bg-white/10 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={keyInputs.azure_region ?? ''}
+                      oninput={(e) => (keyInputs.azure_region = e.currentTarget.value)}
+                      placeholder="Region (e.g. eastus)"
+                      class="flex-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+                    />
+                    <button
+                      type="button"
+                      onclick={() => saveKeyInput('azure_region', 'Azure Region')}
+                      class="rounded-lg bg-white/10 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/if}
 
           <div class="pt-2 border-t border-white/10 space-y-2">
             <div class="font-medium">Embedded Whisper GGML Models</div>
@@ -507,6 +640,23 @@
                   commit(next);
                 }}
                 class="accent-emerald-400"
+              />
+            </label>
+
+            <label class="flex items-center justify-between cursor-pointer">
+              <div>
+                <div class="font-medium">Click-Through Passthrough (Pill & Deck)</div>
+                <div class="text-[11px] text-slate-400">Lets mouse clicks pass through Pill & Answer Deck (Settings stays clickable)</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.stealth.clickThrough}
+                onchange={(e) => {
+                  const next = structuredClone(draft);
+                  next.stealth.clickThrough = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-amber-400"
               />
             </label>
 
