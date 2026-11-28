@@ -11,12 +11,12 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindow
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowRect, GetWindowThreadProcessId, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IsWindowVisible,
-    LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, SM_SWAPBUTTON, SW_HIDE, SW_SHOWNOACTIVATE,
+    LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, SM_SWAPBUTTON, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
     SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-    SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETCURSOR, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETCURSOR, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const SUBCLASS_ID: usize = 0x0C10_E11A;
@@ -113,8 +113,8 @@ where
         })
         .map_err(|e| format!("failed dispatching UI operation to main thread: {e}"))?;
 
-    rx.recv()
-        .map_err(|_| "main thread window operation cancelled".to_string())?
+    rx.recv_timeout(Duration::from_millis(500))
+        .map_err(|_| "main thread window operation timed out".to_string())?
 }
 
 fn step_window_drag(
@@ -311,6 +311,59 @@ pub fn hide_window_instant(window: &WebviewWindow) -> Result<(), String> {
         let hwnd = to_win32_hwnd(win)?;
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        let _ = win.hide();
+        Ok(())
+    })
+}
+
+pub fn show_window_focused_synced(
+    window: &WebviewWindow,
+    config: &StealthConfig,
+) -> Result<(), String> {
+    let cfg = config.clone();
+    run_on_owning_thread(window, move |win| {
+        let _ = win.set_focusable(true);
+        let _ = win.show();
+        let hwnd = to_win32_hwnd(win)?;
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let current_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let mut local_cfg = cfg.clone();
+            local_cfg.click_through = false;
+            let next_ex = compute_ex_style_bits(current_ex, &local_cfg, true);
+            if next_ex != current_ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+            }
+            // Surface cleanly atop any existing topmost overlay (including Onboarding) and activate.
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+            let affinity = if cfg.exclude_from_capture {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            };
+            let _ = SetWindowDisplayAffinity(hwnd, affinity);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        let _ = win.set_focus();
+        Ok(())
+    })
+}
+
+pub fn focus_window_synced(window: &WebviewWindow) -> Result<(), String> {
+    run_on_owning_thread(window, |win| {
+        let _ = win.set_focus();
+        let hwnd = to_win32_hwnd(win)?;
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
         }
         Ok(())
     })
