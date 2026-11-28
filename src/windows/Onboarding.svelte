@@ -1,0 +1,140 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { ArrowRight, CheckCircle2, Cpu, Mic, Shield } from 'lucide-svelte';
+  import type { AppSettings, StealthStatus } from '../lib/types';
+
+  interface Props {
+    settings: AppSettings;
+    stealth: StealthStatus;
+    onFinish: (next: AppSettings) => void;
+  }
+
+  let { settings, stealth, onFinish }: Props = $props();
+
+  let step = $state(1);
+  let draft = $state<AppSettings>(untrack(() => structuredClone(settings)));
+
+  function finish() {
+    draft.onboardingCompleted = true;
+    onFinish(structuredClone(draft));
+  }
+</script>
+
+<div class="w-full h-full p-2">
+  <div class="hud-surface w-full h-full rounded-2xl p-6 flex flex-col justify-between text-slate-100">
+    <div>
+      <div class="flex items-center justify-between mb-6">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-emerald-400 led-pulse"></span>
+          <span class="text-xs font-semibold tracking-wide">OpenCluely v2</span>
+        </div>
+        <span class="text-[11px] font-mono text-slate-400">Step {step} / 3</span>
+      </div>
+
+      {#if step === 1}
+        <div class="space-y-4">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/30">
+            <Shield class="w-5 h-5 text-emerald-300" />
+          </div>
+          <h1 class="text-lg font-semibold">Native Windows Stealth Active</h1>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Pure Rust core with zero telemetry and zero cloud accounts. Your HUD uses native capture exclusion and non-activating overlays so screen shares and active editors stay undisturbed.
+          </p>
+          <div class="rounded-xl border border-white/10 bg-white/[0.04] p-3 text-xs flex items-center justify-between">
+            <span class="text-slate-300">{stealth.summary}</span>
+            <CheckCircle2 class="w-4 h-4 text-emerald-400 shrink-0" />
+          </div>
+        </div>
+      {:else if step === 2}
+        <div class="space-y-4">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/30">
+            <Cpu class="w-5 h-5 text-emerald-300" />
+          </div>
+          <h1 class="text-lg font-semibold">Connect Primary AI Route</h1>
+          <p class="text-xs text-slate-400">
+            Choose Google Gemini, Groq, OpenRouter, or local Ollama. You can configure fallback routes any time in Preferences (`Ctrl+,`).
+          </p>
+          <div class="grid grid-cols-2 gap-2">
+            {#each ['gemini', 'groq', 'openrouter', 'ollama'] as p (p)}
+              <button
+                type="button"
+                onclick={() => {
+                  draft.routes = draft.routes.map((r) => ({
+                    ...r,
+                    enabled: r.provider === p,
+                  }));
+                }}
+                class="rounded-xl border p-3 text-left text-xs transition-colors cursor-pointer {draft.routes.find((r) => r.provider === p)?.enabled
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-100'
+                  : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'}"
+              >
+                <div class="font-medium capitalize">{p}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">
+                  {p === 'ollama' ? 'Local offline model' : 'BYOK via Windows Credential Manager'}
+                </div>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {:else}
+        <div class="space-y-4">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-400/30">
+            <Mic class="w-5 h-5 text-cyan-300" />
+          </div>
+          <h1 class="text-lg font-semibold">Dual Audio & Embedded Whisper</h1>
+          <p class="text-xs text-slate-400">
+            Captures both your microphone and interviewer system speaker loopback natively without Python dependencies.
+          </p>
+          <div class="space-y-2">
+            {#each [
+              { id: 'base.en.q5_1', title: 'base.en (~60 MB)', desc: 'Instant response on CPU laptops.' },
+              { id: 'small.q5_0', title: 'small (~180 MB)', desc: 'Recommended balance of speed and technical accuracy.' },
+            ] as model (model.id)}
+              <button
+                type="button"
+                onclick={() => {
+                  draft.whisperModel = model.id as AppSettings['whisperModel'];
+                }}
+                class="w-full rounded-xl border p-3 text-left text-xs transition-colors cursor-pointer {draft.whisperModel === model.id
+                  ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100'
+                  : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'}"
+              >
+                <div class="font-medium">{model.title}</div>
+                <div class="text-[10px] text-slate-400">{model.desc}</div>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+
+    <div class="flex items-center justify-between pt-4 border-t border-white/10">
+      <button
+        type="button"
+        disabled={step === 1}
+        onclick={() => (step = Math.max(1, step - 1))}
+        class="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:text-white disabled:opacity-0 cursor-pointer"
+      >
+        Back
+      </button>
+
+      {#if step < 3}
+        <button
+          type="button"
+          onclick={() => (step += 1)}
+          class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/40 px-4 py-1.5 text-xs font-medium text-emerald-100 transition-colors cursor-pointer"
+        >
+          Continue <ArrowRight class="w-3.5 h-3.5" />
+        </button>
+      {:else}
+        <button
+          type="button"
+          onclick={finish}
+          class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 py-1.5 text-xs font-semibold text-slate-950 transition-colors cursor-pointer"
+        >
+          Launch HUD
+        </button>
+      {/if}
+    </div>
+  </div>
+</div>
