@@ -1,0 +1,24 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Environment & local secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Downloaded local models & user caches
+models/
+*.gguf
+*.bin
+*.onnx
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
