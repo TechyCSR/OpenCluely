@@ -12,6 +12,7 @@
     X,
   } from 'lucide-svelte';
   import DropdownMenu from '../components/DropdownMenu.svelte';
+  import { handleDragRegionMouseDown } from '../lib/drag';
   import {
     BUILTIN_SKILLS,
     CODING_LANGUAGES,
@@ -34,6 +35,8 @@
     whisperModels: WhisperModelSpec[];
     downloadProgress: ModelDownloadProgress | null;
     profile: CandidateProfile;
+    fileDragActive?: boolean;
+    dropFeedback?: string | null;
     onSave: (next: AppSettings) => void;
     onSaveKey: (provider: string, key: string) => void;
     onDownloadWhisper: (modelId: WhisperModelId) => void;
@@ -49,6 +52,8 @@
     whisperModels,
     downloadProgress,
     profile,
+    fileDragActive = false,
+    dropFeedback = null,
     onSave,
     onSaveKey,
     onDownloadWhisper,
@@ -78,14 +83,15 @@
 
 <div class="w-full h-full p-2">
   <div
-    class="hud-surface w-full h-full rounded-2xl flex flex-col overflow-hidden text-slate-100 {draft.stealth.opaqueMode ? 'opaque-mode' : ''}"
+    class="hud-surface w-full h-full rounded-2xl flex flex-col overflow-hidden text-slate-100 {draft.stealth.opaqueMode ? 'opaque-mode' : ''} {fileDragActive ? 'ring-1 ring-emerald-400/75' : ''}"
   >
     <!-- Header -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      data-tauri-drag-region
-      class="px-4 py-3 border-b border-white/10 bg-white/[0.03] flex items-center justify-between cursor-grab active:cursor-grabbing shrink-0"
+      onmousedown={handleDragRegionMouseDown}
+      class="px-4 py-3 border-b border-white/10 bg-white/[0.03] flex items-center justify-between select-none cursor-grab active:cursor-grabbing shrink-0"
     >
-      <div class="flex items-center gap-2.5">
+      <div class="flex items-center gap-2.5 pointer-events-none">
         <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
         <h1 class="text-xs font-semibold tracking-wide uppercase text-slate-200">
           Preferences
@@ -113,6 +119,16 @@
         </button>
       </div>
     </div>
+
+    {#if fileDragActive}
+      <div class="px-4 py-1.5 bg-emerald-500/15 border-b border-emerald-400/30 text-[11px] font-medium text-emerald-200 shrink-0">
+        Drop .txt / .md resume file to import into Candidate Profile
+      </div>
+    {:else if dropFeedback}
+      <div class="px-4 py-1.5 bg-emerald-500/10 border-b border-emerald-400/20 text-[11px] text-emerald-200 shrink-0">
+        {dropFeedback}
+      </div>
+    {/if}
 
     <!-- Navigation Pills -->
     <div class="px-4 py-2 border-b border-white/10 flex items-center gap-1.5 shrink-0">
