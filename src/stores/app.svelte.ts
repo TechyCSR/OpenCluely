@@ -47,10 +47,18 @@ export const defaultSettings: AppSettings = {
     { provider: 'gemini', model: 'gemini-2.5-flash', enabled: true },
     { provider: 'groq', model: 'llama-3.3-70b-versatile', enabled: false },
     { provider: 'openrouter', model: 'openrouter/auto', enabled: false },
+    { provider: 'openai', model: 'gpt-4.1-mini', enabled: false },
+    { provider: 'anthropic', model: 'claude-sonnet-4-20250514', enabled: false },
     {
       provider: 'ollama',
       model: 'qwen2.5-coder:7b',
       baseUrl: 'http://127.0.0.1:11434',
+      enabled: false,
+    },
+    {
+      provider: 'custom',
+      model: 'llama-3.3-70b-instruct',
+      baseUrl: 'https://api.example.com/v1',
       enabled: false,
     },
   ],
@@ -86,7 +94,10 @@ export function createHudClient() {
       return invoke('close_snipper');
     },
     async toggleSettings(open?: boolean): Promise<void> {
-      return invoke('toggle_settings_window', { open });
+      return invoke('toggle_settings_window', { open: open ?? null });
+    },
+    async isSettingsShortcutRegistered(): Promise<boolean> {
+      return invoke<boolean>('is_settings_shortcut_registered');
     },
     async toggleClickThrough(): Promise<StealthStatus> {
       return invoke<StealthStatus>('toggle_click_through');
