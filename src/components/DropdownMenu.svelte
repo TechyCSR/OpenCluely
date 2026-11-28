@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { ChevronDown, Check } from 'lucide-svelte';
 
   export interface DropdownOption {
@@ -29,10 +30,15 @@
   let menuRoot = $state<HTMLDivElement | null>(null);
 
   const selected = $derived(options.find((o) => o.id === value) ?? options[0]);
+  let lastCollapseSignal = untrack(() => collapseSignal);
 
   $effect(() => {
-    if (collapseSignal > 0 && open) {
-      setOpen(false);
+    const sig = collapseSignal;
+    if (sig !== lastCollapseSignal) {
+      lastCollapseSignal = sig;
+      if (untrack(() => open)) {
+        setOpen(false);
+      }
     }
   });
 
@@ -63,7 +69,15 @@
 
 <svelte:document onpointerdown={handleDocumentPointerDown} onkeydown={handleDocumentKeyDown} />
 
-<div bind:this={menuRoot} class="relative inline-block text-left" data-no-drag data-tauri-drag-region="false">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  bind:this={menuRoot}
+  onmousedown={(e) => e.stopPropagation()}
+  onpointerdown={(e) => e.stopPropagation()}
+  class="relative inline-block text-left"
+  data-no-drag
+  data-tauri-drag-region="false"
+>
   <button
     type="button"
     onclick={() => setOpen(!open)}
