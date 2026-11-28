@@ -1,0 +1,233 @@
+<script lang="ts">
+  import {
+    Camera,
+    Crop,
+    EyeOff,
+    GripVertical,
+    MessageSquare,
+    Mic,
+    MicOff,
+    MousePointerClick,
+    Settings,
+    Shield,
+  } from 'lucide-svelte';
+  import DropdownMenu from '../components/DropdownMenu.svelte';
+  import { BUILTIN_SKILLS, CODING_LANGUAGES, findSkill } from '../lib/catalog';
+  import type { AppSettings, AudioSourceMode, StealthStatus } from '../lib/types';
+
+  interface Props {
+    settings: AppSettings;
+    stealth: StealthStatus;
+    listening: boolean;
+    answerOpen: boolean;
+    onSnap: () => void;
+    onSnip: () => void;
+    onToggleMic: () => void;
+    onCycleAudioMode: (mode: AudioSourceMode) => void;
+    onSelectSkill: (skillId: string) => void;
+    onSelectLanguage: (langId: string) => void;
+    onToggleAnswer: () => void;
+    onToggleClickThrough: () => void;
+    onOpenSettings: () => void;
+    onHideAll: () => void;
+    onPopoverStateChange: (open: boolean) => void;
+  }
+
+  let {
+    settings,
+    stealth,
+    listening,
+    answerOpen,
+    onSnap,
+    onSnip,
+    onToggleMic,
+    onCycleAudioMode,
+    onSelectSkill,
+    onSelectLanguage,
+    onToggleAnswer,
+    onToggleClickThrough,
+    onOpenSettings,
+    onHideAll,
+    onPopoverStateChange,
+  }: Props = $props();
+
+  let skillMenuOpen = $state(false);
+  let langMenuOpen = $state(false);
+
+  const activeSkillMeta = $derived(findSkill(settings.activeSkill));
+  const surfaceStyle = $derived(
+    settings.stealth.opaqueMode
+      ? ''
+      : `background: rgba(11, 13, 18, ${Math.max(0.35, Math.min(0.98, settings.stealth.opacity)).toFixed(2)});`
+  );
+
+  function updatePopoverHeight(which: 'skill' | 'lang', open: boolean) {
+    if (which === 'skill') skillMenuOpen = open;
+    else langMenuOpen = open;
+    onPopoverStateChange(skillMenuOpen || langMenuOpen);
+  }
+
+  function nextAudioMode() {
+    const order: AudioSourceMode[] = ['dual', 'loopback', 'mic'];
+    const idx = order.indexOf(settings.audioSourceMode);
+    onCycleAudioMode(order[(idx + 1) % order.length]);
+  }
+</script>
+
+<div class="w-full h-full flex flex-col items-stretch p-1">
+  <div
+    class="hud-surface h-[40px] w-full rounded-xl px-2 flex items-center justify-between gap-1 text-slate-200 {settings.stealth.opaqueMode ? 'opaque-mode' : ''}"
+    style={surfaceStyle}
+  >
+    <!-- Drag Grip + Stealth LED -->
+    <div
+      data-tauri-drag-region
+      class="flex items-center gap-1.5 pl-1 pr-1.5 py-1 cursor-grab active:cursor-grabbing shrink-0"
+      title={stealth.summary}
+    >
+      <GripVertical class="w-3.5 h-3.5 text-slate-500 pointer-events-none" />
+      <span
+        class="h-2 w-2 rounded-full transition-colors {settings.stealth.clickThrough
+          ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]'
+          : stealth.captureExcluded
+            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+            : 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.75)]'}"
+      ></span>
+    </div>
+
+    <!-- Capture Actions -->
+    <div class="flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        onclick={onSnap}
+        class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium hover:bg-white/10 text-slate-100 transition-colors cursor-pointer"
+        title="Snap screen & solve (Ctrl+Shift+S)"
+      >
+        <Camera class="w-3.5 h-3.5 text-emerald-300" />
+        <span class="hidden sm:inline">Snap</span>
+      </button>
+
+      <button
+        type="button"
+        onclick={onSnip}
+        class="inline-flex items-center justify-center rounded-lg p-1.5 hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
+        title="Select region snip (Ctrl+Shift+A)"
+      >
+        <Crop class="w-3.5 h-3.5" />
+      </button>
+    </div>
+
+    <div class="h-4 w-px bg-white/10 shrink-0"></div>
+
+    <!-- Audio Control + Source Pill -->
+    <div class="flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        onclick={onToggleMic}
+        class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {listening
+          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
+          : 'hover:bg-white/10 text-slate-300'}"
+        title="Toggle real-time speech listening (Alt+R)"
+      >
+        {#if listening}
+          <Mic class="w-3.5 h-3.5 text-cyan-300 led-pulse" />
+          <span class="text-[10px] font-mono">LIVE</span>
+        {:else}
+          <MicOff class="w-3.5 h-3.5 text-slate-400" />
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        onclick={nextAudioMode}
+        class="rounded px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-400 hover:text-slate-100 hover:bg-white/10 transition-colors cursor-pointer"
+        title="Audio channel mode: Dual / Loopback / Mic"
+      >
+        {settings.audioSourceMode === 'dual'
+          ? 'DUAL'
+          : settings.audioSourceMode === 'loopback'
+            ? 'SYS'
+            : 'MIC'}
+      </button>
+    </div>
+
+    <div class="h-4 w-px bg-white/10 shrink-0"></div>
+
+    <!-- In-DOM Skill & Language Selectors (zero native <select> capture leaks) -->
+    <div class="flex items-center gap-0.5">
+      <DropdownMenu
+        value={settings.activeSkill}
+        options={BUILTIN_SKILLS.map((s) => ({
+          id: s.id,
+          label: s.name,
+          shortLabel: s.shortLabel,
+          description: s.description,
+        }))}
+        onSelect={onSelectSkill}
+        onOpenChange={(open) => updatePopoverHeight('skill', open)}
+      />
+
+      {#if activeSkillMeta.requiresCodeLanguage !== false}
+        <DropdownMenu
+          value={settings.codingLanguage}
+          options={CODING_LANGUAGES.map((l) => ({
+            id: l.id,
+            label: l.label,
+            shortLabel: l.shortLabel,
+          }))}
+          onSelect={onSelectLanguage}
+          onOpenChange={(open) => updatePopoverHeight('lang', open)}
+        />
+      {/if}
+    </div>
+
+    <div class="h-4 w-px bg-white/10 shrink-0"></div>
+
+    <!-- Right Controls -->
+    <div class="flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        onclick={onToggleAnswer}
+        class="rounded-lg p-1.5 transition-colors cursor-pointer {answerOpen
+          ? 'bg-white/15 text-white'
+          : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
+        title="Toggle Answer & Follow-up Deck (Ctrl+Shift+C)"
+      >
+        <MessageSquare class="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        type="button"
+        onclick={onToggleClickThrough}
+        class="rounded-lg p-1.5 transition-colors cursor-pointer {settings.stealth.clickThrough
+          ? 'bg-amber-500/20 text-amber-300'
+          : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
+        title="Toggle click-through passthrough (Alt+A)"
+      >
+        <MousePointerClick class="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        type="button"
+        onclick={onOpenSettings}
+        class="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+        title="Settings (Ctrl+,)"
+      >
+        {#if stealth.captureExcluded}
+          <Settings class="w-3.5 h-3.5" />
+        {:else}
+          <Shield class="w-3.5 h-3.5 text-rose-400" />
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        onclick={onHideAll}
+        class="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100 transition-colors cursor-pointer"
+        title="Hide entire HUD (Ctrl+Shift+V · Panic Ctrl+Alt+Q)"
+      >
+        <EyeOff class="w-3.5 h-3.5" />
+      </button>
+    </div>
+  </div>
+</div>
