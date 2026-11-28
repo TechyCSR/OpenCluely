@@ -88,7 +88,7 @@
         langMenuOpen = false;
         onPopoverStateChange(false);
       }
-    }, 260);
+    }, 380);
   }
 
   function updatePopoverHeight(which: 'skill' | 'lang', open: boolean) {
@@ -237,26 +237,28 @@
 
       <button
         type="button"
-        onclick={onToggleClickThrough}
-        class="rounded-lg p-1.5 transition-colors cursor-pointer {settings.stealth.clickThrough
-          ? 'bg-amber-500/20 text-amber-300'
-          : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
-        title="Toggle click-through passthrough (Alt+A)"
-      >
-        <MousePointerClick class="w-3.5 h-3.5" />
-      </button>
-
-      <button
-        type="button"
         onclick={onOpenSettings}
         class="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-        title="Settings (Ctrl+,)"
+        title="Settings & API Keys (Ctrl+,)"
       >
         {#if stealth.captureExcluded}
           <Settings class="w-3.5 h-3.5" />
         {:else}
           <Shield class="w-3.5 h-3.5 text-rose-400" />
         {/if}
+      </button>
+
+      <div class="h-3.5 w-px bg-white/10 mx-0.5 shrink-0"></div>
+
+      <button
+        type="button"
+        onclick={onToggleClickThrough}
+        class="rounded-lg p-1.5 transition-colors cursor-pointer {settings.stealth.clickThrough
+          ? 'bg-amber-500/20 text-amber-300'
+          : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
+        title="Toggle click-through passthrough on Pill & Answer (Alt+A)"
+      >
+        <MousePointerClick class="w-3.5 h-3.5" />
       </button>
 
       <button
