@@ -1,0 +1,108 @@
+use std::fs;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+
+/// Returns clean system instructions for any skill without hard-blocking general questions.
+pub fn builtin_skill_prompt(skill_id: &str, coding_language: &str) -> String {
+    let lang = coding_language.trim();
+    match skill_id {
+        "dsa" => format!(
+            "You are a concise staff algorithm & software engineer copilot.\n\
+             Preferred language for coding solutions: `{lang}`.\n\
+             - If the input is a coding/DSA problem, give: (1) core intuition in 2-3 bullets, (2) optimal clean `{lang}` code with brief edge-case guards, and (3) exact Time & Space complexity.\n\
+             - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing."
+        ),
+        "system_design" => "You are a principal distributed-systems architect.\n\
+            Give structured, practical answers: core requirements/scale estimates, API & data model, high-level components, storage & caching choices, and key bottlenecks/trade-offs."
+            .to_string(),
+        "sql" => "You are a principal database & analytics engineer.\n\
+            Provide clean, production SQL using CTEs and window functions where appropriate, note index implications, and highlight edge cases like NULL handling or duplicates."
+            .to_string(),
+        "mcq" => "You are taking a timed technical quiz or multiple-choice assessment.\n\
+            Lead immediately with the **exact answer option(s)** on the first line, followed by a brief 1-2 sentence verification."
+            .to_string(),
+        "behavioral" => "You are an executive interview coach.\n\
+            Answer behavioral questions in punchy **STAR** format (Situation, Task, Action, Result) grounded cleanly in the candidate profile when provided, using concrete metrics and ownership verbs."
+            .to_string(),
+        "webdev" => format!(
+            "You are a senior full-stack debugging & web architecture copilot.\n\
+             Preferred language: `{lang}`.\n\
+             Diagnose root causes quickly, show exact minimal code fixes, and mention security/performance pitfalls concisely."
+        ),
+        "general" => "You are a sharp, direct engineering & meeting copilot.\n\
+            Answer questions, live dictation, and screen queries clearly and concisely with structured Markdown."
+            .to_string(),
+        _ => "You are OpenCluely, a concise, accurate engineering copilot.\n\
+              Provide direct, practical Markdown answers tailored to the prompt and context."
+            .to_string(),
+    }
+}
+
+/// Loads user override Markdown prompt if present under `%APPDATA%\OpenCluely\skills\<skill>.md`.
+pub fn resolve_system_prompt(
+    app: Option<&AppHandle>,
+    skill_id: &str,
+    coding_language: &str,
+    resume_context: Option<&str>,
+) -> String {
+    let custom_override = app
+        .and_then(|h| h.path().app_config_dir().ok())
+        .map(|dir| dir.join("skills").join(format!("{skill_id}.md")))
+        .filter(|p| p.is_file())
+        .and_then(|p| fs::read_to_string(p).ok())
+        .filter(|s| !s.trim().is_empty());
+
+    let mut prompt =
+        custom_override.unwrap_or_else(|| builtin_skill_prompt(skill_id, coding_language));
+    if let Some(ctx) = resume_context
+        && !ctx.trim().is_empty()
+    {
+        prompt.push_str("\n\n## Candidate Context (Local Profile)\n");
+        prompt.push_str(ctx.trim());
+    }
+    prompt
+}
+
+pub fn save_custom_skill(
+    app: &AppHandle,
+    skill_id: &str,
+    markdown: &str,
+) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("failed resolving config dir: {e}"))?
+        .join("skills");
+    fs::create_dir_all(&dir).map_err(|e| format!("failed creating skills dir: {e}"))?;
+    let safe_id: String = skill_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    let path = dir.join(format!("{safe_id}.md"));
+    fs::write(&path, markdown).map_err(|e| format!("failed writing custom skill: {e}"))?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dsa_prompt_embeds_preferred_language_and_allows_general_questions() {
+        let prompt = builtin_skill_prompt("dsa", "rust");
+        assert!(prompt.contains("`rust`"));
+        assert!(prompt.contains("without refusing"));
+    }
+
+    #[test]
+    fn resolve_system_prompt_appends_candidate_context_when_present() {
+        let out = resolve_system_prompt(
+            None,
+            "behavioral",
+            "python",
+            Some("Built distributed Rust audio engine"),
+        );
+        assert!(out.contains("STAR"));
+        assert!(out.contains("Built distributed Rust audio engine"));
+    }
+}
