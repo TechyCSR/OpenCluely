@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ArrowRight, CheckCircle2, Cpu, Mic, Shield } from 'lucide-svelte';
+  import { ArrowRight, CheckCircle2, Cpu, GripHorizontal, Mic, Shield } from 'lucide-svelte';
+  import { handleDragRegionMouseDown } from '../lib/drag';
   import type { AppSettings, StealthStatus } from '../lib/types';
 
   interface Props {
@@ -23,12 +24,17 @@
 <div class="w-full h-full p-2">
   <div class="hud-surface w-full h-full rounded-2xl p-6 flex flex-col justify-between text-slate-100">
     <div>
-      <div class="flex items-center justify-between mb-6">
-        <div class="flex items-center gap-2">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        onmousedown={handleDragRegionMouseDown}
+        class="flex items-center justify-between mb-6 pb-2 border-b border-white/10 select-none cursor-grab active:cursor-grabbing"
+      >
+        <div class="flex items-center gap-2 pointer-events-none">
+          <GripHorizontal class="w-3.5 h-3.5 text-slate-500" />
           <span class="h-2.5 w-2.5 rounded-full bg-emerald-400 led-pulse"></span>
           <span class="text-xs font-semibold tracking-wide">OpenCluely v2</span>
         </div>
-        <span class="text-[11px] font-mono text-slate-400">Step {step} / 3</span>
+        <span class="text-[11px] font-mono text-slate-400 pointer-events-none">Step {step} / 3</span>
       </div>
 
       {#if step === 1}
