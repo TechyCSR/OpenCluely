@@ -1,0 +1,432 @@
+use crate::ai::providers::{ChatMessage, InferenceRequest};
+use crate::ai::router::{StreamDelta, run_with_failover};
+use crate::config::secrets;
+use crate::config::settings::{AppSettings, AudioSourceMode, SttEngineMode};
+use crate::platform::traits::{
+    AudioCapture, AudioChunk, AudioSourceKind, CaptureRect, OcrEngine, ScreenGrabber,
+};
+use crate::skills::loader::resolve_system_prompt;
+use crate::skills::profile::CandidateProfile;
+use crate::stt::cloud_stt;
+use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, VadScorer};
+use crate::stt::whisper::WhisperEngine;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::mpsc;
+use tracing::warn;
+
+#[cfg(target_os = "windows")]
+use crate::platform::windows::{
+    audio::WindowsAudioCapture,
+    capture::{WindowsScreenGrabber, encode_frame_jpeg, frame_fingerprint},
+    ocr::WindowsOcrEngine,
+};
+
+const MAX_HISTORY_MESSAGES: usize = 12;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptEventPayload {
+    pub id: String,
+    pub speaker: &'static str,
+    pub text: String,
+    pub is_final: bool,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureSummary {
+    pub skipped_unchanged: bool,
+    pub used_ocr_fast_path: bool,
+    pub ocr_elapsed_ms: Option<u64>,
+    pub ocr_preview: String,
+}
+
+pub struct PipelineRuntime {
+    pub http_client: reqwest::Client,
+    pub whisper: Arc<WhisperEngine>,
+    pub models_dir: PathBuf,
+    pub history: Mutex<Vec<ChatMessage>>,
+    pub last_watch_hash: Mutex<Option<[u8; 32]>>,
+    audio_worker: Mutex<Option<ActiveAudioPipeline>>,
+}
+
+struct ActiveAudioPipeline {
+    #[cfg(target_os = "windows")]
+    capture: WindowsAudioCapture,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+pub struct PromptRunInput {
+    pub request_id: String,
+    pub prompt: String,
+    pub image_jpeg: Option<Vec<u8>>,
+}
+
+impl PipelineRuntime {
+    pub fn new(models_dir: PathBuf) -> Self {
+        let http_client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(90))
+            .build()
+            .expect("failed building reqwest HTTPS client");
+
+        Self {
+            http_client,
+            whisper: Arc::new(WhisperEngine::new(models_dir.clone())),
+            models_dir,
+            history: Mutex::new(Vec::new()),
+            last_watch_hash: Mutex::new(None),
+            audio_worker: Mutex::new(None),
+        }
+    }
+
+    pub fn clear_history(&self) {
+        if let Ok(mut guard) = self.history.lock() {
+            guard.clear();
+        }
+        if let Ok(mut hash) = self.last_watch_hash.lock() {
+            *hash = None;
+        }
+    }
+
+    pub fn push_history_turn(&self, user: String, assistant: String) {
+        if let Ok(mut guard) = self.history.lock() {
+            guard.push(ChatMessage {
+                role: "user".to_string(),
+                text: user,
+            });
+            guard.push(ChatMessage {
+                role: "assistant".to_string(),
+                text: assistant,
+            });
+            while guard.len() > MAX_HISTORY_MESSAGES {
+                guard.remove(0);
+            }
+        }
+    }
+
+    pub fn snapshot_history(&self) -> Vec<ChatMessage> {
+        self.history.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn start_listening(&self, app: AppHandle, settings: AppSettings) -> Result<(), String> {
+        self.stop_listening()?;
+
+        #[cfg(target_os = "windows")]
+        {
+            let (tx, mut rx) = mpsc::unbounded_channel::<AudioChunk>();
+            let capture = WindowsAudioCapture::new(tx);
+            let (mic_on, loopback_on) = match settings.audio_source_mode {
+                AudioSourceMode::Mic => (true, false),
+                AudioSourceMode::Loopback => (false, true),
+                AudioSourceMode::Dual => (true, true),
+            };
+            capture.start(mic_on, loopback_on)?;
+
+            let whisper = Arc::clone(&self.whisper);
+            let http = self.http_client.clone();
+            let silero_path = self.models_dir.join("ggml-silero-v5.1.2.bin");
+            let task = tauri::async_runtime::spawn(async move {
+                let mut scorer: Box<dyn VadScorer> = match SileroVadGgml::try_load(&silero_path) {
+                    Ok(vad) => Box::new(vad),
+                    Err(_) => Box::new(AdaptiveRmsVad::default()),
+                };
+                let mut detector = TurnDetector::new(16_000, settings.vad_silence_ms);
+                let mut mic_buf = Vec::<f32>::with_capacity(1024);
+                let mut loop_buf = Vec::<f32>::with_capacity(1024);
+                let mut turn_counter: u64 = 0;
+
+                while let Some(chunk) = rx.recv().await {
+                    let buf = match chunk.source {
+                        AudioSourceKind::Microphone => &mut mic_buf,
+                        AudioSourceKind::Loopback => &mut loop_buf,
+                    };
+                    buf.extend_from_slice(&chunk.samples);
+
+                    while buf.len() >= 512 {
+                        let frame: Vec<f32> = buf.drain(..512).collect();
+                        let prob = scorer.speech_probability(&frame);
+                        match detector.push_frame(chunk.source, &frame, prob) {
+                            TurnAction::None => {}
+                            TurnAction::EmitPartial { source, samples } => {
+                                if let Ok(text) =
+                                    transcribe_turn(&whisper, &http, &settings, samples).await
+                                    && !text.is_empty()
+                                {
+                                    let _ = app.emit(
+                                        "hud:transcript-line",
+                                        TranscriptEventPayload {
+                                            id: format!("live-{turn_counter}"),
+                                            speaker: speaker_label(source),
+                                            text,
+                                            is_final: false,
+                                            timestamp: now_ms(),
+                                        },
+                                    );
+                                }
+                            }
+                            TurnAction::FinalizeTurn { source, samples } => {
+                                turn_counter += 1;
+                                if let Ok(text) =
+                                    transcribe_turn(&whisper, &http, &settings, samples).await
+                                    && !text.is_empty()
+                                {
+                                    let _ = app.emit(
+                                        "hud:transcript-line",
+                                        TranscriptEventPayload {
+                                            id: format!("turn-{turn_counter}"),
+                                            speaker: speaker_label(source),
+                                            text,
+                                            is_final: true,
+                                            timestamp: now_ms(),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+            if let Ok(mut guard) = self.audio_worker.lock() {
+                *guard = Some(ActiveAudioPipeline { capture, task });
+            }
+            Ok(())
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (app, settings);
+            Err("Audio capture implemented on Windows in Milestone 1".to_string())
+        }
+    }
+
+    pub fn stop_listening(&self) -> Result<(), String> {
+        let taken = self
+            .audio_worker
+            .lock()
+            .map_err(|_| "audio worker lock poisoned".to_string())?
+            .take();
+        if let Some(worker) = taken {
+            #[cfg(target_os = "windows")]
+            {
+                let _ = worker.capture.stop();
+            }
+            worker.task.abort();
+        }
+        Ok(())
+    }
+
+    pub async fn run_prompt_with_stream<F>(
+        &self,
+        app: &AppHandle,
+        settings: &AppSettings,
+        profile: &CandidateProfile,
+        input: PromptRunInput,
+        mut on_delta: F,
+    ) -> Result<String, String>
+    where
+        F: FnMut(StreamDelta),
+    {
+        let sys_prompt = resolve_system_prompt(
+            Some(app),
+            &settings.active_skill,
+            &settings.coding_language,
+            Some(&profile.to_prompt_context()),
+        );
+        let history = self.snapshot_history();
+        let req = InferenceRequest {
+            system_prompt: sys_prompt,
+            history,
+            user_prompt: input.prompt.clone(),
+            image_jpeg: input.image_jpeg,
+        };
+
+        let mut full_answer = String::new();
+        run_with_failover(
+            &self.http_client,
+            &settings.routes,
+            &input.request_id,
+            &req,
+            |delta| {
+                if delta.kind == "chunk"
+                    && let Some(t) = &delta.text
+                {
+                    full_answer.push_str(t);
+                }
+                on_delta(delta);
+            },
+        )
+        .await?;
+
+        if !full_answer.is_empty() {
+            self.push_history_turn(input.prompt, full_answer.clone());
+        }
+        Ok(full_answer)
+    }
+
+    pub fn capture_screen_for_solve(
+        &self,
+        scale_factor: f64,
+        rect: Option<CaptureRect>,
+        settings: &AppSettings,
+        skip_if_unchanged: bool,
+    ) -> Result<(CaptureSummary, String, Option<Vec<u8>>), String> {
+        #[cfg(target_os = "windows")]
+        {
+            let frame = WindowsScreenGrabber::with_scale(scale_factor).capture_screen(rect)?;
+            let hash = frame_fingerprint(&frame.rgba);
+
+            if skip_if_unchanged
+                && let Ok(guard) = self.last_watch_hash.lock()
+                && guard.as_ref() == Some(&hash)
+            {
+                return Ok((
+                    CaptureSummary {
+                        skipped_unchanged: true,
+                        used_ocr_fast_path: false,
+                        ocr_elapsed_ms: None,
+                        ocr_preview: String::new(),
+                    },
+                    String::new(),
+                    None,
+                ));
+            }
+            if let Ok(mut guard) = self.last_watch_hash.lock() {
+                *guard = Some(hash);
+            }
+
+            if settings.ocr_prefer_text_fast_path {
+                match WindowsOcrEngine.extract_text(&frame) {
+                    Ok(ocr) if ocr.text.len() >= 24 => {
+                        let preview = ocr.text.chars().take(120).collect::<String>();
+                        let prompt = format!(
+                            "Analyze this extracted screen content ({} lines, {}ms local OCR) and provide the best solution:\n\n{}",
+                            ocr.line_count, ocr.elapsed_ms, ocr.text
+                        );
+                        return Ok((
+                            CaptureSummary {
+                                skipped_unchanged: false,
+                                used_ocr_fast_path: true,
+                                ocr_elapsed_ms: Some(ocr.elapsed_ms),
+                                ocr_preview: preview,
+                            },
+                            prompt,
+                            None,
+                        ));
+                    }
+                    Ok(ocr) => {
+                        let jpeg = encode_frame_jpeg(&frame, 1600, 84)?;
+                        return Ok((
+                            CaptureSummary {
+                                skipped_unchanged: false,
+                                used_ocr_fast_path: false,
+                                ocr_elapsed_ms: Some(ocr.elapsed_ms),
+                                ocr_preview: ocr.text,
+                            },
+                            "Analyze the captured screenshot and solve or explain clearly."
+                                .to_string(),
+                            Some(jpeg),
+                        ));
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "Windows.Media.Ocr fallback to JPEG vision");
+                    }
+                }
+            }
+
+            let jpeg = encode_frame_jpeg(&frame, 1600, 84)?;
+            Ok((
+                CaptureSummary {
+                    skipped_unchanged: false,
+                    used_ocr_fast_path: false,
+                    ocr_elapsed_ms: None,
+                    ocr_preview: String::new(),
+                },
+                "Analyze the captured screenshot and solve or explain clearly.".to_string(),
+                Some(jpeg),
+            ))
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (scale_factor, rect, settings, skip_if_unchanged);
+            Err("Screen capture implemented on Windows in Milestone 1".to_string())
+        }
+    }
+}
+
+async fn transcribe_turn(
+    whisper: &Arc<WhisperEngine>,
+    http: &reqwest::Client,
+    settings: &AppSettings,
+    samples: Vec<f32>,
+) -> Result<String, String> {
+    match settings.stt_engine {
+        SttEngineMode::LocalWhisper => {
+            let engine = Arc::clone(whisper);
+            let model_id = settings.whisper_model;
+            let lang = settings.whisper_language.clone();
+            tokio::task::spawn_blocking(move || engine.transcribe_pcm(model_id, &lang, &samples))
+                .await
+                .map_err(|e| format!("whisper task join error: {e}"))?
+        }
+        SttEngineMode::GroqWhisper => {
+            let key = secrets::load_api_key("groq")
+                .ok_or_else(|| "Missing Groq API key in Credential Manager".to_string())?;
+            cloud_stt::transcribe_cloud(
+                http,
+                SttEngineMode::GroqWhisper,
+                &key,
+                None,
+                &settings.whisper_language,
+                &samples,
+            )
+            .await
+        }
+        SttEngineMode::Deepgram => {
+            let key = secrets::load_api_key("deepgram")
+                .ok_or_else(|| "Missing Deepgram API key in Credential Manager".to_string())?;
+            cloud_stt::transcribe_cloud(
+                http,
+                SttEngineMode::Deepgram,
+                &key,
+                None,
+                &settings.whisper_language,
+                &samples,
+            )
+            .await
+        }
+        SttEngineMode::AzureRest => {
+            let key = secrets::load_api_key("azure_speech")
+                .ok_or_else(|| "Missing Azure Speech key in Credential Manager".to_string())?;
+            let region = secrets::load_api_key("azure_region");
+            cloud_stt::transcribe_cloud(
+                http,
+                SttEngineMode::AzureRest,
+                &key,
+                region.as_deref(),
+                &settings.whisper_language,
+                &samples,
+            )
+            .await
+        }
+    }
+}
+
+fn speaker_label(source: AudioSourceKind) -> &'static str {
+    match source {
+        AudioSourceKind::Microphone => "you",
+        AudioSourceKind::Loopback => "interviewer",
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
