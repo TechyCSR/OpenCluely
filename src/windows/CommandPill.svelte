@@ -13,6 +13,7 @@
   } from 'lucide-svelte';
   import DropdownMenu from '../components/DropdownMenu.svelte';
   import { BUILTIN_SKILLS, CODING_LANGUAGES, findSkill } from '../lib/catalog';
+  import { handleDragRegionMouseDown } from '../lib/drag';
   import type { AppSettings, AudioSourceMode, StealthStatus } from '../lib/types';
 
   interface Props {
@@ -20,6 +21,8 @@
     stealth: StealthStatus;
     listening: boolean;
     answerOpen: boolean;
+    fileDragActive?: boolean;
+    dropFeedback?: string | null;
     onSnap: () => void;
     onSnip: () => void;
     onToggleMic: () => void;
@@ -38,6 +41,8 @@
     stealth,
     listening,
     answerOpen,
+    fileDragActive = false,
+    dropFeedback = null,
     onSnap,
     onSnip,
     onToggleMic,
@@ -75,19 +80,20 @@
 </script>
 
 <div class="w-full h-full flex flex-col items-stretch p-1">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="hud-surface h-[40px] w-full rounded-xl px-2 flex items-center justify-between gap-1 text-slate-200 {settings.stealth.opaqueMode ? 'opaque-mode' : ''}"
+    onmousedown={handleDragRegionMouseDown}
+    class="hud-surface h-[40px] w-full rounded-xl px-2 flex items-center justify-between gap-1 text-slate-200 select-none cursor-grab active:cursor-grabbing transition-shadow {settings.stealth.opaqueMode ? 'opaque-mode' : ''} {fileDragActive ? 'ring-1 ring-emerald-400/70' : ''}"
     style={surfaceStyle}
   >
     <!-- Drag Grip + Stealth LED -->
     <div
-      data-tauri-drag-region
       class="flex items-center gap-1.5 pl-1 pr-1.5 py-1 cursor-grab active:cursor-grabbing shrink-0"
-      title={stealth.summary}
+      title={dropFeedback ?? stealth.summary}
     >
       <GripVertical class="w-3.5 h-3.5 text-slate-500 pointer-events-none" />
       <span
-        class="h-2 w-2 rounded-full transition-colors {settings.stealth.clickThrough
+        class="h-2 w-2 rounded-full pointer-events-none transition-colors {settings.stealth.clickThrough
           ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]'
           : stealth.captureExcluded
             ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
