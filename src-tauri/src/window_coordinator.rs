@@ -12,8 +12,9 @@ use tracing::warn;
 #[cfg(target_os = "windows")]
 use crate::platform::windows::stealth::{
     WindowsStealth, any_mouse_button_down, begin_window_drag_windows, cursor_inside_window_raw,
-    foreground_hwnd_raw, hide_window_instant, is_window_visible_raw, set_runtime_focus_unlock,
-    set_window_focusable_style, set_window_rect_no_activate, show_window_no_activate,
+    focus_window_synced, foreground_hwnd_raw, hide_window_instant, is_window_visible_raw,
+    set_runtime_focus_unlock, set_window_focusable_style, set_window_rect_no_activate,
+    show_window_focused_synced, show_window_no_activate,
 };
 
 pub const ALL_OVERLAY_LABELS: [&str; 5] = ["pill", "answer", "snipper", "settings", "onboarding"];
@@ -62,6 +63,24 @@ impl Default for CoordinatorState {
     }
 }
 
+/// Returns true only when OS-level HWND flags or affinity need updating across windows.
+pub fn stealth_hw_changed(prev: &StealthConfig, next: &StealthConfig) -> bool {
+    prev.exclude_from_capture != next.exclude_from_capture
+        || prev.non_activating != next.non_activating
+        || prev.opaque_mode != next.opaque_mode
+        || prev.click_through != next.click_through
+        || prev.lock_cursor != next.lock_cursor
+}
+
+fn per_window_stealth_config(label: &str, config: &StealthConfig) -> StealthConfig {
+    let mut cfg = config.clone();
+    // Interactive windows (`settings`, `onboarding`, `snipper`) must never become click-through.
+    if label != "pill" && label != "answer" {
+        cfg.click_through = false;
+    }
+    cfg
+}
+
 /// Owns unified visibility, positioning, and stealth state across all HUD windows atomically.
 #[derive(Default)]
 pub struct WindowCoordinator {
@@ -81,6 +100,23 @@ impl WindowCoordinator {
         }
     }
 
+    pub fn is_window_actually_visible(&self, app: &AppHandle, label: &str) -> bool {
+        let Some(win) = app.get_webview_window(label) else {
+            return false;
+        };
+        #[cfg(target_os = "windows")]
+        {
+            win.hwnd()
+                .ok()
+                .map(|raw| is_window_visible_raw(raw.0 as usize))
+                .unwrap_or_else(|| win.is_visible().unwrap_or(false))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            win.is_visible().unwrap_or(false)
+        }
+    }
+
     pub fn initialize_hud(
         &self,
         app: &AppHandle,
@@ -91,7 +127,8 @@ impl WindowCoordinator {
         for label in ALL_OVERLAY_LABELS {
             if let Some(win) = app.get_webview_window(label) {
                 let allow_focus = label == "settings" || label == "onboarding";
-                last_status = apply_window_stealth_state(&win, &settings.stealth, allow_focus)?;
+                let per_win = per_window_stealth_config(label, &settings.stealth);
+                last_status = apply_window_stealth_state(&win, &per_win, allow_focus)?;
             }
         }
 
@@ -113,8 +150,7 @@ impl WindowCoordinator {
             }
             set_focus_unlock_flag(true);
             let _ = onboarding.center();
-            let _ = onboarding.show();
-            let _ = onboarding.set_focus();
+            show_focused_window(&onboarding, &settings.stealth)?;
         }
 
         Ok(last_status)
@@ -133,7 +169,8 @@ impl WindowCoordinator {
                     || label == "onboarding"
                     || (label == "snipper" && snap.snipper_open)
                     || (snap.focus_unlocked && label == "answer");
-                latest = apply_window_stealth_state(&win, config, window_focus_allowed)?;
+                let per_win = per_window_stealth_config(label, config);
+                latest = apply_window_stealth_state(&win, &per_win, window_focus_allowed)?;
             }
         }
         let _ = app.emit("hud:stealth-changed", &latest);
@@ -168,12 +205,12 @@ impl WindowCoordinator {
             if guard.settings_open
                 && let Some(settings) = app.get_webview_window("settings")
             {
-                show_no_activate(&settings, true)?;
+                show_focused_window(&settings, &StealthConfig::default())?;
             }
             if guard.onboarding_open
                 && let Some(onboarding) = app.get_webview_window("onboarding")
             {
-                show_no_activate(&onboarding, true)?;
+                show_focused_window(&onboarding, &StealthConfig::default())?;
             }
         }
 
@@ -302,7 +339,7 @@ impl WindowCoordinator {
         Ok(())
     }
 
-    pub fn open_snipper(&self, app: &AppHandle) -> Result<(), String> {
+    pub fn open_snipper(&self, app: &AppHandle, stealth: &StealthConfig) -> Result<(), String> {
         let snipper = app
             .get_webview_window("snipper")
             .ok_or_else(|| "snipper window unavailable".to_string())?;
@@ -321,11 +358,11 @@ impl WindowCoordinator {
                 size.height as i32,
             )?;
         }
-        self.set_window_visible(app, "snipper", true, true)
+        self.set_window_visible(app, "snipper", true, true, stealth)
     }
 
-    pub fn close_snipper(&self, app: &AppHandle) -> Result<(), String> {
-        self.set_window_visible(app, "snipper", false, false)
+    pub fn close_snipper(&self, app: &AppHandle, stealth: &StealthConfig) -> Result<(), String> {
+        self.set_window_visible(app, "snipper", false, false, stealth)
     }
 
     pub fn set_window_visible(
@@ -334,6 +371,7 @@ impl WindowCoordinator {
         label: &str,
         visible: bool,
         focus: bool,
+        stealth: &StealthConfig,
     ) -> Result<(), String> {
         let win = app
             .get_webview_window(label)
@@ -357,9 +395,7 @@ impl WindowCoordinator {
             }
             if focus {
                 set_focus_unlock_flag(true);
-                set_focusable_flag(&win, true);
-                let _ = win.show();
-                let _ = win.set_focus();
+                show_focused_window(&win, stealth)?;
             } else {
                 set_focusable_flag(&win, false);
                 show_no_activate(&win, true)?;
@@ -400,8 +436,12 @@ impl WindowCoordinator {
         let win = app
             .get_webview_window(label)
             .ok_or_else(|| format!("window `{label}` not found"))?;
-        let status = apply_window_stealth_state(&win, &settings.stealth, unlocked)?;
+        let per_win = per_window_stealth_config(label, &settings.stealth);
+        let status = apply_window_stealth_state(&win, &per_win, unlocked)?;
         if unlocked {
+            #[cfg(target_os = "windows")]
+            let _ = focus_window_synced(&win);
+            #[cfg(not(target_os = "windows"))]
             let _ = win.set_focus();
         }
         Ok(status)
@@ -473,6 +513,19 @@ fn apply_window_stealth_state(
     {
         let _ = allow_focus;
         platform::apply_window_stealth(window, config)
+    }
+}
+
+fn show_focused_window(window: &WebviewWindow, config: &StealthConfig) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        show_window_focused_synced(window, config)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = config;
+        let _ = window.show();
+        window.set_focus().map_err(|e| e.to_string())
     }
 }
 
@@ -551,6 +604,8 @@ async fn watch_popover_outside_interaction(
     initial_fg: usize,
     generation: u64,
 ) {
+    // Allow 240ms grace so opening click and SWP resize settle before polling outside clicks.
+    tokio::time::sleep(Duration::from_millis(240)).await;
     let mut saw_mouse_down = any_mouse_button_down();
     for _ in 0..500 {
         tokio::time::sleep(Duration::from_millis(60)).await;
@@ -590,5 +645,36 @@ async fn watch_popover_outside_interaction(
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_window_stealth_config_never_applies_click_through_to_settings_or_onboarding() {
+        let cfg = StealthConfig {
+            click_through: true,
+            ..Default::default()
+        };
+
+        assert!(!per_window_stealth_config("settings", &cfg).click_through);
+        assert!(!per_window_stealth_config("onboarding", &cfg).click_through);
+        assert!(!per_window_stealth_config("snipper", &cfg).click_through);
+        assert!(per_window_stealth_config("pill", &cfg).click_through);
+        assert!(per_window_stealth_config("answer", &cfg).click_through);
+    }
+
+    #[test]
+    fn stealth_hw_changed_ignores_opacity_only_slider_changes() {
+        let mut next = StealthConfig {
+            opacity: 0.55,
+            ..Default::default()
+        };
+        assert!(!stealth_hw_changed(&StealthConfig::default(), &next));
+
+        next.click_through = true;
+        assert!(stealth_hw_changed(&StealthConfig::default(), &next));
     }
 }
