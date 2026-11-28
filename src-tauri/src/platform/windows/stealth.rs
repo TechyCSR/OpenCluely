@@ -343,7 +343,7 @@ pub fn show_window_focused_synced(
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
             );
             let affinity = if cfg.exclude_from_capture {
                 WDA_EXCLUDEFROMCAPTURE

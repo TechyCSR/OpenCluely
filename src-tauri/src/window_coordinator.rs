@@ -392,6 +392,19 @@ impl WindowCoordinator {
                 if should_center {
                     let _ = win.center();
                 }
+                // When opening settings while onboarding is open, temporarily lower onboarding
+                // so settings is guaranteed to be the topmost Z-order window.
+                if let Ok(guard) = self.state.lock()
+                    && guard.onboarding_open
+                    && let Some(ob) = app.get_webview_window("onboarding")
+                {
+                    let _ = ob.set_always_on_top(false);
+                    let ob_clone = ob.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                        let _ = ob_clone.set_always_on_top(true);
+                    });
+                }
             }
             if focus {
                 set_focus_unlock_flag(true);
