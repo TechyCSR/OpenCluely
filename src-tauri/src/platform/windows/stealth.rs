@@ -1,23 +1,27 @@
 use crate::platform::traits::{StealthConfig, StealthOverlay, StealthStatus};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tauri::WebviewWindow;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HTCLIENT, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    GWL_EXSTYLE, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HTCLIENT,
+    HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, SM_SWAPBUTTON, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
     SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETCURSOR,
     WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const SUBCLASS_ID: usize = 0x0C10_E11A;
+const DRAG_POLL_INTERVAL_MS: u64 = 8;
 
 static NON_ACTIVATING_LOCK: AtomicBool = AtomicBool::new(true);
-static FOCUS_UNLOCKED: AtomicBool = AtomicBool::new(false);
 static CURSOR_LOCK: AtomicBool = AtomicBool::new(true);
+static DRAG_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SUBCLASSED_HWNDS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 
 fn subclass_registry() -> &'static Mutex<HashSet<usize>> {
@@ -25,7 +29,115 @@ fn subclass_registry() -> &'static Mutex<HashSet<usize>> {
 }
 
 pub fn set_runtime_focus_unlock(unlocked: bool) {
-    FOCUS_UNLOCKED.store(unlocked, Ordering::SeqCst);
+    let _ = unlocked;
+}
+
+fn hwnd_has_noactivate(hwnd: HWND) -> bool {
+    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    (ex & (WS_EX_NOACTIVATE.0 as isize)) != 0
+}
+
+/// Computes updated top-left physical window origin from initial rects and current cursor delta.
+pub fn compute_drag_origin(
+    window_origin: (i32, i32),
+    start_cursor: (i32, i32),
+    current_cursor: (i32, i32),
+) -> (i32, i32) {
+    let dx = current_cursor.0.saturating_sub(start_cursor.0);
+    let dy = current_cursor.1.saturating_sub(start_cursor.1);
+    (
+        window_origin.0.saturating_add(dx),
+        window_origin.1.saturating_add(dy),
+    )
+}
+
+fn primary_mouse_vkey(buttons_swapped: bool) -> i32 {
+    if buttons_swapped {
+        VK_RBUTTON.0 as i32
+    } else {
+        VK_LBUTTON.0 as i32
+    }
+}
+
+fn is_primary_button_down(vkey: i32) -> bool {
+    (unsafe { GetAsyncKeyState(vkey) } as u16 & 0x8000) != 0
+}
+
+fn step_window_drag(
+    hwnd_raw: usize,
+    window_origin: (i32, i32),
+    start_cursor: (i32, i32),
+    last_origin: (i32, i32),
+) -> Option<(i32, i32)> {
+    let mut cursor = POINT::default();
+    if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+        return Some(last_origin);
+    }
+    let next = compute_drag_origin(window_origin, start_cursor, (cursor.x, cursor.y));
+    if next == last_origin {
+        return Some(last_origin);
+    }
+    let hwnd = HWND(hwnd_raw as *mut _);
+    let moved = unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            next.0,
+            next.1,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+        )
+    };
+    moved.is_ok().then_some(next)
+}
+
+async fn track_window_drag_loop(
+    hwnd_raw: usize,
+    generation: u64,
+    vkey: i32,
+    window_origin: (i32, i32),
+    start_cursor: (i32, i32),
+) {
+    let mut last_origin = window_origin;
+    loop {
+        if DRAG_GENERATION.load(Ordering::Acquire) != generation || !is_primary_button_down(vkey) {
+            break;
+        }
+        let Some(next) = step_window_drag(hwnd_raw, window_origin, start_cursor, last_origin)
+        else {
+            break;
+        };
+        last_origin = next;
+        tokio::time::sleep(Duration::from_millis(DRAG_POLL_INTERVAL_MS)).await;
+    }
+}
+
+/// Starts smooth cursor-tracked window drag without stealing foreground activation or modal-blocking the UI loop.
+pub fn begin_window_drag_windows(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = to_win32_hwnd(window)?;
+    let mut start_cursor = POINT::default();
+    unsafe { GetCursorPos(&mut start_cursor) }.map_err(|e| format!("GetCursorPos failed: {e}"))?;
+    let mut start_rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut start_rect) }
+        .map_err(|e| format!("GetWindowRect failed: {e}"))?;
+
+    let vkey = primary_mouse_vkey(unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0);
+    if !is_primary_button_down(vkey) {
+        return Ok(());
+    }
+
+    let generation = DRAG_GENERATION
+        .fetch_add(1, Ordering::SeqCst)
+        .saturating_add(1);
+    let hwnd_raw = hwnd.0 as usize;
+    let window_origin = (start_rect.left, start_rect.top);
+    let start_pt = (start_cursor.x, start_cursor.y);
+
+    tauri::async_runtime::spawn(async move {
+        track_window_drag_loop(hwnd_raw, generation, vkey, window_origin, start_pt).await;
+    });
+    Ok(())
 }
 
 /// Pure bitflag transformation tested across glass, opaque, click-through, and focus modes.
@@ -71,14 +183,12 @@ unsafe extern "system" fn overlay_subclass_proc(
 ) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => {
-            if NON_ACTIVATING_LOCK.load(Ordering::Acquire)
-                && !FOCUS_UNLOCKED.load(Ordering::Acquire)
-            {
+            if NON_ACTIVATING_LOCK.load(Ordering::Acquire) && hwnd_has_noactivate(hwnd) {
                 return LRESULT(MA_NOACTIVATE as isize);
             }
         }
         WM_SETCURSOR => {
-            if CURSOR_LOCK.load(Ordering::Acquire) && !FOCUS_UNLOCKED.load(Ordering::Acquire) {
+            if CURSOR_LOCK.load(Ordering::Acquire) && hwnd_has_noactivate(hwnd) {
                 let hit_test = (lparam.0 & 0xFFFF) as u32;
                 if hit_test == HTCLIENT
                     && let Ok(arrow) = unsafe { LoadCursorW(None, IDC_ARROW) }
@@ -282,5 +392,23 @@ mod tests {
         assert_eq!(next & (WS_EX_LAYERED.0 as isize), 0);
         assert_eq!(next & (WS_EX_NOACTIVATE.0 as isize), 0);
         assert_ne!(next & (WS_EX_TRANSPARENT.0 as isize), 0);
+    }
+
+    #[test]
+    fn compute_drag_origin_applies_signed_cursor_deltas() {
+        assert_eq!(
+            compute_drag_origin((500, 20), (620, 40), (700, 15)),
+            (580, -5)
+        );
+        assert_eq!(
+            compute_drag_origin((-1200, 100), (-800, 150), (-950, 220)),
+            (-1350, 170)
+        );
+    }
+
+    #[test]
+    fn primary_mouse_vkey_respects_swap_setting() {
+        assert_eq!(primary_mouse_vkey(false), VK_LBUTTON.0 as i32);
+        assert_eq!(primary_mouse_vkey(true), VK_RBUTTON.0 as i32);
     }
 }
