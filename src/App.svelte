@@ -59,6 +59,7 @@
   let liveTranscript = $state<TranscriptLine | null>(null);
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
+  let collapsePopoversTick = $state(0);
   let dropFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   function showDropFeedback(message: string) {
@@ -206,6 +207,9 @@
         listening = false;
         answerOpen = false;
       }),
+      hud.onCollapsePopovers(() => {
+        collapsePopoversTick += 1;
+      }),
       hud
         .onDragDrop((payload) => {
           if (payload.type === 'enter' || payload.type === 'over') {
@@ -263,6 +267,7 @@
     {answerOpen}
     {fileDragActive}
     {dropFeedback}
+    {collapsePopoversTick}
     onSnap={() => void hud.captureAndSolve(undefined, undefined, false)}
     onSnip={() => void hud.openSnipper()}
     onToggleMic={() => void toggleMicListening()}
