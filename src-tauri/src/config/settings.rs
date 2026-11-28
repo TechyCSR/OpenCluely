@@ -109,9 +109,27 @@ impl Default for AppSettings {
                     enabled: false,
                 },
                 ProviderRoute {
+                    provider: LlmProviderId::Openai,
+                    model: "gpt-4.1-mini".to_string(),
+                    base_url: None,
+                    enabled: false,
+                },
+                ProviderRoute {
+                    provider: LlmProviderId::Anthropic,
+                    model: "claude-sonnet-4-20250514".to_string(),
+                    base_url: None,
+                    enabled: false,
+                },
+                ProviderRoute {
                     provider: LlmProviderId::Ollama,
                     model: "qwen2.5-coder:7b".to_string(),
                     base_url: Some("http://127.0.0.1:11434".to_string()),
+                    enabled: false,
+                },
+                ProviderRoute {
+                    provider: LlmProviderId::Custom,
+                    model: "llama-3.3-70b-instruct".to_string(),
+                    base_url: Some("https://api.example.com/v1".to_string()),
                     enabled: false,
                 },
             ],
@@ -120,6 +138,21 @@ impl Default for AppSettings {
             onboarding_completed: false,
         }
     }
+}
+
+/// Ensures missing default provider presets are present and never boots locked in click-through mode.
+pub fn normalize_loaded_settings(mut settings: AppSettings) -> AppSettings {
+    settings.stealth.click_through = false;
+    for preset in AppSettings::default().routes {
+        if !settings
+            .routes
+            .iter()
+            .any(|existing| existing.provider == preset.provider)
+        {
+            settings.routes.push(preset);
+        }
+    }
+    settings
 }
 
 pub fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -138,7 +171,8 @@ pub fn load_settings(app: &AppHandle) -> AppSettings {
     let Ok(raw) = fs::read_to_string(path) else {
         return AppSettings::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let parsed: AppSettings = serde_json::from_str(&raw).unwrap_or_default();
+    normalize_loaded_settings(parsed)
 }
 
 pub fn save_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -166,5 +200,35 @@ mod tests {
         assert_eq!(parsed.coding_language, "rust");
         assert!(parsed.stealth.opaque_mode);
         assert!((parsed.stealth.opacity - 0.85).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn normalize_loaded_settings_resets_click_through_and_backfills_providers() {
+        let mut partial = AppSettings::default();
+        partial.stealth.click_through = true;
+        partial
+            .routes
+            .retain(|r| r.provider == LlmProviderId::Gemini);
+
+        let normalized = normalize_loaded_settings(partial);
+        assert!(!normalized.stealth.click_through);
+        assert!(
+            normalized
+                .routes
+                .iter()
+                .any(|r| r.provider == LlmProviderId::Openai)
+        );
+        assert!(
+            normalized
+                .routes
+                .iter()
+                .any(|r| r.provider == LlmProviderId::Anthropic)
+        );
+        assert!(
+            normalized
+                .routes
+                .iter()
+                .any(|r| r.provider == LlmProviderId::Custom)
+        );
     }
 }
