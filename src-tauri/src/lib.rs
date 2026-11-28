@@ -1,0 +1,618 @@
+pub mod ai;
+pub mod config;
+pub mod pipeline;
+pub mod platform;
+pub mod skills;
+pub mod stt;
+pub mod window_coordinator;
+
+use config::secrets;
+use config::settings::{AppSettings, WhisperModelId, load_settings, save_settings};
+use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput};
+use platform::traits::{CaptureRect, KeyTyper, StealthStatus, TyperOptions};
+use serde::Serialize;
+use skills::loader::save_custom_skill;
+use skills::profile::{CandidateProfile, load_profile, save_profile};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use stt::vad::SILERO_VAD_MODEL_URL;
+use stt::whisper::{ModelDownloadProgress, WhisperModelSpec, download_file_atomic};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tracing::{info, warn};
+use window_coordinator::{HudVisibilitySnapshot, WindowCoordinator};
+
+#[cfg(target_os = "windows")]
+use platform::windows::typer::WindowsKeyTyper;
+
+pub struct AppState {
+    pub settings: Mutex<AppSettings>,
+    pub profile: Mutex<CandidateProfile>,
+    pub coordinator: WindowCoordinator,
+    pub pipeline: Arc<PipelineRuntime>,
+    #[cfg(target_os = "windows")]
+    pub typer: WindowsKeyTyper,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppBootstrapPayload {
+    pub os: &'static str,
+    pub settings: AppSettings,
+    pub stealth: StealthStatus,
+    pub visibility: HudVisibilitySnapshot,
+    pub api_keys_configured: HashMap<String, bool>,
+}
+
+fn key_presence_map() -> HashMap<String, bool> {
+    let mut map = HashMap::new();
+    for provider in [
+        "gemini",
+        "groq",
+        "openrouter",
+        "openai",
+        "anthropic",
+        "custom",
+        "deepgram",
+        "azure_speech",
+    ] {
+        map.insert(
+            provider.to_string(),
+            secrets::load_api_key(provider).is_some(),
+        );
+    }
+    map
+}
+
+#[tauri::command]
+fn get_app_state(app: AppHandle, state: State<AppState>) -> AppBootstrapPayload {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let stealth = state
+        .coordinator
+        .apply_stealth_to_all(&app, &settings.stealth)
+        .unwrap_or_else(|_| platform::current_stealth_status());
+    AppBootstrapPayload {
+        os: std::env::consts::OS,
+        settings,
+        stealth,
+        visibility: state.coordinator.snapshot(),
+        api_keys_configured: key_presence_map(),
+    }
+}
+
+#[tauri::command]
+fn update_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    next: AppSettings,
+) -> Result<StealthStatus, String> {
+    save_settings(&app, &next)?;
+    {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        *guard = next.clone();
+    }
+    let stealth = state
+        .coordinator
+        .apply_stealth_to_all(&app, &next.stealth)?;
+    let _ = app.emit("hud:settings-updated", &next);
+    Ok(stealth)
+}
+
+#[tauri::command]
+fn set_provider_api_key(
+    app: AppHandle,
+    provider: String,
+    api_key: String,
+) -> Result<HashMap<String, bool>, String> {
+    secrets::store_api_key(&provider, &api_key)?;
+    let status = key_presence_map();
+    let _ = app.emit("hud:keys-updated", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+fn toggle_hud_visibility(
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<HudVisibilitySnapshot, String> {
+    state.coordinator.toggle_all_visibility(&app)
+}
+
+#[tauri::command]
+fn panic_wipe_hud(app: AppHandle, state: State<AppState>) -> Result<HudVisibilitySnapshot, String> {
+    let _ = state.pipeline.stop_listening();
+    state.pipeline.clear_history();
+    #[cfg(target_os = "windows")]
+    state.typer.cancel();
+    state.coordinator.panic_wipe(&app)
+}
+
+#[tauri::command]
+fn toggle_click_through(app: AppHandle, state: State<AppState>) -> Result<StealthStatus, String> {
+    let updated = {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        guard.stealth.click_through = !guard.stealth.click_through;
+        guard.clone()
+    };
+    save_settings(&app, &updated)?;
+    let status = state
+        .coordinator
+        .apply_stealth_to_all(&app, &updated.stealth)?;
+    let _ = app.emit("hud:settings-updated", &updated);
+    Ok(status)
+}
+
+#[tauri::command]
+fn set_pill_popover(app: AppHandle, state: State<AppState>, expanded: bool) -> Result<(), String> {
+    state.coordinator.set_pill_popover(&app, expanded)
+}
+
+#[tauri::command]
+fn open_answer_deck(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let gap = state.settings.lock().map(|s| s.window_gap_px).unwrap_or(10);
+    state.coordinator.open_answer_deck(&app, gap)
+}
+
+#[tauri::command]
+fn close_answer_deck(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    state.coordinator.close_answer_deck(&app)
+}
+
+#[tauri::command]
+fn open_snipper(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    state.coordinator.open_snipper(&app)
+}
+
+#[tauri::command]
+fn close_snipper(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    state.coordinator.close_snipper(&app)
+}
+
+#[tauri::command]
+fn toggle_settings_window(
+    app: AppHandle,
+    state: State<AppState>,
+    open: Option<bool>,
+) -> Result<(), String> {
+    let currently_open = state.coordinator.snapshot().settings_open;
+    let next_open = open.unwrap_or(!currently_open);
+    state
+        .coordinator
+        .set_window_visible(&app, "settings", next_open, next_open)
+}
+
+#[tauri::command]
+fn set_input_focus_unlock(
+    app: AppHandle,
+    state: State<AppState>,
+    window_label: String,
+    unlocked: bool,
+) -> Result<StealthStatus, String> {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    state
+        .coordinator
+        .set_input_focus_unlock(&app, &window_label, &settings, unlocked)
+}
+
+#[tauri::command]
+fn complete_onboarding(
+    app: AppHandle,
+    state: State<AppState>,
+    next: AppSettings,
+) -> Result<(), String> {
+    let mut final_settings = next;
+    final_settings.onboarding_completed = true;
+    save_settings(&app, &final_settings)?;
+    if let Ok(mut guard) = state.settings.lock() {
+        *guard = final_settings.clone();
+    }
+    state
+        .coordinator
+        .set_window_visible(&app, "onboarding", false, false)?;
+    let _ = state
+        .coordinator
+        .apply_stealth_to_all(&app, &final_settings.stealth);
+    let _ = app.emit("hud:settings-updated", &final_settings);
+    Ok(())
+}
+
+#[tauri::command]
+fn start_listening(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let settings = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?
+        .clone();
+    state.pipeline.start_listening(app, settings)
+}
+
+#[tauri::command]
+fn stop_listening(state: State<AppState>) -> Result<(), String> {
+    state.pipeline.stop_listening()
+}
+
+#[tauri::command]
+fn clear_session_history(state: State<AppState>) {
+    state.pipeline.clear_history();
+}
+
+#[tauri::command]
+async fn capture_and_solve(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    rect: Option<CaptureRect>,
+    custom_prompt: Option<String>,
+    skip_if_unchanged: bool,
+) -> Result<CaptureSummary, String> {
+    let settings = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?
+        .clone();
+    let profile = state
+        .profile
+        .lock()
+        .map_err(|_| "profile lock poisoned".to_string())?
+        .clone();
+    let scale = app
+        .get_webview_window("pill")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+
+    let pipeline = Arc::clone(&state.pipeline);
+    let settings_for_cap = settings.clone();
+    let (summary, base_prompt, jpeg) = tokio::task::spawn_blocking(move || {
+        pipeline.capture_screen_for_solve(scale, rect, &settings_for_cap, skip_if_unchanged)
+    })
+    .await
+    .map_err(|e| format!("capture worker panicked: {e}"))??;
+
+    if summary.skipped_unchanged {
+        return Ok(summary);
+    }
+
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let final_prompt = match custom_prompt.filter(|p| !p.trim().is_empty()) {
+        Some(custom) => format!("{custom}\n\n{base_prompt}"),
+        None => base_prompt,
+    };
+
+    state
+        .coordinator
+        .open_answer_deck(&app, settings.window_gap_px)?;
+    let _ = app.emit_to(
+        "answer",
+        "hud:answer-init",
+        serde_json::json!({
+            "requestId": request_id,
+            "prompt": summary.ocr_preview,
+            "source": if rect.is_some() { "snip" } else { "screen" },
+            "skillId": settings.active_skill,
+            "ocrElapsedMs": summary.ocr_elapsed_ms,
+        }),
+    );
+
+    let _ = state
+        .pipeline
+        .run_prompt_with_stream(
+            &app,
+            &settings,
+            &profile,
+            PromptRunInput {
+                request_id,
+                prompt: final_prompt,
+                image_jpeg: jpeg,
+            },
+            |delta| {
+                let _ = app.emit_to("answer", "hud:answer-delta", &delta);
+            },
+        )
+        .await?;
+
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn ask_ai_prompt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    prompt: String,
+    source: Option<String>,
+) -> Result<(), String> {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let profile = state
+        .profile
+        .lock()
+        .map_err(|_| "profile lock poisoned".to_string())?
+        .clone();
+
+    state
+        .coordinator
+        .open_answer_deck(&app, settings.window_gap_px)?;
+    let _ = app.emit_to(
+        "answer",
+        "hud:answer-init",
+        serde_json::json!({
+            "requestId": request_id,
+            "prompt": prompt,
+            "source": source.unwrap_or_else(|| "chat".to_string()),
+            "skillId": settings.active_skill,
+        }),
+    );
+
+    let _ = state
+        .pipeline
+        .run_prompt_with_stream(
+            &app,
+            &settings,
+            &profile,
+            PromptRunInput {
+                request_id,
+                prompt,
+                image_jpeg: None,
+            },
+            |delta| {
+                let _ = app.emit_to("answer", "hud:answer-delta", &delta);
+            },
+        )
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_whisper_models(state: State<AppState>) -> Vec<WhisperModelSpec> {
+    state.pipeline.whisper.list_models()
+}
+
+#[tauri::command]
+async fn download_whisper_model(
+    state: State<'_, AppState>,
+    model_id: WhisperModelId,
+    on_progress: Channel<ModelDownloadProgress>,
+) -> Result<String, String> {
+    let vad_dest = state.pipeline.models_dir.join("ggml-silero-v5.1.2.bin");
+    if !vad_dest.is_file() {
+        let _ = download_file_atomic(
+            &state.pipeline.http_client,
+            SILERO_VAD_MODEL_URL,
+            &vad_dest,
+            |_, _| {},
+        )
+        .await;
+    }
+
+    let path = state
+        .pipeline
+        .whisper
+        .download_model(&state.pipeline.http_client, model_id, |prog| {
+            let _ = on_progress.send(prog);
+        })
+        .await?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn get_candidate_profile(state: State<AppState>) -> CandidateProfile {
+    state.profile.lock().map(|p| p.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_candidate_profile(
+    app: AppHandle,
+    state: State<AppState>,
+    profile: CandidateProfile,
+) -> Result<(), String> {
+    save_profile(&app, &profile)?;
+    if let Ok(mut guard) = state.profile.lock() {
+        *guard = profile;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn save_skill_prompt(app: AppHandle, skill_id: String, markdown: String) -> Result<String, String> {
+    let path = save_custom_skill(&app, &skill_id, &markdown)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn auto_type_text(state: State<'_, AppState>, text: String) -> Result<(), String> {
+    let (wpm, trim_indent) = state
+        .settings
+        .lock()
+        .map(|s| (s.typer_wpm, s.typer_trim_indent))
+        .unwrap_or((88, true));
+
+    #[cfg(target_os = "windows")]
+    {
+        let typer = state.typer.clone();
+        // Dispatch after short delay so cursor stays cleanly in foreground editor.
+        tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+        tokio::task::spawn_blocking(move || {
+            typer.type_text(
+                &text,
+                &TyperOptions {
+                    wpm,
+                    trim_auto_indent: trim_indent,
+                },
+            )
+        })
+        .await
+        .map_err(|e| format!("typer task error: {e}"))?
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (text, wpm, trim_indent);
+        Err("Auto-typer implemented for Windows in Milestone 1".to_string())
+    }
+}
+
+#[tauri::command]
+fn cancel_auto_type(state: State<AppState>) {
+    #[cfg(target_os = "windows")]
+    state.typer.cancel();
+    #[cfg(not(target_os = "windows"))]
+    let _ = state;
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle, state: State<AppState>) {
+    let _ = state.pipeline.stop_listening();
+    app.exit(0);
+}
+
+fn register_global_shortcuts(app: &AppHandle) {
+    let gs = app.global_shortcut();
+    let specs: &[(&str, &str)] = &[
+        ("CommandOrControl+Shift+V", "visibility"),
+        ("CommandOrControl+Alt+Q", "panic"),
+        ("Alt+A", "click_through"),
+        ("CommandOrControl+Shift+S", "snap"),
+        ("CommandOrControl+Shift+A", "snip"),
+        ("Alt+R", "mic_toggle"),
+        ("CommandOrControl+Shift+C", "chat_focus"),
+        ("CommandOrControl+Comma", "settings"),
+    ];
+
+    for (accelerator, action) in specs {
+        let action_name = (*action).to_string();
+        if let Err(err) = gs.on_shortcut(*accelerator, move |app_handle, _shortcut, event| {
+            if event.state != ShortcutState::Pressed {
+                return;
+            }
+            let state = app_handle.state::<AppState>();
+            match action_name.as_str() {
+                "visibility" => {
+                    let _ = state.coordinator.toggle_all_visibility(app_handle);
+                }
+                "panic" => {
+                    let _ = state.pipeline.stop_listening();
+                    state.pipeline.clear_history();
+                    #[cfg(target_os = "windows")]
+                    state.typer.cancel();
+                    let _ = state.coordinator.panic_wipe(app_handle);
+                }
+                "click_through" => {
+                    if let Ok(mut settings) = state.settings.lock() {
+                        settings.stealth.click_through = !settings.stealth.click_through;
+                        let clone = settings.clone();
+                        drop(settings);
+                        let _ = save_settings(app_handle, &clone);
+                        let _ = state
+                            .coordinator
+                            .apply_stealth_to_all(app_handle, &clone.stealth);
+                        let _ = app_handle.emit("hud:settings-updated", &clone);
+                    }
+                }
+                "snap" => {
+                    let _ = app_handle.emit("hud:shortcut-snap", ());
+                }
+                "snip" => {
+                    let _ = state.coordinator.open_snipper(app_handle);
+                    let _ = app_handle.emit("hud:shortcut-snip", ());
+                }
+                "mic_toggle" => {
+                    let _ = app_handle.emit("hud:shortcut-mic", ());
+                }
+                "chat_focus" => {
+                    let gap = state.settings.lock().map(|s| s.window_gap_px).unwrap_or(10);
+                    let _ = state.coordinator.open_answer_deck(app_handle, gap);
+                    let _ = app_handle.emit("hud:focus-followup", ());
+                }
+                "settings" => {
+                    let open = !state.coordinator.snapshot().settings_open;
+                    let _ = state
+                        .coordinator
+                        .set_window_visible(app_handle, "settings", open, open);
+                }
+                _ => {}
+            }
+        }) {
+            warn!(shortcut = %accelerator, error = %err, "failed registering global shortcut");
+        }
+    }
+}
+
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "opencluely=info".into()),
+        )
+        .init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
+            info!("second instance suppressed cleanly without stealing focus");
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            let loaded = load_settings(app.handle());
+            let profile = load_profile(app.handle());
+            let models_dir = app
+                .path()
+                .app_local_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("OpenCluely"))
+                .join("models");
+
+            let coordinator = WindowCoordinator::default();
+            if let Err(err) = coordinator.initialize_hud(app.handle(), &loaded) {
+                warn!(error = %err, "HUD initialization warning");
+            }
+
+            let pipeline = Arc::new(PipelineRuntime::new(models_dir));
+            app.manage(AppState {
+                settings: Mutex::new(loaded),
+                profile: Mutex::new(profile),
+                coordinator,
+                pipeline,
+                #[cfg(target_os = "windows")]
+                typer: WindowsKeyTyper::default(),
+            });
+            register_global_shortcuts(app.handle());
+            info!("OpenCluely v2 HUD & Native Core active");
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_app_state,
+            update_settings,
+            set_provider_api_key,
+            toggle_hud_visibility,
+            panic_wipe_hud,
+            toggle_click_through,
+            set_pill_popover,
+            open_answer_deck,
+            close_answer_deck,
+            open_snipper,
+            close_snipper,
+            toggle_settings_window,
+            set_input_focus_unlock,
+            complete_onboarding,
+            start_listening,
+            stop_listening,
+            clear_session_history,
+            capture_and_solve,
+            ask_ai_prompt,
+            list_whisper_models,
+            download_whisper_model,
+            get_candidate_profile,
+            save_candidate_profile,
+            save_skill_prompt,
+            auto_type_text,
+            cancel_auto_type,
+            quit_app
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running OpenCluely");
+}
