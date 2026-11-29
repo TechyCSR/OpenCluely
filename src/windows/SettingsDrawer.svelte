@@ -12,6 +12,7 @@
     X,
   } from 'lucide-svelte';
   import DropdownMenu from '../components/DropdownMenu.svelte';
+  import { clonePlain } from '../lib/clone';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import {
     BUILTIN_SKILLS,
@@ -63,15 +64,15 @@
   }: Props = $props();
 
   let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth'>('models');
-  let draft = $state<AppSettings>(untrack(() => structuredClone(settings)));
-  let profileDraft = $state<CandidateProfile>(untrack(() => structuredClone(profile)));
+  let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
+  let profileDraft = $state<CandidateProfile>(untrack(() => clonePlain(profile)));
   let keyInputs = $state<Record<string, string>>({});
   let keyStatus = $state<string | null>(null);
   let lastSettingsJson = '';
   let lastProfileJson = '';
 
   function normalizeRoutes(routes: AppSettings['routes']): AppSettings['routes'] {
-    const out = structuredClone(routes);
+    const out = clonePlain(routes);
     for (const preset of PROVIDER_PRESETS) {
       if (!out.some((r) => r.provider === preset.id)) {
         out.push({
@@ -89,7 +90,7 @@
     const incoming = JSON.stringify(settings);
     if (incoming !== lastSettingsJson) {
       lastSettingsJson = incoming;
-      const cloned = structuredClone(settings);
+      const cloned = clonePlain(settings);
       cloned.routes = normalizeRoutes(cloned.routes);
       draft = cloned;
     }
@@ -99,7 +100,7 @@
     const incomingProfile = JSON.stringify(profile);
     if (incomingProfile !== lastProfileJson) {
       lastProfileJson = incomingProfile;
-      profileDraft = structuredClone(profile);
+      profileDraft = clonePlain(profile);
     }
   });
 
@@ -120,7 +121,7 @@
   function commit(next: AppSettings) {
     draft = next;
     lastSettingsJson = JSON.stringify(next);
-    onSave(structuredClone(next));
+    onSave(clonePlain(next));
   }
 </script>
 
@@ -234,7 +235,7 @@
                     type="checkbox"
                     checked={route.enabled}
                     onchange={(e) => {
-                      const next = structuredClone(draft);
+                      const next = clonePlain(draft);
                       next.routes[idx].enabled = e.currentTarget.checked;
                       commit(next);
                     }}
@@ -249,7 +250,7 @@
                   type="text"
                   value={route.model}
                   onchange={(e) => {
-                    const next = structuredClone(draft);
+                    const next = clonePlain(draft);
                     next.routes[idx].model = e.currentTarget.value.trim();
                     commit(next);
                   }}
@@ -261,7 +262,7 @@
                     type="text"
                     value={route.baseUrl ?? preset?.defaultBaseUrl ?? ''}
                     onchange={(e) => {
-                      const next = structuredClone(draft);
+                      const next = clonePlain(draft);
                       next.routes[idx].baseUrl = e.currentTarget.value.trim();
                       commit(next);
                     }}
@@ -331,7 +332,7 @@
                 { id: 'azure_rest', label: 'Azure Speech REST' },
               ]}
               onSelect={(id) => {
-                const next = structuredClone(draft);
+                const next = clonePlain(draft);
                 next.sttEngine = id as AppSettings['sttEngine'];
                 commit(next);
               }}
@@ -352,7 +353,7 @@
                 { id: 'mic', label: 'Microphone Only' },
               ]}
               onSelect={(id) => {
-                const next = structuredClone(draft);
+                const next = clonePlain(draft);
                 next.audioSourceMode = id as AppSettings['audioSourceMode'];
                 commit(next);
               }}
@@ -371,7 +372,7 @@
               step="100"
               value={draft.vadSilenceMs}
               oninput={(e) => {
-                const next = structuredClone(draft);
+                const next = clonePlain(draft);
                 next.vadSilenceMs = Number(e.currentTarget.value);
                 commit(next);
               }}
@@ -457,7 +458,7 @@
                   <button
                     type="button"
                     onclick={() => {
-                      const next = structuredClone(draft);
+                      const next = clonePlain(draft);
                       next.whisperModel = model.id;
                       commit(next);
                     }}
@@ -508,7 +509,7 @@
               value={draft.activeSkill}
               options={BUILTIN_SKILLS.map((s) => ({ id: s.id, label: s.name }))}
               onSelect={(id) => {
-                const next = structuredClone(draft);
+                const next = clonePlain(draft);
                 next.activeSkill = id;
                 commit(next);
               }}
@@ -525,7 +526,7 @@
               value={draft.codingLanguage}
               options={CODING_LANGUAGES.map((l) => ({ id: l.id, label: l.label }))}
               onSelect={(id) => {
-                const next = structuredClone(draft);
+                const next = clonePlain(draft);
                 next.codingLanguage = id;
                 commit(next);
               }}
@@ -541,7 +542,7 @@
               type="checkbox"
               checked={draft.ocrPreferTextFastPath}
               onchange={(e) => {
-                const next = structuredClone(draft);
+                const next = clonePlain(draft);
                 next.ocrPreferTextFastPath = e.currentTarget.checked;
                 commit(next);
               }}
@@ -558,7 +559,7 @@
               type="checkbox"
               checked={draft.liveWatchEnabled}
               onchange={(e) => {
-                const next = structuredClone(draft);
+                const next = clonePlain(draft);
                 next.liveWatchEnabled = e.currentTarget.checked;
                 commit(next);
               }}
@@ -582,7 +583,7 @@
             ></textarea>
             <button
               type="button"
-              onclick={() => onSaveProfile(structuredClone(profileDraft))}
+              onclick={() => onSaveProfile(clonePlain(profileDraft))}
               class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 px-3 py-1 text-[11px] font-medium text-emerald-200 cursor-pointer"
             >
               Save Local Profile
@@ -601,7 +602,7 @@
                 type="checkbox"
                 checked={draft.stealth.excludeFromCapture}
                 onchange={(e) => {
-                  const next = structuredClone(draft);
+                  const next = clonePlain(draft);
                   next.stealth.excludeFromCapture = e.currentTarget.checked;
                   commit(next);
                 }}
@@ -618,7 +619,7 @@
                 type="checkbox"
                 checked={draft.stealth.opaqueMode}
                 onchange={(e) => {
-                  const next = structuredClone(draft);
+                  const next = clonePlain(draft);
                   next.stealth.opaqueMode = e.currentTarget.checked;
                   commit(next);
                 }}
@@ -635,7 +636,7 @@
                 type="checkbox"
                 checked={draft.stealth.nonActivating}
                 onchange={(e) => {
-                  const next = structuredClone(draft);
+                  const next = clonePlain(draft);
                   next.stealth.nonActivating = e.currentTarget.checked;
                   commit(next);
                 }}
@@ -652,7 +653,7 @@
                 type="checkbox"
                 checked={draft.stealth.clickThrough}
                 onchange={(e) => {
-                  const next = structuredClone(draft);
+                  const next = clonePlain(draft);
                   next.stealth.clickThrough = e.currentTarget.checked;
                   commit(next);
                 }}
@@ -673,7 +674,7 @@
                   step="0.03"
                   value={draft.stealth.opacity}
                   oninput={(e) => {
-                    const next = structuredClone(draft);
+                    const next = clonePlain(draft);
                     next.stealth.opacity = Number(e.currentTarget.value);
                     commit(next);
                   }}
