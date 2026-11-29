@@ -4,9 +4,10 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,6 +28,53 @@ pub struct ModelDownloadProgress {
     pub total_bytes: Option<u64>,
     pub percent: u8,
     pub done: bool,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+/// Shared pause/resume/cancel state for active Whisper GGML downloads.
+#[derive(Clone, Default)]
+pub struct DownloadControl {
+    paused: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    active: Arc<AtomicBool>,
+}
+
+impl DownloadControl {
+    pub fn reset_for_start(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+        self.cancelled.store(false, Ordering::SeqCst);
+        self.active.store(true, Ordering::SeqCst);
+    }
+
+    pub fn pause(&self) {
+        if self.active.load(Ordering::Acquire) {
+            self.paused.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.paused.store(false, Ordering::SeqCst);
+        self.active.store(false, Ordering::SeqCst);
+    }
+
+    pub fn finish(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+        self.active.store(false, Ordering::SeqCst);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
 }
 
 pub fn model_metadata(id: WhisperModelId) -> (&'static str, &'static str, u32) {
@@ -213,6 +261,7 @@ impl WhisperEngine {
         &self,
         client: &reqwest::Client,
         model_id: WhisperModelId,
+        control: &DownloadControl,
         mut on_progress: F,
     ) -> Result<PathBuf, String>
     where
@@ -220,20 +269,48 @@ impl WhisperEngine {
     {
         let (_, url, _) = model_metadata(model_id);
         let dest = self.model_path(model_id);
-        download_file_atomic(client, url, &dest, |downloaded_bytes, total_bytes| {
-            let percent = total_bytes
-                .filter(|t| *t > 0)
-                .map(|t| ((downloaded_bytes.saturating_mul(100)) / t).min(100) as u8)
-                .unwrap_or(0);
+        control.reset_for_start();
+        let res = download_file_resumable(
+            client,
+            url,
+            &dest,
+            control,
+            |downloaded_bytes, total_bytes, status| {
+                let percent = total_bytes
+                    .filter(|t| *t > 0)
+                    .map(|t| ((downloaded_bytes.saturating_mul(100)) / t).min(100) as u8)
+                    .unwrap_or(0);
+                on_progress(ModelDownloadProgress {
+                    model_id,
+                    downloaded_bytes,
+                    total_bytes,
+                    percent,
+                    done: false,
+                    status: status.to_string(),
+                    error: None,
+                });
+            },
+        )
+        .await;
+        control.finish();
+
+        if let Err(err) = res {
+            let status = if control.is_cancelled() {
+                "cancelled"
+            } else {
+                "error"
+            };
             on_progress(ModelDownloadProgress {
                 model_id,
-                downloaded_bytes,
-                total_bytes,
-                percent,
-                done: false,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: 0,
+                done: true,
+                status: status.to_string(),
+                error: Some(err.clone()),
             });
-        })
-        .await?;
+            return Err(err);
+        }
 
         let size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
         on_progress(ModelDownloadProgress {
@@ -242,6 +319,8 @@ impl WhisperEngine {
             total_bytes: Some(size),
             percent: 100,
             done: true,
+            status: "done".to_string(),
+            error: None,
         });
         Ok(dest)
     }
@@ -256,45 +335,146 @@ pub async fn download_file_atomic<F>(
 where
     F: FnMut(u64, Option<u64>),
 {
+    let ctrl = DownloadControl::default();
+    ctrl.reset_for_start();
+    download_file_resumable(client, url, dest, &ctrl, |d, t, _| on_chunk(d, t)).await
+}
+
+/// Resumable download with pause/resume (HTTP Range) and clean cancellation.
+pub async fn download_file_resumable<F>(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    control: &DownloadControl,
+    mut on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(u64, Option<u64>, &'static str),
+{
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("failed creating model dir: {e}"))?;
     }
 
     let tmp_path = dest.with_extension("part");
-    let res = client
-        .get(url)
-        .send()
+    let mut downloaded: u64 = tokio::fs::metadata(&tmp_path)
         .await
-        .map_err(|e| format!("model download request failed: {e}"))?;
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let mut total_bytes: Option<u64> = None;
 
-    if !res.status().is_success() {
-        return Err(format!("model download HTTP {}", res.status()));
-    }
+    loop {
+        if control.is_cancelled() {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err("Download cancelled by user".to_string());
+        }
+        if control.is_paused() {
+            on_progress(downloaded, total_bytes, "paused");
+            while control.is_paused() {
+                if control.is_cancelled() {
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
+                    return Err("Download cancelled by user".to_string());
+                }
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+            on_progress(downloaded, total_bytes, "downloading");
+        }
 
-    let total = res.content_length();
-    let mut file = tokio::fs::File::create(&tmp_path)
-        .await
-        .map_err(|e| format!("failed creating partial model file: {e}"))?;
+        let mut req = client.get(url);
+        if downloaded > 0 {
+            req = req.header("Range", format!("bytes={downloaded}-"));
+        }
 
-    let mut downloaded: u64 = 0;
-    let mut stream = res.bytes_stream();
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| format!("download stream error: {e}"))?;
-        file.write_all(&chunk)
+        let res = req
+            .send()
             .await
-            .map_err(|e| format!("failed writing model file: {e}"))?;
-        downloaded += chunk.len() as u64;
-        on_chunk(downloaded, total);
-    }
+            .map_err(|e| format!("model download request failed: {e}"))?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(format!("model download HTTP {status}"));
+        }
 
-    file.flush()
-        .await
-        .map_err(|e| format!("failed flushing model file: {e}"))?;
-    drop(file);
+        let partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
+        let mut file = if partial && downloaded > 0 {
+            total_bytes = res
+                .content_length()
+                .map(|len| downloaded.saturating_add(len));
+            let mut f = tokio::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&tmp_path)
+                .await
+                .map_err(|e| format!("failed opening partial model file: {e}"))?;
+            f.seek(std::io::SeekFrom::End(0))
+                .await
+                .map_err(|e| format!("failed seeking partial model file: {e}"))?;
+            f
+        } else {
+            downloaded = 0;
+            total_bytes = res.content_length();
+            tokio::fs::File::create(&tmp_path)
+                .await
+                .map_err(|e| format!("failed creating partial model file: {e}"))?
+        };
+
+        on_progress(downloaded, total_bytes, "downloading");
+        let mut paused_mid_stream = false;
+        let mut stream = res.bytes_stream();
+        while let Some(chunk_res) = stream.next().await {
+            if control.is_cancelled() {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err("Download cancelled by user".to_string());
+            }
+            if control.is_paused() {
+                paused_mid_stream = true;
+                break;
+            }
+            let chunk = chunk_res.map_err(|e| format!("download stream error: {e}"))?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("failed writing model file: {e}"))?;
+            downloaded += chunk.len() as u64;
+            on_progress(downloaded, total_bytes, "downloading");
+        }
+
+        file.flush()
+            .await
+            .map_err(|e| format!("failed flushing model file: {e}"))?;
+        drop(file);
+
+        if paused_mid_stream {
+            continue;
+        }
+        break;
+    }
 
     if dest.exists() {
         let _ = fs::remove_file(dest);
     }
     fs::rename(&tmp_path, dest).map_err(|e| format!("failed finalizing model file: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_control_pause_resume_and_cancel_state_transitions() {
+        let ctrl = DownloadControl::default();
+        ctrl.reset_for_start();
+        assert!(!ctrl.is_paused());
+        assert!(!ctrl.is_cancelled());
+
+        ctrl.pause();
+        assert!(ctrl.is_paused());
+
+        ctrl.resume();
+        assert!(!ctrl.is_paused());
+
+        ctrl.cancel();
+        assert!(ctrl.is_cancelled());
+        assert!(!ctrl.is_paused());
+    }
 }
