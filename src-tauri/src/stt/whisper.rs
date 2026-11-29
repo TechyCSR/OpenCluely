@@ -85,9 +85,9 @@ pub fn model_metadata(id: WhisperModelId) -> (&'static str, &'static str, u32) {
             60,
         ),
         WhisperModelId::SmallQ5 => (
-            "ggml-small-q5_0.bin",
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_0.bin",
-            182,
+            "ggml-small-q5_1.bin",
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+            190,
         ),
         WhisperModelId::LargeV3TurboQ5 => (
             "ggml-large-v3-turbo-q5_0.bin",
@@ -361,6 +361,7 @@ where
         .map(|m| m.len())
         .unwrap_or(0);
     let mut total_bytes: Option<u64> = None;
+    let mut transient_retries: u8 = 0;
 
     loop {
         if control.is_cancelled() {
@@ -384,11 +385,21 @@ where
             req = req.header("Range", format!("bytes={downloaded}-"));
         }
 
-        let res = req
-            .send()
-            .await
-            .map_err(|e| format!("model download request failed: {e}"))?;
+        let res = match req.send().await {
+            Ok(r) => r,
+            Err(_e) if transient_retries < 3 => {
+                transient_retries += 1;
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                continue;
+            }
+            Err(e) => return Err(format!("model download request failed: {e}")),
+        };
         let status = res.status();
+        if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && downloaded > 0 {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            downloaded = 0;
+            continue;
+        }
         if !status.is_success() {
             return Err(format!("model download HTTP {status}"));
         }
@@ -419,6 +430,7 @@ where
 
         on_progress(downloaded, total_bytes, "downloading");
         let mut paused_mid_stream = false;
+        let mut retry_mid_stream = false;
         let mut stream = res.bytes_stream();
         while let Some(chunk_res) = stream.next().await {
             if control.is_cancelled() {
@@ -430,7 +442,15 @@ where
                 paused_mid_stream = true;
                 break;
             }
-            let chunk = chunk_res.map_err(|e| format!("download stream error: {e}"))?;
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(_e) if transient_retries < 3 => {
+                    transient_retries += 1;
+                    retry_mid_stream = true;
+                    break;
+                }
+                Err(e) => return Err(format!("download stream error: {e}")),
+            };
             file.write_all(&chunk)
                 .await
                 .map_err(|e| format!("failed writing model file: {e}"))?;
@@ -444,6 +464,10 @@ where
         drop(file);
 
         if paused_mid_stream {
+            continue;
+        }
+        if retry_mid_stream {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
             continue;
         }
         break;

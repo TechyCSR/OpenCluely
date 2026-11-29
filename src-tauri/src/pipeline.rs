@@ -105,6 +105,7 @@ pub struct CaptureSummary {
 
 pub struct PipelineRuntime {
     pub http_client: reqwest::Client,
+    pub download_client: reqwest::Client,
     pub whisper: Arc<WhisperEngine>,
     pub models_dir: PathBuf,
     pub history: Mutex<Vec<ChatMessage>>,
@@ -131,8 +132,16 @@ impl PipelineRuntime {
             .build()
             .expect("failed building reqwest HTTPS client");
 
+        // Large GGML model downloads must not hit a 90s whole-request cap mid-stream.
+        let download_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .read_timeout(std::time::Duration::from_secs(60))
+            .build()
+            .expect("failed building reqwest model download client");
+
         Self {
             http_client,
+            download_client,
             whisper: Arc::new(WhisperEngine::new(models_dir.clone())),
             models_dir,
             history: Mutex::new(Vec::new()),

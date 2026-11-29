@@ -615,7 +615,7 @@ async fn download_whisper_model(
     let vad_dest = state.pipeline.models_dir.join("ggml-silero-v5.1.2.bin");
     if !vad_dest.is_file() {
         let _ = download_file_atomic(
-            &state.pipeline.http_client,
+            &state.pipeline.download_client,
             SILERO_VAD_MODEL_URL,
             &vad_dest,
             |_, _| {},
@@ -628,7 +628,7 @@ async fn download_whisper_model(
         .pipeline
         .whisper
         .download_model(
-            &state.pipeline.http_client,
+            &state.pipeline.download_client,
             model_id,
             &state.download_control,
             |prog| {
