@@ -11,6 +11,7 @@
     CandidateProfile,
     CaptureRect,
     ChatSession,
+    GitHubRepoStats,
     HudWindowLabel,
     LogEntry,
     ModelDownloadProgress,
@@ -75,6 +76,7 @@
   const entries = $derived(activeSession?.entries ?? []);
   let activeIndex = $state(0);
   let onboardingResetTick = $state(0);
+  let githubStats = $state<GitHubRepoStats | null>(null);
   let liveTranscript = $state<TranscriptLine | null>(null);
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
@@ -219,6 +221,11 @@
           whisperModels = await hud.listWhisperModels();
           profile = await hud.getCandidateProfile();
           appLogs = await hud.getAppLogs();
+        }
+        if (surface === 'settings' || surface === 'onboarding') {
+          void hud.getGitHubStats().then((stats) => {
+            githubStats = stats;
+          }).catch(() => {});
         }
       } catch {
         // Pure browser preview fallback
@@ -482,6 +489,7 @@
     {whisperModels}
     {downloadProgress}
     {profile}
+    {githubStats}
     logs={appLogs}
     {fileDragActive}
     {dropFeedback}
@@ -526,6 +534,7 @@
     {settings}
     {stealth}
     {apiKeysConfigured}
+    {githubStats}
     resetTick={onboardingResetTick}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}

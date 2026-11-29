@@ -8,6 +8,7 @@ import type {
   CaptureRect,
   ChatSession,
   ChatStorePayload,
+  GitHubRepoStats,
   HudVisibilitySnapshot,
   LlmProviderId,
   LogEntry,
@@ -78,6 +79,9 @@ export function createHudClient() {
   return {
     async bootstrap(): Promise<AppBootstrapPayload> {
       return invoke<AppBootstrapPayload>('get_app_state');
+    },
+    async getGitHubStats(): Promise<GitHubRepoStats> {
+      return invoke<GitHubRepoStats>('get_github_repo_stats');
     },
     async updateSettings(next: AppSettings): Promise<StealthStatus> {
       return invoke<StealthStatus>('update_settings', { next });

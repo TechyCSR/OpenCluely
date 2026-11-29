@@ -95,6 +95,13 @@ export interface ChatStorePayload {
   activeSessionId: string;
 }
 
+export interface GitHubRepoStats {
+  stars: number;
+  downloads: number;
+  forks: number;
+  repoUrl: string;
+}
+
 export interface TranscriptLine {
   id: string;
   speaker: 'you' | 'interviewer';
