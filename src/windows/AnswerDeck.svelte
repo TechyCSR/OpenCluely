@@ -6,20 +6,24 @@
     CornerDownLeft,
     GripHorizontal,
     Keyboard,
+    Pause,
+    Play,
     Sparkles,
+    Square,
     Trash2,
     X,
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { renderAssistantMarkdown } from '../lib/markdown';
   import { stripReasoningTags } from '../lib/sanitizer';
-  import type { AnswerEntry, AppSettings, TranscriptLine } from '../lib/types';
+  import type { AnswerEntry, AppSettings, TranscriptLine, TyperStatusPayload } from '../lib/types';
 
   interface Props {
     settings: AppSettings;
     entries: AnswerEntry[];
     activeIndex: number;
     liveTranscript: TranscriptLine | null;
+    typerStatus?: TyperStatusPayload;
     fileDragActive?: boolean;
     dropFeedback?: string | null;
     onChangeIndex: (index: number) => void;
@@ -27,6 +31,9 @@
     onSolveTranscript: (text: string) => void;
     onCopyText: (text: string) => void;
     onAutoTypeText: (text: string) => void;
+    onPauseAutoType?: () => void;
+    onResumeAutoType?: () => void;
+    onStopAutoType?: () => void;
     onClearHistory: () => void;
     onClose: () => void;
     onInputFocusChange: (focused: boolean) => void;
@@ -37,6 +44,7 @@
     entries,
     activeIndex,
     liveTranscript,
+    typerStatus = { state: 'idle', typedChars: 0, totalChars: 0 },
     fileDragActive = false,
     dropFeedback = null,
     onChangeIndex,
@@ -44,6 +52,9 @@
     onSolveTranscript,
     onCopyText,
     onAutoTypeText,
+    onPauseAutoType,
+    onResumeAutoType,
+    onStopAutoType,
     onClearHistory,
     onClose,
     onInputFocusChange,
@@ -177,7 +188,40 @@
           {/if}
         </button>
 
-        {#if rendered.codeBlocks.length > 0}
+        {#if typerStatus.state === 'typing' || typerStatus.state === 'paused'}
+          <div class="flex items-center gap-0.5 rounded-md border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5">
+            <span class="text-[10px] font-mono text-emerald-200 px-1">
+              {typerStatus.state === 'paused' ? 'Paused' : `${typerStatus.typedChars}/${typerStatus.totalChars}`}
+            </span>
+            {#if typerStatus.state === 'paused'}
+              <button
+                type="button"
+                onclick={() => onResumeAutoType?.()}
+                class="rounded p-0.5 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                title="Resume auto-typing (Play)"
+              >
+                <Play class="w-3.5 h-3.5" />
+              </button>
+            {:else}
+              <button
+                type="button"
+                onclick={() => onPauseAutoType?.()}
+                class="rounded p-0.5 text-amber-300 hover:bg-amber-500/25 cursor-pointer"
+                title="Pause auto-typing"
+              >
+                <Pause class="w-3.5 h-3.5" />
+              </button>
+            {/if}
+            <button
+              type="button"
+              onclick={() => onStopAutoType?.()}
+              class="rounded p-0.5 text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+              title="End auto-typing (Esc)"
+            >
+              <Square class="w-3 h-3" />
+            </button>
+          </div>
+        {:else if rendered.codeBlocks.length > 0}
           <button
             type="button"
             onclick={() => onAutoTypeText(rendered.codeBlocks[0].code)}
