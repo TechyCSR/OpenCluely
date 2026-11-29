@@ -5,6 +5,7 @@ use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 use tauri::WebviewWindow;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -25,6 +26,7 @@ const MAX_DRAG_TICKS: u32 = 5_000;
 
 static NON_ACTIVATING_LOCK: AtomicBool = AtomicBool::new(true);
 static CURSOR_LOCK: AtomicBool = AtomicBool::new(true);
+static FOCUS_UNLOCKED: AtomicBool = AtomicBool::new(false);
 static DRAG_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SUBCLASSED_HWNDS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 
@@ -33,7 +35,7 @@ fn subclass_registry() -> &'static Mutex<HashSet<usize>> {
 }
 
 pub fn set_runtime_focus_unlock(unlocked: bool) {
-    let _ = unlocked;
+    FOCUS_UNLOCKED.store(unlocked, Ordering::Release);
 }
 
 fn hwnd_has_noactivate(hwnd: HWND) -> bool {
@@ -89,7 +91,37 @@ pub fn cursor_inside_window_raw(hwnd_raw: usize) -> bool {
     {
         return false;
     }
-    pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom
+    pt.x >= rect.left && pt.x < rect.right && pt.y >= rect.top && pt.y < rect.bottom
+}
+
+pub fn cursor_monitor_origin_raw() -> Option<(i32, i32)> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+        return None;
+    }
+    let hmon: HMONITOR = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
+    if hmon.is_invalid() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(hmon, &mut info) }.as_bool() {
+        Some((info.rcMonitor.left, info.rcMonitor.top))
+    } else {
+        None
+    }
+}
+
+pub fn cursor_position_raw() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
 }
 
 /// Executes a Win32 window mutation on the owning GUI thread without self-deadlock.
@@ -105,16 +137,19 @@ where
         return op(window);
     }
 
+    let label = window.label().to_string();
     let win_clone = window.clone();
     let (tx, rx) = mpsc::sync_channel(1);
     window
         .run_on_main_thread(move || {
             let _ = tx.send(op(&win_clone));
         })
-        .map_err(|e| format!("failed dispatching UI operation to main thread: {e}"))?;
+        .map_err(|e| {
+            format!("failed dispatching UI operation for `{label}` to main thread: {e}")
+        })?;
 
-    rx.recv_timeout(Duration::from_millis(500))
-        .map_err(|_| "main thread window operation timed out".to_string())?
+    rx.recv_timeout(Duration::from_millis(800))
+        .map_err(|_| format!("main thread window operation for `{label}` timed out after 800ms"))?
 }
 
 fn step_window_drag(
@@ -324,10 +359,15 @@ pub fn show_window_focused_synced(
     let cfg = config.clone();
     run_on_owning_thread(window, move |win| {
         let _ = win.set_focusable(true);
-        let _ = win.show();
         let hwnd = to_win32_hwnd(win)?;
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
+            // Apply display affinity & clear WS_EX_NOACTIVATE *before* showing so no initial frame leaks.
+            let affinity = if cfg.exclude_from_capture {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            };
+            let _ = SetWindowDisplayAffinity(hwnd, affinity);
             let current_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let mut local_cfg = cfg.clone();
             local_cfg.click_through = false;
@@ -335,7 +375,8 @@ pub fn show_window_focused_synced(
             if next_ex != current_ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
             }
-            // Surface cleanly atop any existing topmost overlay (including Onboarding) and activate.
+            let _ = win.show();
+            let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_TOPMOST),
@@ -345,12 +386,6 @@ pub fn show_window_focused_synced(
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
             );
-            let affinity = if cfg.exclude_from_capture {
-                WDA_EXCLUDEFROMCAPTURE
-            } else {
-                WDA_NONE
-            };
-            let _ = SetWindowDisplayAffinity(hwnd, affinity);
             let _ = SetForegroundWindow(hwnd);
         }
         let _ = win.set_focus();
@@ -482,7 +517,7 @@ impl WindowsStealth {
             Ok(StealthStatus {
                 capture_excluded: affinity_ok && cfg.exclude_from_capture,
                 non_activating: cfg.non_activating && !allow_focus,
-                layered_stripped: cfg.opaque_mode || !cfg.click_through,
+                layered_stripped: !cfg.click_through,
                 summary,
             })
         })
@@ -494,8 +529,8 @@ impl StealthOverlay for WindowsStealth {
         StealthStatus {
             capture_excluded: true,
             non_activating: true,
-            layered_stripped: false,
-            summary: "Windows WDA_EXCLUDEFROMCAPTURE + WS_EX_NOACTIVATE ready".to_string(),
+            layered_stripped: true,
+            summary: "Hidden from screen share · Never steals focus".to_string(),
         }
     }
 

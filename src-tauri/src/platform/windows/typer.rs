@@ -139,6 +139,11 @@ impl WindowsKeyTyper {
         self.reset();
         let prepared = prepare_typer_text(text, options.trim_auto_indent);
         let total = prepared.chars().count();
+        if total == 0 {
+            self.active_flag.store(false, Ordering::SeqCst);
+            self.paused_flag.store(false, Ordering::SeqCst);
+            return Err("Code snippet is empty — nothing to auto-type.".to_string());
+        }
         let wpm = options.wpm.clamp(30, 220) as u64;
         // ~5 chars per word -> base delay in milliseconds per character.
         let base_delay_ms = (60_000 / (wpm * 5)).max(8);
@@ -167,18 +172,33 @@ impl WindowsKeyTyper {
                 on_progress("typing", idx, total);
             }
 
+            let step_res = if ch == '\n' {
+                Self::send_enter()
+            } else {
+                let mut utf16 = [0u16; 2];
+                let mut err = Ok(());
+                for &unit in ch.encode_utf16(&mut utf16).iter() {
+                    if let Err(e) = Self::send_unicode_unit(unit) {
+                        err = Err(e);
+                        break;
+                    }
+                }
+                err
+            };
+            if let Err(_e) = step_res {
+                self.active_flag.store(false, Ordering::SeqCst);
+                self.paused_flag.store(false, Ordering::SeqCst);
+                on_progress("cancelled", idx, total);
+                return Err(
+                    "Auto-type blocked by focused window (such as an Administrator window) or lost cursor focus. Click inside your editor and try again."
+                        .to_string(),
+                );
+            }
+            on_progress("typing", idx + 1, total);
             if ch == '\n' {
-                Self::send_enter()?;
-                on_progress("typing", idx + 1, total);
                 thread::sleep(Duration::from_millis(base_delay_ms * 2));
                 continue;
             }
-
-            let mut utf16 = [0u16; 2];
-            for &unit in ch.encode_utf16(&mut utf16).iter() {
-                Self::send_unicode_unit(unit)?;
-            }
-            on_progress("typing", idx + 1, total);
 
             // Deterministic pseudo-jitter avoids fixed robotic cadence without RNG syscall churn.
             let jitter = ((idx as u64 * 17 + u64::from(ch as u32)) % 25) as i64 - 10;

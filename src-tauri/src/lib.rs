@@ -263,7 +263,7 @@ fn update_settings(
         let mut status = platform::current_stealth_status();
         status.non_activating = next.stealth.non_activating;
         status.capture_excluded = next.stealth.exclude_from_capture;
-        status.layered_stripped = next.stealth.opaque_mode || !next.stealth.click_through;
+        status.layered_stripped = !next.stealth.click_through;
         status
     };
     let _ = app.emit("hud:settings-updated", &next);
@@ -287,7 +287,12 @@ fn toggle_hud_visibility(
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<HudVisibilitySnapshot, String> {
-    state.coordinator.toggle_all_visibility(&app)
+    let stealth = state
+        .settings
+        .lock()
+        .map(|s| s.stealth.clone())
+        .unwrap_or_default();
+    state.coordinator.toggle_all_visibility(&app, &stealth)
 }
 
 #[tauri::command]
@@ -1283,11 +1288,23 @@ fn register_global_shortcuts(app: &AppHandle) {
             let state = app_handle.state::<AppState>();
             match action_name.as_str() {
                 "visibility" => {
-                    let _ = state.coordinator.toggle_all_visibility(app_handle);
+                    let stealth = state
+                        .settings
+                        .lock()
+                        .map(|s| s.stealth.clone())
+                        .unwrap_or_default();
+                    let _ = state
+                        .coordinator
+                        .toggle_all_visibility(app_handle, &stealth);
                 }
                 "panic" => {
                     let _ = state.pipeline.stop_listening();
                     state.pipeline.clear_history();
+                    if let Ok(mut chats) = state.chats.lock() {
+                        chats.reset_all_sessions();
+                        let _ = save_chats(app_handle, &chats);
+                        let _ = app_handle.emit("hud:chats-updated", &*chats);
+                    }
                     #[cfg(target_os = "windows")]
                     state.typer.cancel();
                     let _ = state.coordinator.panic_wipe(app_handle);
@@ -1373,7 +1390,6 @@ pub fn run() {
 
             let pipeline = Arc::new(PipelineRuntime::new(models_dir));
             pipeline.set_history(chats.active_history_messages());
-            let boot_settings = loaded.clone();
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 profile: Mutex::new(profile),
@@ -1390,10 +1406,11 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(220)).await;
                 let st = startup_handle.state::<AppState>();
+                let current = st.settings.lock().map(|s| s.clone()).unwrap_or_default();
                 st.coordinator
-                    .ensure_startup_surfaces(&startup_handle, &boot_settings);
+                    .ensure_startup_surfaces(&startup_handle, &current);
             });
-            info!("OpenCluely v2 HUD & Native Core active");
+            info!("@OpenCluely V2 HUD & Native Core active");
             Ok(())
         })
         .on_window_event(|window, event| {

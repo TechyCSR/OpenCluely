@@ -9,7 +9,7 @@ use crate::skills::loader::resolve_system_prompt;
 use crate::skills::profile::CandidateProfile;
 use crate::stt::cloud_stt;
 use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, VadScorer};
-use crate::stt::whisper::WhisperEngine;
+use crate::stt::whisper::{WhisperEngine, model_metadata};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -190,6 +190,34 @@ impl PipelineRuntime {
     pub fn start_listening(&self, app: AppHandle, settings: AppSettings) -> Result<(), String> {
         self.stop_listening()?;
 
+        // Pre-flight check voice backend readiness so the user gets immediate actionable feedback instead of silent failure.
+        match settings.stt_engine {
+            SttEngineMode::LocalWhisper => {
+                let model_path = self.whisper.model_path(settings.whisper_model);
+                if !model_path.is_file() {
+                    let (filename, _, _) = model_metadata(settings.whisper_model);
+                    return Err(format!(
+                        "Offline voice model `{filename}` isn't downloaded yet. Open Settings -> Audio & Whisper to download it, or switch Voice Recognition Engine to Groq Whisper."
+                    ));
+                }
+            }
+            SttEngineMode::GroqWhisper if secrets::load_api_key("groq").is_none() => {
+                return Err("Groq Whisper needs a Groq API key in Settings -> AI Models (or switch to Offline Voice).".to_string());
+            }
+            SttEngineMode::Deepgram if secrets::load_api_key("deepgram").is_none() => {
+                return Err(
+                    "Deepgram STT needs a Deepgram key in Settings -> Audio & Whisper.".to_string(),
+                );
+            }
+            SttEngineMode::AzureRest if secrets::load_api_key("azure_speech").is_none() => {
+                return Err(
+                    "Azure Speech STT needs an Azure Speech key in Settings -> Audio & Whisper."
+                        .to_string(),
+                );
+            }
+            _ => {}
+        }
+
         #[cfg(target_os = "windows")]
         {
             let (tx, mut rx) = mpsc::unbounded_channel::<AudioChunk>();
@@ -213,6 +241,9 @@ impl PipelineRuntime {
                 let mut mic_buf = Vec::<f32>::with_capacity(1024);
                 let mut loop_buf = Vec::<f32>::with_capacity(1024);
                 let mut turn_counter: u64 = 0;
+                let mut last_err_emit = std::time::Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(10))
+                    .unwrap_or_else(std::time::Instant::now);
 
                 while let Some(chunk) = rx.recv().await {
                     let buf = match chunk.source {
@@ -241,7 +272,7 @@ impl PipelineRuntime {
                                         );
                                     }
                                     Err(err) => {
-                                        warn!(error = %err, "partial transcription warning")
+                                        warn!(error = %err, "partial transcription warning");
                                     }
                                     _ => {}
                                 }
@@ -261,7 +292,13 @@ impl PipelineRuntime {
                                             },
                                         );
                                     }
-                                    Err(err) => warn!(error = %err, "final transcription failed"),
+                                    Err(err) => {
+                                        warn!(error = %err, "final transcription failed");
+                                        if last_err_emit.elapsed().as_secs() >= 5 {
+                                            last_err_emit = std::time::Instant::now();
+                                            let _ = app.emit("hud:audio-error", &err);
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
