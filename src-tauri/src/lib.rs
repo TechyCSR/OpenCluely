@@ -1,13 +1,17 @@
 pub mod ai;
 pub mod config;
+pub mod logger;
 pub mod pipeline;
 pub mod platform;
 pub mod skills;
 pub mod stt;
 pub mod window_coordinator;
 
+use ai::providers::verify_provider_api_key;
+use ai::router::StreamDelta;
 use config::secrets;
-use config::settings::{AppSettings, WhisperModelId, load_settings, save_settings};
+use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
+use logger::LogEntry;
 use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput, read_dropped_text_file};
 use platform::traits::{CaptureRect, KeyTyper, StealthStatus, TyperOptions};
 use serde::Serialize;
@@ -18,11 +22,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use stt::vad::SILERO_VAD_MODEL_URL;
-use stt::whisper::{ModelDownloadProgress, WhisperModelSpec, download_file_atomic};
+use stt::whisper::{
+    DownloadControl, ModelDownloadProgress, WhisperModelSpec, download_file_atomic,
+};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
+use tracing_subscriber::prelude::*;
 use window_coordinator::{HudVisibilitySnapshot, WindowCoordinator, stealth_hw_changed};
 
 #[cfg(target_os = "windows")]
@@ -33,6 +40,7 @@ pub struct AppState {
     pub profile: Mutex<CandidateProfile>,
     pub coordinator: WindowCoordinator,
     pub pipeline: Arc<PipelineRuntime>,
+    pub download_control: DownloadControl,
     #[cfg(target_os = "windows")]
     pub typer: WindowsKeyTyper,
 }
@@ -290,17 +298,67 @@ fn start_listening(app: AppHandle, state: State<AppState>) -> Result<(), String>
         .lock()
         .map_err(|_| "settings lock poisoned".to_string())?
         .clone();
-    state.pipeline.start_listening(app, settings)
+    state
+        .pipeline
+        .start_listening(app.clone(), settings.clone())?;
+    if let Err(err) = state
+        .coordinator
+        .open_answer_deck(&app, settings.window_gap_px)
+    {
+        warn!(error = %err, "failed opening answer deck on voice capture start");
+    }
+    let _ = app.emit("hud:listening-changed", true);
+    info!("live audio listening started");
+    Ok(())
 }
 
 #[tauri::command]
-fn stop_listening(state: State<AppState>) -> Result<(), String> {
-    state.pipeline.stop_listening()
+fn stop_listening(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    state.pipeline.stop_listening()?;
+    let _ = app.emit("hud:listening-changed", false);
+    info!("live audio listening stopped");
+    Ok(())
 }
 
 #[tauri::command]
-fn clear_session_history(state: State<AppState>) {
+fn clear_session_history(app: AppHandle, state: State<AppState>) {
     state.pipeline.clear_history();
+    let _ = app.emit("hud:history-cleared", ());
+    info!("session conversation history cleared");
+}
+
+fn emit_loading_answer_card(
+    app: &AppHandle,
+    coordinator: &WindowCoordinator,
+    settings: &AppSettings,
+    request_id: &str,
+    source: &str,
+    preview_prompt: &str,
+) {
+    let _ = coordinator.open_answer_deck(app, settings.window_gap_px);
+    let payload = serde_json::json!({
+        "requestId": request_id,
+        "prompt": preview_prompt,
+        "source": source,
+        "skillId": settings.active_skill,
+    });
+    let _ = app.emit_to("answer", "hud:answer-init", payload);
+}
+
+fn emit_answer_error_delta(app: &AppHandle, request_id: &str, err: &str) {
+    let _ = app.emit_to(
+        "answer",
+        "hud:answer-delta",
+        StreamDelta {
+            request_id: request_id.to_string(),
+            kind: "error",
+            provider: None,
+            model: None,
+            text: None,
+            error: Some(err.to_string()),
+            latency_ms: None,
+        },
+    );
 }
 
 struct StreamDispatchRequest {
@@ -393,9 +451,26 @@ async fn capture_and_solve(
         (s, None)
     };
 
+    let source_kind = if rect.is_some() { "snip" } else { "screen" };
+    if !skip_if_unchanged {
+        let initial_preview = if rect.is_some() {
+            "Capturing selected region and analyzing..."
+        } else {
+            "Capturing screen and analyzing..."
+        };
+        emit_loading_answer_card(
+            &app,
+            &state.coordinator,
+            &settings,
+            &request_id,
+            source_kind,
+            initial_preview,
+        );
+    }
+
     let pipeline = Arc::clone(&state.pipeline);
     let settings_for_cap = settings.clone();
-    let (summary, base_prompt, jpeg) = tokio::task::spawn_blocking(move || {
+    let capture_res = tokio::task::spawn_blocking(move || {
         pipeline.capture_screen_for_solve(
             scale,
             rect,
@@ -405,7 +480,19 @@ async fn capture_and_solve(
         )
     })
     .await
-    .map_err(|e| format!("capture worker panicked: {e}"))??;
+    .map_err(|e| format!("capture worker panicked: {e}"))
+    .and_then(|r| r);
+
+    let (summary, base_prompt, jpeg) = match capture_res {
+        Ok(val) => val,
+        Err(err) => {
+            error!(source = source_kind, error = %err, "screen capture/OCR failed");
+            if !skip_if_unchanged {
+                emit_answer_error_delta(&app, &request_id, &err);
+            }
+            return Err(err);
+        }
+    };
 
     if summary.skipped_unchanged {
         return Ok(summary);
@@ -416,23 +503,23 @@ async fn capture_and_solve(
         None => base_prompt,
     };
 
-    dispatch_answer_prompt(
+    if let Err(err) = dispatch_answer_prompt(
         &app,
         &state,
         StreamDispatchRequest {
-            request_id,
+            request_id: request_id.clone(),
             preview_prompt: summary.ocr_preview.clone(),
             prompt: final_prompt,
-            source: if rect.is_some() {
-                "snip".to_string()
-            } else {
-                "screen".to_string()
-            },
+            source: source_kind.to_string(),
             ocr_elapsed_ms: summary.ocr_elapsed_ms,
             image_jpeg: jpeg,
         },
     )
-    .await?;
+    .await
+    {
+        error!(source = source_kind, error = %err, "AI solve dispatch failed");
+        return Err(err);
+    }
 
     Ok(summary)
 }
@@ -468,13 +555,31 @@ async fn solve_dropped_file(
     path: String,
 ) -> Result<(), String> {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    emit_loading_answer_card(
+        &app,
+        &state.coordinator,
+        &settings,
+        &request_id,
+        "screen",
+        "Reading dropped file...",
+    );
     let pipeline = Arc::clone(&state.pipeline);
     let drop_path = PathBuf::from(path);
     let prepared = tokio::task::spawn_blocking(move || {
         pipeline.prepare_dropped_file_for_solve(&drop_path, &settings)
     })
     .await
-    .map_err(|e| format!("drop worker panicked: {e}"))??;
+    .map_err(|e| format!("drop worker panicked: {e}"))
+    .and_then(|r| r);
+
+    let prepared = match prepared {
+        Ok(p) => p,
+        Err(err) => {
+            error!(error = %err, "dropped file solve failed");
+            emit_answer_error_delta(&app, &request_id, &err);
+            return Err(err);
+        }
+    };
 
     dispatch_answer_prompt(
         &app,
@@ -518,14 +623,115 @@ async fn download_whisper_model(
         .await;
     }
 
+    info!(?model_id, "starting whisper model download");
     let path = state
         .pipeline
         .whisper
-        .download_model(&state.pipeline.http_client, model_id, |prog| {
-            let _ = on_progress.send(prog);
-        })
+        .download_model(
+            &state.pipeline.http_client,
+            model_id,
+            &state.download_control,
+            |prog| {
+                let _ = on_progress.send(prog);
+            },
+        )
         .await?;
+    info!(?model_id, path = %path.display(), "whisper model download complete");
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn pause_whisper_download(state: State<AppState>) {
+    state.download_control.pause();
+    info!("whisper model download paused");
+}
+
+#[tauri::command]
+fn resume_whisper_download(state: State<AppState>) {
+    state.download_control.resume();
+    info!("whisper model download resumed");
+}
+
+#[tauri::command]
+fn cancel_whisper_download(state: State<AppState>) {
+    state.download_control.cancel();
+    info!("whisper model download cancelled");
+}
+
+#[tauri::command]
+async fn verify_provider_key(
+    state: State<'_, AppState>,
+    provider: LlmProviderId,
+    api_key: Option<String>,
+    base_url: Option<String>,
+) -> Result<String, String> {
+    let provider_str = match provider {
+        LlmProviderId::Gemini => "gemini",
+        LlmProviderId::Groq => "groq",
+        LlmProviderId::Openrouter => "openrouter",
+        LlmProviderId::Openai => "openai",
+        LlmProviderId::Anthropic => "anthropic",
+        LlmProviderId::Ollama => "ollama",
+        LlmProviderId::Custom => "custom",
+    };
+    let effective_key = api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| secrets::load_api_key(provider_str))
+        .unwrap_or_default();
+
+    verify_provider_api_key(
+        &state.pipeline.http_client,
+        provider,
+        base_url.as_deref(),
+        &effective_key,
+    )
+    .await
+}
+
+#[tauri::command]
+fn get_app_logs() -> Vec<LogEntry> {
+    logger::list_entries()
+}
+
+#[tauri::command]
+fn clear_app_logs() {
+    logger::clear_entries();
+}
+
+#[tauri::command]
+fn log_frontend_event(level: String, source: String, message: String) {
+    logger::record(&level, &source, &message);
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("Only http/https URLs are permitted".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/c", "start", "", trimmed])
+            .spawn()
+            .map_err(|e| format!("failed opening browser: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("failed opening browser: {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("failed opening browser: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -762,11 +968,12 @@ fn register_global_shortcuts(app: &AppHandle) {
 }
 
 pub fn run() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "opencluely=info".into()),
-        )
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "opencluely=info".into());
+    tracing_subscriber::registry()
+        .with(env_filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(logger::CaptureLogLayer)
         .init();
 
     tauri::Builder::default()
@@ -778,11 +985,12 @@ pub fn run() {
         .setup(|app| {
             let loaded = load_settings(app.handle());
             let profile = load_profile(app.handle());
-            let models_dir = app
+            let local_data = app
                 .path()
                 .app_local_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("OpenCluely"))
-                .join("models");
+                .unwrap_or_else(|_| std::env::temp_dir().join("OpenCluely"));
+            logger::init_log_file(local_data.join("logs").join("opencluely.log"));
+            let models_dir = local_data.join("models");
 
             let coordinator = WindowCoordinator::default();
             if let Err(err) = coordinator.initialize_hud(app.handle(), &loaded) {
@@ -796,6 +1004,7 @@ pub fn run() {
                 profile: Mutex::new(profile),
                 coordinator,
                 pipeline,
+                download_control: DownloadControl::default(),
                 #[cfg(target_os = "windows")]
                 typer: WindowsKeyTyper::default(),
             });
@@ -854,6 +1063,14 @@ pub fn run() {
             read_dropped_text,
             list_whisper_models,
             download_whisper_model,
+            pause_whisper_download,
+            resume_whisper_download,
+            cancel_whisper_download,
+            verify_provider_key,
+            get_app_logs,
+            clear_app_logs,
+            log_frontend_event,
+            open_external_url,
             get_candidate_profile,
             save_candidate_profile,
             save_skill_prompt,
