@@ -1,0 +1,365 @@
+use crate::ai::providers::ChatMessage;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+
+const MAX_HISTORY_MESSAGES: usize = 30;
+const MAX_TITLE_CHARS: usize = 42;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredAnswerEntry {
+    pub id: String,
+    pub prompt: String,
+    pub source: String,
+    pub skill_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr_elapsed_ms: Option<u64>,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub streaming: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSession {
+    pub id: String,
+    pub title: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+    #[serde(default)]
+    pub entries: Vec<StoredAnswerEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatStore {
+    pub sessions: Vec<ChatSession>,
+    pub active_session_id: String,
+}
+
+impl Default for ChatStore {
+    fn default() -> Self {
+        let initial = new_blank_session(1, now_ms());
+        let id = initial.id.clone();
+        Self {
+            sessions: vec![initial],
+            active_session_id: id,
+        }
+    }
+}
+
+impl ChatStore {
+    pub fn ensure_valid(&mut self) {
+        if self.sessions.is_empty() {
+            let fresh = new_blank_session(1, now_ms());
+            self.active_session_id = fresh.id.clone();
+            self.sessions.push(fresh);
+            return;
+        }
+        if !self.sessions.iter().any(|s| s.id == self.active_session_id) {
+            self.active_session_id = self.sessions[self.sessions.len() - 1].id.clone();
+        }
+    }
+
+    pub fn create_session(&mut self) -> &ChatSession {
+        let ts = now_ms();
+        let next_num = self.next_chat_number();
+        let session = new_blank_session(next_num, ts);
+        self.active_session_id = session.id.clone();
+        self.sessions.push(session);
+        self.sessions.last().expect("just pushed session")
+    }
+
+    pub fn select_session(&mut self, session_id: &str) -> Result<(), String> {
+        if self.sessions.iter().any(|s| s.id == session_id) {
+            self.active_session_id = session_id.to_string();
+            Ok(())
+        } else {
+            Err(format!("Chat session `{session_id}` not found"))
+        }
+    }
+
+    pub fn delete_session(&mut self, session_id: &str) -> Result<(), String> {
+        let idx = self
+            .sessions
+            .iter()
+            .position(|s| s.id == session_id)
+            .ok_or_else(|| format!("Chat session `{session_id}` not found"))?;
+        self.sessions.remove(idx);
+
+        if self.sessions.is_empty() {
+            let fresh = new_blank_session(1, now_ms());
+            self.active_session_id = fresh.id.clone();
+            self.sessions.push(fresh);
+        } else if self.active_session_id == session_id {
+            let next_idx = idx.min(self.sessions.len() - 1);
+            self.active_session_id = self.sessions[next_idx].id.clone();
+        }
+        Ok(())
+    }
+
+    pub fn upsert_entry_init(&mut self, session_id: &str, entry: StoredAnswerEntry) {
+        let target_id = if self.sessions.iter().any(|s| s.id == session_id) {
+            session_id.to_string()
+        } else {
+            self.ensure_valid();
+            self.active_session_id.clone()
+        };
+
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == target_id) {
+            session.updated_at = now_ms();
+            if session.entries.is_empty() && !entry.prompt.trim().is_empty() {
+                session.title = derive_title(&entry.prompt, &session.title);
+            }
+            if let Some(existing) = session.entries.iter_mut().find(|e| e.id == entry.id) {
+                existing.prompt = entry.prompt;
+                existing.source = entry.source;
+                existing.skill_id = entry.skill_id;
+                existing.ocr_elapsed_ms = entry.ocr_elapsed_ms.or(existing.ocr_elapsed_ms);
+                existing.streaming = true;
+                existing.error = None;
+            } else {
+                session.entries.push(entry);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finalize_entry(
+        &mut self,
+        session_id: &str,
+        request_id: &str,
+        provider: Option<String>,
+        model: Option<String>,
+        latency_ms: Option<u64>,
+        content: Option<String>,
+        error: Option<String>,
+    ) {
+        let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id) else {
+            return;
+        };
+        session.updated_at = now_ms();
+        if let Some(entry) = session.entries.iter_mut().find(|e| e.id == request_id) {
+            if provider.is_some() {
+                entry.provider = provider;
+            }
+            if model.is_some() {
+                entry.model = model;
+            }
+            if latency_ms.is_some() {
+                entry.latency_ms = latency_ms;
+            }
+            if let Some(text) = content {
+                entry.content = text;
+            }
+            entry.error = error;
+            entry.streaming = false;
+        }
+    }
+
+    pub fn history_messages_for(&self, session_id: &str) -> Vec<ChatMessage> {
+        let Some(session) = self.sessions.iter().find(|s| s.id == session_id) else {
+            return Vec::new();
+        };
+        let mut msgs = Vec::new();
+        for entry in &session.entries {
+            if entry.error.is_some() || entry.content.trim().is_empty() {
+                continue;
+            }
+            msgs.push(ChatMessage {
+                role: "user".to_string(),
+                text: entry.prompt.clone(),
+            });
+            msgs.push(ChatMessage {
+                role: "assistant".to_string(),
+                text: entry.content.clone(),
+            });
+        }
+        if msgs.len() > MAX_HISTORY_MESSAGES {
+            let excess = msgs.len() - MAX_HISTORY_MESSAGES;
+            msgs.drain(..excess);
+        }
+        msgs
+    }
+
+    pub fn active_history_messages(&self) -> Vec<ChatMessage> {
+        self.history_messages_for(&self.active_session_id)
+    }
+
+    pub fn reset_all_sessions(&mut self) {
+        self.sessions.clear();
+        let fresh = new_blank_session(1, now_ms());
+        self.active_session_id = fresh.id.clone();
+        self.sessions.push(fresh);
+    }
+
+    fn next_chat_number(&self) -> usize {
+        let max_num = self
+            .sessions
+            .iter()
+            .filter_map(|s| {
+                s.title
+                    .strip_prefix("Chat ")
+                    .and_then(|n| n.parse::<usize>().ok())
+            })
+            .max()
+            .unwrap_or(0);
+        max_num.max(self.sessions.len()) + 1
+    }
+}
+
+fn new_blank_session(index: usize, ts: u64) -> ChatSession {
+    ChatSession {
+        id: format!("chat-{ts}-{index}"),
+        title: format!("Chat {index}"),
+        created_at: ts,
+        updated_at: ts,
+        entries: Vec::new(),
+    }
+}
+
+fn derive_title(prompt: &str, fallback: &str) -> String {
+    let clean: String = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = clean.to_ascii_lowercase();
+    if clean.is_empty()
+        || lower.starts_with("capturing ")
+        || lower.starts_with("reading dropped file")
+    {
+        return fallback.to_string();
+    }
+    let chars: Vec<char> = clean.chars().collect();
+    if chars.len() <= MAX_TITLE_CHARS {
+        clean
+    } else {
+        let mut cut: String = chars[..MAX_TITLE_CHARS.saturating_sub(1)].iter().collect();
+        cut.push('…');
+        cut
+    }
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn chats_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("failed resolving config directory: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("failed creating config directory: {e}"))?;
+    Ok(dir.join("chats.json"))
+}
+
+pub fn load_chats(app: &AppHandle) -> ChatStore {
+    let Ok(path) = chats_file_path(app) else {
+        return ChatStore::default();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return ChatStore::default();
+    };
+    let mut store: ChatStore = serde_json::from_str(&raw).unwrap_or_default();
+    for session in &mut store.sessions {
+        for entry in &mut session.entries {
+            entry.streaming = false;
+        }
+    }
+    store.ensure_valid();
+    store
+}
+
+pub fn save_chats(app: &AppHandle, store: &ChatStore) -> Result<(), String> {
+    let path = chats_file_path(app)?;
+    let serialized = serde_json::to_string_pretty(store)
+        .map_err(|e| format!("failed serializing chats: {e}"))?;
+    fs::write(path, serialized).map_err(|e| format!("failed saving chats: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_store_routes_entries_per_selected_session_until_deleted() {
+        let mut store = ChatStore::default();
+        let first_id = store.active_session_id.clone();
+
+        store.upsert_entry_init(
+            &first_id,
+            StoredAnswerEntry {
+                id: "req-1".into(),
+                prompt: "Two Sum in C++".into(),
+                source: "screen".into(),
+                skill_id: "dsa".into(),
+                provider: Some("gemini".into()),
+                model: Some("gemini-2.5-flash".into()),
+                latency_ms: Some(410),
+                ocr_elapsed_ms: None,
+                content: "Use a hash map.".into(),
+                streaming: false,
+                error: None,
+                created_at: 10,
+            },
+        );
+        assert_eq!(store.sessions[0].title, "Two Sum in C++");
+
+        let second_id = store.create_session().id.clone();
+        assert_ne!(first_id, second_id);
+        assert_eq!(store.active_session_id, second_id);
+        assert!(store.active_history_messages().is_empty());
+
+        store.upsert_entry_init(
+            &second_id,
+            StoredAnswerEntry {
+                id: "req-2".into(),
+                prompt: "Explain React hydration".into(),
+                source: "snip".into(),
+                skill_id: "general".into(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: None,
+                content: String::new(),
+                streaming: true,
+                error: None,
+                created_at: 20,
+            },
+        );
+        store.finalize_entry(
+            &second_id,
+            "req-2",
+            Some("groq".into()),
+            Some("llama-3.3-70b".into()),
+            Some(320),
+            Some("Hydration attaches event handlers.".into()),
+            None,
+        );
+
+        // Switching back to Chat 1 keeps Chat 1's history isolated from Chat 2.
+        store.select_session(&first_id).unwrap();
+        let h1 = store.active_history_messages();
+        assert_eq!(h1.len(), 2);
+        assert_eq!(h1[0].text, "Two Sum in C++");
+
+        // Deleting Chat 2 removes only Chat 2; deleting Chat 1 leaves a clean fresh chat.
+        store.delete_session(&second_id).unwrap();
+        assert_eq!(store.sessions.len(), 1);
+        store.delete_session(&first_id).unwrap();
+        assert_eq!(store.sessions.len(), 1);
+        assert!(store.sessions[0].entries.is_empty());
+    }
+}

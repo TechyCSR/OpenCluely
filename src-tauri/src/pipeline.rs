@@ -123,6 +123,7 @@ pub struct PromptRunInput {
     pub request_id: String,
     pub prompt: String,
     pub image_jpeg: Option<Vec<u8>>,
+    pub history_override: Option<Vec<ChatMessage>>,
 }
 
 impl PipelineRuntime {
@@ -150,13 +151,20 @@ impl PipelineRuntime {
         }
     }
 
-    pub fn clear_history(&self) {
+    pub fn set_history(&self, messages: Vec<ChatMessage>) {
         if let Ok(mut guard) = self.history.lock() {
-            guard.clear();
+            *guard = messages;
+            while guard.len() > MAX_HISTORY_MESSAGES {
+                guard.remove(0);
+            }
         }
         if let Ok(mut hash) = self.last_watch_hash.lock() {
             *hash = None;
         }
+    }
+
+    pub fn clear_history(&self) {
+        self.set_history(Vec::new());
     }
 
     pub fn push_history_turn(&self, user: String, assistant: String) {
@@ -308,7 +316,10 @@ impl PipelineRuntime {
             &settings.coding_language,
             Some(&profile.to_prompt_context()),
         );
-        let history = self.snapshot_history();
+        let using_override = input.history_override.is_some();
+        let history = input
+            .history_override
+            .unwrap_or_else(|| self.snapshot_history());
         let req = InferenceRequest {
             system_prompt: sys_prompt,
             history,
@@ -333,7 +344,7 @@ impl PipelineRuntime {
         )
         .await?;
 
-        if !full_answer.is_empty() {
+        if !using_override && !full_answer.is_empty() {
             self.push_history_turn(input.prompt, full_answer.clone());
         }
         Ok(full_answer)

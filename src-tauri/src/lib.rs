@@ -9,6 +9,7 @@ pub mod window_coordinator;
 
 use ai::providers::verify_provider_api_key;
 use ai::router::StreamDelta;
+use config::chats::{ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, save_chats};
 use config::secrets;
 use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
 use logger::LogEntry;
@@ -38,6 +39,7 @@ use platform::windows::typer::WindowsKeyTyper;
 pub struct AppState {
     pub settings: Mutex<AppSettings>,
     pub profile: Mutex<CandidateProfile>,
+    pub chats: Mutex<ChatStore>,
     pub coordinator: WindowCoordinator,
     pub pipeline: Arc<PipelineRuntime>,
     pub download_control: DownloadControl,
@@ -53,6 +55,8 @@ pub struct AppBootstrapPayload {
     pub stealth: StealthStatus,
     pub visibility: HudVisibilitySnapshot,
     pub api_keys_configured: HashMap<String, bool>,
+    pub chats: Vec<ChatSession>,
+    pub active_chat_id: String,
 }
 
 fn key_presence_map() -> HashMap<String, bool> {
@@ -75,20 +79,85 @@ fn key_presence_map() -> HashMap<String, bool> {
     map
 }
 
-#[tauri::command]
-fn get_app_state(_app: AppHandle, state: State<AppState>) -> AppBootstrapPayload {
+fn build_bootstrap_payload(state: &AppState) -> AppBootstrapPayload {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let mut stealth = platform::current_stealth_status();
     stealth.non_activating = settings.stealth.non_activating;
     stealth.capture_excluded = settings.stealth.exclude_from_capture;
     stealth.layered_stripped = settings.stealth.opaque_mode || !settings.stealth.click_through;
+    let (chats, active_chat_id) = state
+        .chats
+        .lock()
+        .map(|c| (c.sessions.clone(), c.active_session_id.clone()))
+        .unwrap_or_else(|_| {
+            let def = ChatStore::default();
+            (def.sessions, def.active_session_id)
+        });
     AppBootstrapPayload {
         os: std::env::consts::OS,
         settings,
         stealth,
         visibility: state.coordinator.snapshot(),
         api_keys_configured: key_presence_map(),
+        chats,
+        active_chat_id,
     }
+}
+
+#[tauri::command]
+fn get_app_state(_app: AppHandle, state: State<AppState>) -> AppBootstrapPayload {
+    build_bootstrap_payload(&state)
+}
+
+#[tauri::command]
+fn reset_settings_to_defaults(
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<AppBootstrapPayload, String> {
+    let next = AppSettings {
+        onboarding_completed: true,
+        ..Default::default()
+    };
+    save_settings(&app, &next)?;
+    {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        *guard = next.clone();
+    }
+    let _ = state
+        .coordinator
+        .apply_stealth_to_all(&app, &next.stealth)?;
+    let _ = app.emit("hud:settings-updated", &next);
+    info!("all settings restored to defaults");
+    Ok(build_bootstrap_payload(&state))
+}
+
+#[tauri::command]
+fn restart_onboarding(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let next = {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        guard.onboarding_completed = false;
+        guard.clone()
+    };
+    save_settings(&app, &next)?;
+    let _ = app.emit("hud:settings-updated", &next);
+    let _ = state
+        .coordinator
+        .set_window_visible(&app, "settings", false, false, &next.stealth);
+    if let Some(onboarding) = app.get_webview_window("onboarding") {
+        let _ = onboarding.center();
+    }
+    state
+        .coordinator
+        .set_window_visible(&app, "onboarding", true, true, &next.stealth)?;
+    let _ = app.emit_to("onboarding", "hud:onboarding-reset", ());
+    info!("onboarding wizard restarted from preferences");
+    Ok(())
 }
 
 #[tauri::command]
@@ -146,6 +215,11 @@ fn toggle_hud_visibility(
 fn panic_wipe_hud(app: AppHandle, state: State<AppState>) -> Result<HudVisibilitySnapshot, String> {
     let _ = state.pipeline.stop_listening();
     state.pipeline.clear_history();
+    if let Ok(mut chats) = state.chats.lock() {
+        chats.reset_all_sessions();
+        let _ = save_chats(&app, &chats);
+        let _ = app.emit("hud:chats-updated", &*chats);
+    }
     #[cfg(target_os = "windows")]
     state.typer.cancel();
     state.coordinator.panic_wipe(&app)
@@ -320,23 +394,124 @@ fn stop_listening(app: AppHandle, state: State<AppState>) -> Result<(), String> 
     Ok(())
 }
 
+fn sync_active_chat_history(state: &AppState, store: &ChatStore) {
+    state.pipeline.set_history(store.active_history_messages());
+}
+
+#[tauri::command]
+fn create_chat_session(app: AppHandle, state: State<AppState>) -> Result<ChatStore, String> {
+    let snapshot = {
+        let mut guard = state
+            .chats
+            .lock()
+            .map_err(|_| "chats lock poisoned".to_string())?;
+        guard.create_session();
+        save_chats(&app, &guard)?;
+        sync_active_chat_history(&state, &guard);
+        guard.clone()
+    };
+    let _ = app.emit("hud:chats-updated", &snapshot);
+    info!(session_id = %snapshot.active_session_id, "created new chat session");
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn select_chat_session(
+    app: AppHandle,
+    state: State<AppState>,
+    session_id: String,
+) -> Result<ChatStore, String> {
+    let snapshot = {
+        let mut guard = state
+            .chats
+            .lock()
+            .map_err(|_| "chats lock poisoned".to_string())?;
+        guard.select_session(&session_id)?;
+        save_chats(&app, &guard)?;
+        sync_active_chat_history(&state, &guard);
+        guard.clone()
+    };
+    let _ = app.emit("hud:chats-updated", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn delete_chat_session(
+    app: AppHandle,
+    state: State<AppState>,
+    session_id: String,
+) -> Result<ChatStore, String> {
+    let snapshot = {
+        let mut guard = state
+            .chats
+            .lock()
+            .map_err(|_| "chats lock poisoned".to_string())?;
+        guard.delete_session(&session_id)?;
+        save_chats(&app, &guard)?;
+        sync_active_chat_history(&state, &guard);
+        guard.clone()
+    };
+    let _ = app.emit("hud:chats-updated", &snapshot);
+    info!(deleted = %session_id, active = %snapshot.active_session_id, "deleted chat session");
+    Ok(snapshot)
+}
+
 #[tauri::command]
 fn clear_session_history(app: AppHandle, state: State<AppState>) {
-    state.pipeline.clear_history();
-    let _ = app.emit("hud:history-cleared", ());
-    info!("session conversation history cleared");
+    // Starts a fresh active chat while keeping previous stored chats accessible via < >.
+    if let Ok(mut guard) = state.chats.lock() {
+        guard.create_session();
+        let _ = save_chats(&app, &guard);
+        sync_active_chat_history(&state, &guard);
+        let _ = app.emit("hud:chats-updated", &*guard);
+    } else {
+        state.pipeline.clear_history();
+        let _ = app.emit("hud:history-cleared", ());
+    }
+    info!("started new chat session");
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionDeltaEvent<'a> {
+    session_id: &'a str,
+    #[serde(flatten)]
+    delta: &'a StreamDelta,
 }
 
 fn emit_loading_answer_card(
     app: &AppHandle,
-    coordinator: &WindowCoordinator,
+    state: &AppState,
     settings: &AppSettings,
+    session_id: &str,
     request_id: &str,
     source: &str,
     preview_prompt: &str,
 ) {
-    let _ = coordinator.open_answer_deck(app, settings.window_gap_px);
+    let _ = state
+        .coordinator
+        .open_answer_deck(app, settings.window_gap_px);
+    if let Ok(mut chats) = state.chats.lock() {
+        chats.upsert_entry_init(
+            session_id,
+            StoredAnswerEntry {
+                id: request_id.to_string(),
+                prompt: preview_prompt.to_string(),
+                source: source.to_string(),
+                skill_id: settings.active_skill.clone(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: None,
+                content: String::new(),
+                streaming: true,
+                error: None,
+                created_at: now_ms(),
+            },
+        );
+    }
     let payload = serde_json::json!({
+        "sessionId": session_id,
         "requestId": request_id,
         "prompt": preview_prompt,
         "source": source,
@@ -345,23 +520,47 @@ fn emit_loading_answer_card(
     let _ = app.emit_to("answer", "hud:answer-init", payload);
 }
 
-fn emit_answer_error_delta(app: &AppHandle, request_id: &str, err: &str) {
+fn emit_answer_error_delta(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+    request_id: &str,
+    err: &str,
+) {
+    if let Ok(mut chats) = state.chats.lock() {
+        chats.finalize_entry(
+            session_id,
+            request_id,
+            None,
+            None,
+            None,
+            None,
+            Some(err.to_string()),
+        );
+        let _ = save_chats(app, &chats);
+        let _ = app.emit("hud:chats-updated", &*chats);
+    }
+    let delta = StreamDelta {
+        request_id: request_id.to_string(),
+        kind: "error",
+        provider: None,
+        model: None,
+        text: None,
+        error: Some(err.to_string()),
+        latency_ms: None,
+    };
     let _ = app.emit_to(
         "answer",
         "hud:answer-delta",
-        StreamDelta {
-            request_id: request_id.to_string(),
-            kind: "error",
-            provider: None,
-            model: None,
-            text: None,
-            error: Some(err.to_string()),
-            latency_ms: None,
+        SessionDeltaEvent {
+            session_id,
+            delta: &delta,
         },
     );
 }
 
 struct StreamDispatchRequest {
+    session_id: String,
     request_id: String,
     preview_prompt: String,
     prompt: String,
@@ -385,7 +584,33 @@ async fn dispatch_answer_prompt(
     state
         .coordinator
         .open_answer_deck(app, settings.window_gap_px)?;
+
+    let history_for_session = if let Ok(mut chats) = state.chats.lock() {
+        let hist = chats.history_messages_for(&req.session_id);
+        chats.upsert_entry_init(
+            &req.session_id,
+            StoredAnswerEntry {
+                id: req.request_id.clone(),
+                prompt: req.preview_prompt.clone(),
+                source: req.source.clone(),
+                skill_id: settings.active_skill.clone(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: req.ocr_elapsed_ms,
+                content: String::new(),
+                streaming: true,
+                error: None,
+                created_at: now_ms(),
+            },
+        );
+        hist
+    } else {
+        state.pipeline.snapshot_history()
+    };
+
     let mut init_payload = serde_json::json!({
+        "sessionId": req.session_id,
         "requestId": req.request_id,
         "prompt": req.preview_prompt,
         "source": req.source,
@@ -396,7 +621,14 @@ async fn dispatch_answer_prompt(
     }
     let _ = app.emit_to("answer", "hud:answer-init", init_payload);
 
-    let _ = state
+    let target_session_id = req.session_id.clone();
+    let request_id_copy = req.request_id.clone();
+    let mut last_provider: Option<String> = None;
+    let mut last_model: Option<String> = None;
+    let mut last_latency: Option<u64> = None;
+    let mut last_error: Option<String> = None;
+
+    let stream_res = state
         .pipeline
         .run_prompt_with_stream(
             app,
@@ -406,13 +638,54 @@ async fn dispatch_answer_prompt(
                 request_id: req.request_id,
                 prompt: req.prompt,
                 image_jpeg: req.image_jpeg,
+                history_override: Some(history_for_session),
             },
             |delta| {
-                let _ = app.emit_to("answer", "hud:answer-delta", &delta);
+                if delta.provider.is_some() {
+                    last_provider = delta.provider.clone();
+                }
+                if delta.model.is_some() {
+                    last_model = delta.model.clone();
+                }
+                if delta.latency_ms.is_some() {
+                    last_latency = delta.latency_ms;
+                }
+                if let Some(err) = &delta.error {
+                    last_error = Some(err.clone());
+                }
+                let _ = app.emit_to(
+                    "answer",
+                    "hud:answer-delta",
+                    SessionDeltaEvent {
+                        session_id: &target_session_id,
+                        delta: &delta,
+                    },
+                );
             },
         )
-        .await?;
-    Ok(())
+        .await;
+
+    let (final_content, final_error) = match &stream_res {
+        Ok(answer) => (Some(answer.clone()), None),
+        Err(err) => (None, last_error.or_else(|| Some(err.clone()))),
+    };
+
+    if let Ok(mut chats) = state.chats.lock() {
+        chats.finalize_entry(
+            &target_session_id,
+            &request_id_copy,
+            last_provider,
+            last_model,
+            last_latency,
+            final_content,
+            final_error,
+        );
+        let _ = save_chats(app, &chats);
+        sync_active_chat_history(state, &chats);
+        let _ = app.emit("hud:chats-updated", &*chats);
+    }
+
+    stream_res.map(|_| ())
 }
 
 #[tauri::command]
@@ -451,6 +724,12 @@ async fn capture_and_solve(
         (s, None)
     };
 
+    let target_session_id = state
+        .chats
+        .lock()
+        .map(|c| c.active_session_id.clone())
+        .unwrap_or_default();
+
     let source_kind = if rect.is_some() { "snip" } else { "screen" };
     if !skip_if_unchanged {
         let initial_preview = if rect.is_some() {
@@ -460,8 +739,9 @@ async fn capture_and_solve(
         };
         emit_loading_answer_card(
             &app,
-            &state.coordinator,
+            &state,
             &settings,
+            &target_session_id,
             &request_id,
             source_kind,
             initial_preview,
@@ -488,7 +768,7 @@ async fn capture_and_solve(
         Err(err) => {
             error!(source = source_kind, error = %err, "screen capture/OCR failed");
             if !skip_if_unchanged {
-                emit_answer_error_delta(&app, &request_id, &err);
+                emit_answer_error_delta(&app, &state, &target_session_id, &request_id, &err);
             }
             return Err(err);
         }
@@ -507,6 +787,7 @@ async fn capture_and_solve(
         &app,
         &state,
         StreamDispatchRequest {
+            session_id: target_session_id,
             request_id: request_id.clone(),
             preview_prompt: summary.ocr_preview.clone(),
             prompt: final_prompt,
@@ -532,10 +813,16 @@ async fn ask_ai_prompt(
     prompt: String,
     source: Option<String>,
 ) -> Result<(), String> {
+    let target_session_id = state
+        .chats
+        .lock()
+        .map(|c| c.active_session_id.clone())
+        .unwrap_or_default();
     dispatch_answer_prompt(
         &app,
         &state,
         StreamDispatchRequest {
+            session_id: target_session_id,
             request_id,
             preview_prompt: prompt.clone(),
             prompt,
@@ -555,10 +842,16 @@ async fn solve_dropped_file(
     path: String,
 ) -> Result<(), String> {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let target_session_id = state
+        .chats
+        .lock()
+        .map(|c| c.active_session_id.clone())
+        .unwrap_or_default();
     emit_loading_answer_card(
         &app,
-        &state.coordinator,
+        &state,
         &settings,
+        &target_session_id,
         &request_id,
         "screen",
         "Reading dropped file...",
@@ -576,7 +869,7 @@ async fn solve_dropped_file(
         Ok(p) => p,
         Err(err) => {
             error!(error = %err, "dropped file solve failed");
-            emit_answer_error_delta(&app, &request_id, &err);
+            emit_answer_error_delta(&app, &state, &target_session_id, &request_id, &err);
             return Err(err);
         }
     };
@@ -585,6 +878,7 @@ async fn solve_dropped_file(
         &app,
         &state,
         StreamDispatchRequest {
+            session_id: target_session_id,
             request_id,
             preview_prompt: prepared.preview,
             prompt: prepared.prompt,
@@ -985,6 +1279,7 @@ pub fn run() {
         .setup(|app| {
             let loaded = load_settings(app.handle());
             let profile = load_profile(app.handle());
+            let chats = load_chats(app.handle());
             let local_data = app
                 .path()
                 .app_local_data_dir()
@@ -998,10 +1293,12 @@ pub fn run() {
             }
 
             let pipeline = Arc::new(PipelineRuntime::new(models_dir));
+            pipeline.set_history(chats.active_history_messages());
             let boot_settings = loaded.clone();
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 profile: Mutex::new(profile),
+                chats: Mutex::new(chats),
                 coordinator,
                 pipeline,
                 download_control: DownloadControl::default(),
@@ -1040,6 +1337,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_state,
             update_settings,
+            reset_settings_to_defaults,
+            restart_onboarding,
             set_provider_api_key,
             toggle_hud_visibility,
             panic_wipe_hud,
@@ -1056,6 +1355,9 @@ pub fn run() {
             complete_onboarding,
             start_listening,
             stop_listening,
+            create_chat_session,
+            select_chat_session,
+            delete_chat_session,
             clear_session_history,
             capture_and_solve,
             ask_ai_prompt,

@@ -82,6 +82,19 @@ export interface AnswerEntry {
   createdAt: number;
 }
 
+export interface ChatSession {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  entries: AnswerEntry[];
+}
+
+export interface ChatStorePayload {
+  sessions: ChatSession[];
+  activeSessionId: string;
+}
+
 export interface TranscriptLine {
   id: string;
   speaker: 'you' | 'interviewer';
@@ -91,6 +104,7 @@ export interface TranscriptLine {
 }
 
 export interface StreamDelta {
+  sessionId?: string;
   requestId: string;
   kind: 'start' | 'chunk' | 'done' | 'error';
   provider?: string;
@@ -140,6 +154,7 @@ export interface CaptureRect {
 }
 
 export interface AnswerInitPayload {
+  sessionId?: string;
   requestId: string;
   prompt: string;
   source: 'screen' | 'snip' | 'voice' | 'chat';

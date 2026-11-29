@@ -6,6 +6,8 @@ import type {
   AppSettings,
   CandidateProfile,
   CaptureRect,
+  ChatSession,
+  ChatStorePayload,
   HudVisibilitySnapshot,
   LlmProviderId,
   LogEntry,
@@ -24,6 +26,8 @@ export interface AppBootstrapPayload {
   stealth: StealthStatus;
   visibility: HudVisibilitySnapshot;
   apiKeysConfigured: Record<string, boolean>;
+  chats?: ChatSession[];
+  activeChatId?: string;
 }
 
 export const defaultSettings: AppSettings = {
@@ -78,6 +82,12 @@ export function createHudClient() {
     async updateSettings(next: AppSettings): Promise<StealthStatus> {
       return invoke<StealthStatus>('update_settings', { next });
     },
+    async resetSettingsToDefaults(): Promise<AppBootstrapPayload> {
+      return invoke<AppBootstrapPayload>('reset_settings_to_defaults');
+    },
+    async restartOnboarding(): Promise<void> {
+      return invoke('restart_onboarding');
+    },
     async setProviderApiKey(provider: string, apiKey: string): Promise<Record<string, boolean>> {
       return invoke<Record<string, boolean>>('set_provider_api_key', { provider, apiKey });
     },
@@ -122,6 +132,15 @@ export function createHudClient() {
     },
     async stopListening(): Promise<void> {
       return invoke('stop_listening');
+    },
+    async createChatSession(): Promise<ChatStorePayload> {
+      return invoke<ChatStorePayload>('create_chat_session');
+    },
+    async selectChatSession(sessionId: string): Promise<ChatStorePayload> {
+      return invoke<ChatStorePayload>('select_chat_session', { sessionId });
+    },
+    async deleteChatSession(sessionId: string): Promise<ChatStorePayload> {
+      return invoke<ChatStorePayload>('delete_chat_session', { sessionId });
     },
     async clearHistory(): Promise<void> {
       return invoke('clear_session_history');
@@ -262,6 +281,12 @@ export function createHudClient() {
     },
     onHistoryCleared(cb: () => void) {
       return listen('hud:history-cleared', () => cb());
+    },
+    onChatsUpdated(cb: (payload: ChatStorePayload) => void) {
+      return listen<ChatStorePayload>('hud:chats-updated', (e) => cb(e.payload));
+    },
+    onOnboardingReset(cb: () => void) {
+      return listen('hud:onboarding-reset', () => cb());
     },
     onDragDrop(cb: (payload: DragDropEvent) => void) {
       return getCurrentWebview().onDragDropEvent((event) => cb(event.payload));

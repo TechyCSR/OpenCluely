@@ -10,6 +10,7 @@
     AudioSourceMode,
     CandidateProfile,
     CaptureRect,
+    ChatSession,
     HudWindowLabel,
     LogEntry,
     ModelDownloadProgress,
@@ -58,8 +59,22 @@
   let profile = $state<CandidateProfile>({ resumeSummary: '', targetRole: '', jobDescription: '' });
   let listening = $state(false);
   let answerOpen = $state(false);
-  let entries = $state<AnswerEntry[]>([]);
+  let chatSessions = $state<ChatSession[]>([
+    {
+      id: 'default-chat',
+      title: 'Chat 1',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      entries: [],
+    },
+  ]);
+  let activeChatId = $state('default-chat');
+  const activeSession = $derived(
+    chatSessions.find((s) => s.id === activeChatId) ?? chatSessions[0] ?? null
+  );
+  const entries = $derived(activeSession?.entries ?? []);
   let activeIndex = $state(0);
+  let onboardingResetTick = $state(0);
   let liveTranscript = $state<TranscriptLine | null>(null);
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
@@ -117,26 +132,33 @@
   }
 
   function applyDelta(delta: StreamDelta) {
-    const idx = entries.findIndex((e) => e.id === delta.requestId);
-    if (idx === -1) return;
+    const targetSessionId = delta.sessionId || activeChatId;
+    chatSessions = chatSessions.map((session) => {
+      if (session.id !== targetSessionId) return session;
+      const idx = session.entries.findIndex((e) => e.id === delta.requestId);
+      if (idx === -1) return session;
 
-    const target = entries[idx];
-    const next = { ...target };
-    if (delta.kind === 'start') {
-      next.provider = delta.provider;
-      next.model = delta.model;
-      next.streaming = true;
-    } else if (delta.kind === 'chunk' && delta.text) {
-      next.content += delta.text;
-      next.latencyMs = delta.latencyMs ?? next.latencyMs;
-    } else if (delta.kind === 'done') {
-      next.streaming = false;
-      next.latencyMs = delta.latencyMs ?? next.latencyMs;
-    } else if (delta.kind === 'error') {
-      next.streaming = false;
-      next.error = delta.error ?? 'Unknown AI error';
-    }
-    entries = entries.map((item, i) => (i === idx ? next : item));
+      const target = session.entries[idx];
+      const next = { ...target };
+      if (delta.kind === 'start') {
+        next.provider = delta.provider;
+        next.model = delta.model;
+        next.streaming = true;
+      } else if (delta.kind === 'chunk' && delta.text) {
+        next.content += delta.text;
+        next.latencyMs = delta.latencyMs ?? next.latencyMs;
+      } else if (delta.kind === 'done') {
+        next.streaming = false;
+        next.latencyMs = delta.latencyMs ?? next.latencyMs;
+      } else if (delta.kind === 'error') {
+        next.streaming = false;
+        next.error = delta.error ?? 'Unknown AI error';
+      }
+      return {
+        ...session,
+        entries: session.entries.map((item, i) => (i === idx ? next : item)),
+      };
+    });
   }
 
   async function toggleMicListening() {
@@ -188,6 +210,10 @@
         stealth = boot.stealth;
         answerOpen = boot.visibility.answerOpen;
         apiKeysConfigured = boot.apiKeysConfigured;
+        if (boot.chats && boot.chats.length > 0) {
+          chatSessions = boot.chats;
+          activeChatId = boot.activeChatId || boot.chats[0].id;
+        }
         globalSettingsHotkeyRegistered = await hud.isSettingsShortcutRegistered();
         if (surface === 'settings') {
           whisperModels = await hud.listWhisperModels();
@@ -222,36 +248,57 @@
         listening = nextListening;
       }),
       hud.onHistoryCleared(() => {
-        entries = [];
         activeIndex = 0;
       }),
-      hud.onAnswerInit((init) => {
-        const existingIdx = entries.findIndex((e) => e.id === init.requestId);
-        if (existingIdx !== -1) {
-          const updated = {
-            ...entries[existingIdx],
-            prompt: init.prompt || entries[existingIdx].prompt,
-            source: init.source,
-            skillId: init.skillId,
-            ocrElapsedMs: init.ocrElapsedMs ?? entries[existingIdx].ocrElapsedMs,
-            streaming: true,
-          };
-          entries = entries.map((item, i) => (i === existingIdx ? updated : item));
-          activeIndex = existingIdx;
-        } else {
-          const entry: AnswerEntry = {
-            id: init.requestId,
-            prompt: init.prompt,
-            source: init.source,
-            skillId: init.skillId,
-            ocrElapsedMs: init.ocrElapsedMs,
-            content: '',
-            streaming: true,
-            createdAt: Date.now(),
-          };
-          entries = [...entries, entry];
-          activeIndex = entries.length - 1;
+      hud.onChatsUpdated((payload) => {
+        if (payload.sessions.length > 0) {
+          chatSessions = payload.sessions;
+          activeChatId = payload.activeSessionId || payload.sessions[0].id;
+          const active = payload.sessions.find((s) => s.id === activeChatId);
+          activeIndex = Math.max(0, (active?.entries.length ?? 1) - 1);
         }
+      }),
+      hud.onOnboardingReset(() => {
+        onboardingResetTick += 1;
+      }),
+      hud.onAnswerInit((init) => {
+        const targetId = init.sessionId || activeChatId;
+        chatSessions = chatSessions.map((session) => {
+          if (session.id !== targetId) return session;
+          const existingIdx = session.entries.findIndex((e) => e.id === init.requestId);
+          if (existingIdx !== -1) {
+            const updated = {
+              ...session.entries[existingIdx],
+              prompt: init.prompt || session.entries[existingIdx].prompt,
+              source: init.source,
+              skillId: init.skillId,
+              ocrElapsedMs: init.ocrElapsedMs ?? session.entries[existingIdx].ocrElapsedMs,
+              streaming: true,
+            };
+            activeIndex = existingIdx;
+            return {
+              ...session,
+              entries: session.entries.map((item, i) => (i === existingIdx ? updated : item)),
+            };
+          } else {
+            const entry: AnswerEntry = {
+              id: init.requestId,
+              prompt: init.prompt,
+              source: init.source,
+              skillId: init.skillId,
+              ocrElapsedMs: init.ocrElapsedMs,
+              content: '',
+              streaming: true,
+              createdAt: Date.now(),
+            };
+            const nextEntries = [...session.entries, entry];
+            activeIndex = nextEntries.length - 1;
+            return {
+              ...session,
+              entries: nextEntries,
+            };
+          }
+        });
         answerOpen = true;
       }),
       hud.onAnswerDelta((delta) => {
@@ -271,10 +318,10 @@
         }
       }),
       hud.onPanicWipe(() => {
-        entries = [];
         liveTranscript = null;
         listening = false;
         answerOpen = false;
+        activeIndex = 0;
       }),
       hud.onCollapsePopovers(() => {
         collapsePopoversTick += 1;
@@ -387,12 +434,22 @@
 {:else if surface === 'answer'}
   <AnswerDeck
     {settings}
+    sessions={chatSessions}
+    activeSessionId={activeChatId}
     {entries}
     {activeIndex}
     {liveTranscript}
     {listening}
     {fileDragActive}
     {dropFeedback}
+    onSelectSession={(sessionId) => {
+      activeChatId = sessionId;
+      const target = chatSessions.find((s) => s.id === sessionId);
+      activeIndex = Math.max(0, (target?.entries.length ?? 1) - 1);
+      void hud.selectChatSession(sessionId);
+    }}
+    onCreateSession={() => void hud.createChatSession()}
+    onDeleteSession={(sessionId) => void hud.deleteChatSession(sessionId)}
     onChangeIndex={(idx) => (activeIndex = idx)}
     onSubmitFollowUp={(prompt) => void hud.askAiPrompt(prompt, 'chat').catch(() => {})}
     onSolveTranscript={(text) => void hud.askAiPrompt(text, 'voice').catch(() => {})}
@@ -405,11 +462,7 @@
     onPauseAutoType={() => void hud.pauseAutoType()}
     onResumeAutoType={() => void hud.resumeAutoType()}
     onStopAutoType={() => void hud.cancelAutoType()}
-    onClearHistory={() => {
-      entries = [];
-      activeIndex = 0;
-      void hud.clearHistory();
-    }}
+    onClearHistory={() => void hud.createChatSession()}
     onClose={() => {
       answerOpen = false;
       void hud.closeAnswerDeck();
@@ -459,6 +512,12 @@
       profile = nextProfile;
       void hud.saveCandidateProfile(nextProfile);
     }}
+    onResetDefaults={() =>
+      void hud.resetSettingsToDefaults().then((boot) => {
+        settings = boot.settings;
+        stealth = boot.stealth;
+      })}
+    onRestartOnboarding={() => void hud.restartOnboarding()}
     onClose={() => void hud.toggleSettings(false)}
     onQuit={() => void hud.quitApp()}
   />
@@ -467,6 +526,7 @@
     {settings}
     {stealth}
     {apiKeysConfigured}
+    resetTick={onboardingResetTick}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
     onVerifyKey={(provider, key) => hud.verifyProviderKey(provider, key)}
