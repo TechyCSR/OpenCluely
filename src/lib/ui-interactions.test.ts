@@ -337,3 +337,158 @@ describe('AnswerDeck auto-type Play/Pause/End & Pill settings click', () => {
     target.remove();
   });
 });
+
+describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper controls', () => {
+  it('renders single-session multi-source turns, loading state, voice button, New Session, and @TechyCSR link', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onToggleMic = vi.fn();
+    const onClearHistory = vi.fn();
+    const onOpenUrl = vi.fn();
+    const instance = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        entries: [
+          {
+            id: 't1',
+            prompt: 'Screen problem',
+            source: 'screen',
+            skillId: 'dsa',
+            content: 'Use two pointers.',
+            streaming: false,
+            createdAt: Date.now() - 1000,
+          },
+          {
+            id: 't2',
+            prompt: 'Capturing selected region and analyzing...',
+            source: 'snip',
+            skillId: 'dsa',
+            content: '',
+            streaming: true,
+            createdAt: Date.now(),
+          },
+        ],
+        activeIndex: 1,
+        liveTranscript: null,
+        listening: false,
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onToggleMic,
+        onOpenUrl,
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onClearHistory,
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    expect(target.textContent).toContain('Use two pointers.');
+    expect(target.textContent).toContain('Snip');
+    expect(target.textContent).toContain('Analyzing context & generating answer...');
+    expect(target.textContent).toContain('@TechyCSR');
+
+    const micBtn = target.querySelector('button[title*="Voice input"]') as HTMLButtonElement;
+    micBtn.click();
+    expect(onToggleMic).toHaveBeenCalledTimes(1);
+
+    const newSessionBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('New Session')
+    ) as HTMLButtonElement;
+    newSessionBtn.click();
+    expect(onClearHistory).toHaveBeenCalledTimes(1);
+
+    const authorBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('@TechyCSR')
+    ) as HTMLButtonElement;
+    authorBtn.click();
+    expect(onOpenUrl).toHaveBeenCalledWith('https://techycsr.dev');
+
+    unmount(instance);
+    target.remove();
+  });
+
+  it('opens Guide & Logs tab and exposes Pause/Cancel on Whisper download', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onPauseDownload = vi.fn();
+    const onCancelDownload = vi.fn();
+    const onRefreshLogs = vi.fn();
+    const instance = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: {
+          modelId: 'small.q5_0',
+          downloadedBytes: 5_242_880,
+          totalBytes: 10_485_760,
+          percent: 50,
+          done: false,
+          status: 'downloading',
+          error: null,
+        },
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        logs: [
+          { id: 1, timestampMs: 1700000000000, level: 'ERROR', source: 'ai::router', message: 'test err' },
+        ],
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onPauseDownload,
+        onResumeDownload: vi.fn(),
+        onCancelDownload,
+        onRefreshLogs,
+        onClearLogs: vi.fn(),
+        onCopyText: vi.fn(),
+        onOpenUrl: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const voiceTab = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Audio & Whisper')
+    ) as HTMLButtonElement;
+    voiceTab.click();
+    flushSync();
+
+    const pauseBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Pause')
+    ) as HTMLButtonElement;
+    const cancelBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Cancel')
+    ) as HTMLButtonElement;
+    pauseBtn.click();
+    cancelBtn.click();
+    expect(onPauseDownload).toHaveBeenCalledTimes(1);
+    expect(onCancelDownload).toHaveBeenCalledTimes(1);
+
+    const logsTab = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Guide & Logs')
+    ) as HTMLButtonElement;
+    logsTab.click();
+    flushSync();
+    expect(onRefreshLogs).toHaveBeenCalledTimes(1);
+    expect(target.textContent).toContain('Quick Start (0 to 10 Workflow)');
+    expect(target.textContent).toContain('test err');
+    expect(target.textContent).toContain('@TechyCSR');
+
+    unmount(instance);
+    target.remove();
+  });
+});
