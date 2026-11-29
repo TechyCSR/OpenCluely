@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { ArrowRight, Check, CheckCircle2, Cpu, GripHorizontal, KeyRound, Mic, Shield } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
+  import { clonePlain } from '../lib/clone';
   import type { AppSettings, StealthStatus } from '../lib/types';
 
   interface Props {
@@ -21,7 +22,7 @@
   }: Props = $props();
 
   let step = $state(1);
-  let draft = $state<AppSettings>(untrack(() => structuredClone(settings)));
+  let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
   let apiKeyDraft = $state('');
   let keySavedNotice = $state<string | null>(null);
 
@@ -42,7 +43,7 @@
 
   function finish() {
     draft.onboardingCompleted = true;
-    onFinish(structuredClone(draft));
+    onFinish(clonePlain(draft));
   }
 </script>
 
