@@ -13,7 +13,9 @@
     Play,
     Power,
     RefreshCw,
+    RotateCcw,
     ShieldCheck,
+    Sparkles,
     Trash2,
     X,
   } from 'lucide-svelte';
@@ -59,6 +61,8 @@
     onCopyText?: (text: string) => void;
     onOpenUrl?: (url: string) => void;
     onSaveProfile: (profile: CandidateProfile) => void;
+    onResetDefaults?: () => void;
+    onRestartOnboarding?: () => void;
     onClose: () => void;
     onQuit: () => void;
   }
@@ -85,6 +89,8 @@
     onCopyText,
     onOpenUrl,
     onSaveProfile,
+    onResetDefaults,
+    onRestartOnboarding,
     onClose,
     onQuit,
   }: Props = $props();
@@ -92,7 +98,16 @@
   let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth' | 'logs'>('models');
   let logFilter = $state<'ALL' | 'ERROR' | 'WARN' | 'INFO'>('ALL');
   let openInfoKey = $state<string | null>(null);
+  let resetBanner = $state<string | null>(null);
   let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
+
+  function handleResetDefaults() {
+    onResetDefaults?.();
+    resetBanner = 'All settings restored to factory defaults (API keys kept safe).';
+    setTimeout(() => {
+      resetBanner = null;
+    }, 3500);
+  }
 
   function toggleInfo(key: string) {
     openInfoKey = openInfoKey === key ? null : key;
@@ -209,7 +224,29 @@
         </span>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1.5">
+        {#if onRestartOnboarding}
+          <button
+            type="button"
+            onclick={() => onRestartOnboarding?.()}
+            class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 px-2 py-1 text-[10px] font-medium text-emerald-200 transition-colors cursor-pointer"
+            title="Start from the Onboarding setup screen"
+          >
+            <Sparkles class="w-3 h-3" />
+            <span>Onboarding</span>
+          </button>
+        {/if}
+        {#if onResetDefaults}
+          <button
+            type="button"
+            onclick={handleResetDefaults}
+            class="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2 py-1 text-[10px] font-medium text-slate-200 transition-colors cursor-pointer"
+            title="Reset all settings to default values"
+          >
+            <RotateCcw class="w-3 h-3" />
+            <span>Reset Defaults</span>
+          </button>
+        {/if}
         <button
           type="button"
           onclick={onQuit}
@@ -227,6 +264,12 @@
         </button>
       </div>
     </div>
+
+    {#if resetBanner}
+      <div class="px-4 py-1.5 bg-emerald-500/15 border-b border-emerald-400/30 text-[11px] text-emerald-200 flex items-center justify-between shrink-0">
+        <span>{resetBanner}</span>
+      </div>
+    {/if}
 
     {#if fileDragActive}
       <div class="px-4 py-1.5 bg-emerald-500/15 border-b border-emerald-400/30 text-[11px] font-medium text-emerald-200 shrink-0">
@@ -1043,9 +1086,38 @@
               <li><strong class="text-white">Pick Answer Style & Language</strong> directly on the floating toolbar; drag empty spaces on the toolbar to move it anywhere.</li>
               <li><strong class="text-white">Whole Screen (<kbd class="font-mono">Ctrl+Shift+S</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">Ctrl+Shift+A</kbd>)</strong> — opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
               <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">Alt+R</kbd> or Mic icon in Chat)</strong> — opens Answer Box with live captions & voice dictation in the same session.</li>
-              <li><strong class="text-white">One Connected Session</strong> — screen, snips, voice, dropped files, and follow-ups share full context until you click <strong class="text-white">New Session</strong>.</li>
+              <li><strong class="text-white">One Connected Session</strong> — screen, snips, voice, dropped files, and follow-ups stay in the selected chat until deleted; switch chats with <strong class="text-white">&lt; &gt;</strong>.</li>
               <li><strong class="text-white">Auto-Type Controls</strong> — click <strong class="text-white">Type</strong> in the Code Sidebar and control it with <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>).</li>
             </ol>
+          </div>
+
+          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <div class="text-xs font-medium text-slate-100">Setup Wizard & Factory Defaults</div>
+              <div class="text-[11px] text-slate-400">Re-run the welcome walkthrough or restore all app preferences to default values.</div>
+            </div>
+            <div class="flex items-center gap-2">
+              {#if onRestartOnboarding}
+                <button
+                  type="button"
+                  onclick={() => onRestartOnboarding?.()}
+                  class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 cursor-pointer"
+                >
+                  <Sparkles class="w-3.5 h-3.5" />
+                  Start from Onboarding
+                </button>
+              {/if}
+              {#if onResetDefaults}
+                <button
+                  type="button"
+                  onclick={handleResetDefaults}
+                  class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-medium text-slate-100 cursor-pointer"
+                >
+                  <RotateCcw class="w-3.5 h-3.5" />
+                  Reset All Settings
+                </button>
+              {/if}
+            </div>
           </div>
 
           <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2.5">

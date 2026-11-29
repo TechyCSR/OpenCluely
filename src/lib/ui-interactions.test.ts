@@ -161,6 +161,15 @@ describe('Onboarding Step 2 API key setup', () => {
     });
     flushSync();
 
+    expect(target.textContent).toContain('@OpenCluely');
+    expect(target.textContent).toContain('Initializing Invisible Copilot');
+    const skipBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Skip')
+    ) as HTMLButtonElement;
+    skipBtn.click();
+    flushSync();
+    expect(target.textContent).toContain('Invisible on Screen Share');
+
     const continueBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Continue')
     ) as HTMLButtonElement;
@@ -348,33 +357,45 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     const onOpenUrl = vi.fn();
     const onCopyText = vi.fn();
     const onAutoTypeText = vi.fn();
+    const onSelectSession = vi.fn();
+    const onCreateSession = vi.fn();
+    const onDeleteSession = vi.fn();
+    const sessionEntries = [
+      {
+        id: 't1',
+        prompt: 'Screen problem',
+        source: 'screen' as const,
+        skillId: 'dsa',
+        content: 'Use two pointers.\n\n```python\ndef two_sum(nums, target):\n    return [0, 1]\n```',
+        streaming: false,
+        createdAt: Date.now() - 1000,
+      },
+      {
+        id: 't2',
+        prompt: 'Capturing selected region and analyzing...',
+        source: 'snip' as const,
+        skillId: 'dsa',
+        content: '',
+        streaming: true,
+        createdAt: Date.now(),
+      },
+    ];
     const instance = mount(AnswerDeck, {
       target,
       props: {
         settings: structuredClone(defaultSettings),
-        entries: [
-          {
-            id: 't1',
-            prompt: 'Screen problem',
-            source: 'screen',
-            skillId: 'dsa',
-            content: 'Use two pointers.\n\n```python\ndef two_sum(nums, target):\n    return [0, 1]\n```',
-            streaming: false,
-            createdAt: Date.now() - 1000,
-          },
-          {
-            id: 't2',
-            prompt: 'Capturing selected region and analyzing...',
-            source: 'snip',
-            skillId: 'dsa',
-            content: '',
-            streaming: true,
-            createdAt: Date.now(),
-          },
+        sessions: [
+          { id: 'c1', title: 'Chat 1', createdAt: 1, updatedAt: 1, entries: [] },
+          { id: 'c2', title: 'Chat 2', createdAt: 2, updatedAt: 2, entries: sessionEntries },
         ],
+        activeSessionId: 'c2',
+        entries: sessionEntries,
         activeIndex: 1,
         liveTranscript: null,
         listening: false,
+        onSelectSession,
+        onCreateSession,
+        onDeleteSession,
         onChangeIndex: vi.fn(),
         onSubmitFollowUp: vi.fn(),
         onSolveTranscript: vi.fn(),
@@ -394,8 +415,14 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     expect(target.textContent).toContain('Analyzing context & generating answer...');
     expect(target.textContent).toContain('Code Sidebar');
     expect(target.textContent).toContain('def two_sum');
+    expect(target.querySelector('.prose-hud')?.textContent).not.toContain('def two_sum');
+    expect(target.textContent).toContain('2/2 · Chat 2');
     expect(target.textContent).toContain('@TechyCSR');
     expect(target.textContent).toContain('@OpenCluely');
+
+    const prevChatBtn = target.querySelector('button[title="Previous saved chat"]') as HTMLButtonElement;
+    prevChatBtn.click();
+    expect(onSelectSession).toHaveBeenCalledWith('c1');
 
     const micBtn = target.querySelector('button[title*="Voice input"]') as HTMLButtonElement;
     micBtn.click();
@@ -419,15 +446,21 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     toggleCodeBtn.click();
     flushSync();
     expect(target.querySelector('aside')).toBeNull();
+    expect(target.querySelector('.prose-hud')?.textContent).toContain('def two_sum');
     toggleCodeBtn.click();
     flushSync();
     expect(target.querySelector('aside')).not.toBeNull();
+    expect(target.querySelector('.prose-hud')?.textContent).not.toContain('def two_sum');
 
-    const newSessionBtn = Array.from(target.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('New Session')
+    const newChatBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('New Chat')
     ) as HTMLButtonElement;
-    newSessionBtn.click();
-    expect(onClearHistory).toHaveBeenCalledTimes(1);
+    newChatBtn.click();
+    expect(onCreateSession).toHaveBeenCalledTimes(1);
+
+    const deleteChatBtn = target.querySelector('button[title="Delete active chat"]') as HTMLButtonElement;
+    deleteChatBtn.click();
+    expect(onDeleteSession).toHaveBeenCalledWith('c2');
 
     const authorBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('@TechyCSR')
@@ -453,6 +486,8 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     const onCancelDownload = vi.fn();
     const onRefreshLogs = vi.fn();
     const onOpenUrl = vi.fn();
+    const onResetDefaults = vi.fn();
+    const onRestartOnboarding = vi.fn();
     const instance = mount(SettingsDrawer, {
       target,
       props: {
@@ -489,11 +524,23 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
         onCopyText: vi.fn(),
         onOpenUrl,
         onSaveProfile: vi.fn(),
+        onResetDefaults,
+        onRestartOnboarding,
         onClose: vi.fn(),
         onQuit: vi.fn(),
       },
     });
     flushSync();
+
+    const resetBtn = target.querySelector('button[title="Reset all settings to default values"]') as HTMLButtonElement;
+    resetBtn.click();
+    flushSync();
+    expect(onResetDefaults).toHaveBeenCalledTimes(1);
+    expect(target.textContent).toContain('All settings restored to factory defaults');
+
+    const onboardingBtn = target.querySelector('button[title="Start from the Onboarding setup screen"]') as HTMLButtonElement;
+    onboardingBtn.click();
+    expect(onRestartOnboarding).toHaveBeenCalledTimes(1);
 
     const voiceTab = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Audio & Whisper')
