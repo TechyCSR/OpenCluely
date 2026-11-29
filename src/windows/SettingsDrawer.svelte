@@ -447,6 +447,7 @@
               </div>
               <DropdownMenu
                 compact={false}
+                align="right"
                 value={draft.sttEngine}
                 options={[
                   { id: 'local_whisper', label: 'Offline Voice (No API Key)' },
@@ -481,6 +482,7 @@
               </div>
               <DropdownMenu
                 compact={false}
+                align="right"
                 value={draft.audioSourceMode}
                 options={[
                   { id: 'dual', label: 'Both (You + Speaker Audio)' },
@@ -717,6 +719,7 @@
             </div>
             <DropdownMenu
               compact={false}
+              align="right"
               value={draft.activeSkill}
               options={BUILTIN_SKILLS.map((s) => ({ id: s.id, label: s.name }))}
               onSelect={(id) => {
@@ -744,6 +747,7 @@
             </div>
             <DropdownMenu
               compact={false}
+              align="right"
               value={draft.codingLanguage}
               options={CODING_LANGUAGES.map((l) => ({ id: l.id, label: l.label }))}
               onSelect={(id) => {
@@ -1191,7 +1195,7 @@
 
     <!-- Footer -->
     <div class="px-4 py-2 border-t border-white/10 bg-black/25 flex items-center justify-between text-[10px] text-slate-500 shrink-0">
-      <span>OpenCluely v2.0.0-alpha.1 · 100% Local & Private</span>
+      <span>@OpenCluely V2 · 100% Local & Private</span>
       <div class="flex items-center gap-3">
         <button
           type="button"

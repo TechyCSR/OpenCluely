@@ -158,7 +158,10 @@
 </script>
 
 <div class="w-full h-full p-2">
-  <div class="hud-surface relative w-full h-full rounded-2xl overflow-hidden flex flex-col justify-between text-slate-100">
+  <div
+    class="hud-surface opaque-mode relative w-full h-full rounded-2xl overflow-hidden flex flex-col justify-between text-slate-100 border border-white/15 shadow-2xl"
+    style="background: #0d1118;"
+  >
     <!-- Subtle designer ambient aura -->
     <div
       class="pointer-events-none absolute -top-24 -left-20 h-60 w-60 rounded-full bg-emerald-500/15 blur-3xl"
@@ -177,7 +180,7 @@
         >
           <div class="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-400 pointer-events-none">
             <GripHorizontal class="w-3.5 h-3.5 text-slate-500" />
-            <span>OpenCluely v2</span>
+            <span>@OpenCluely V2</span>
           </div>
           <button
             type="button"
@@ -199,7 +202,7 @@
           <div class="space-y-1.5">
             <div class="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-0.5 text-[11px] font-mono text-emerald-200">
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
-              <span>@OpenCluely</span>
+              <span>@OpenCluely V2</span>
             </div>
             <h1 class="text-xl font-semibold tracking-tight text-white">
               Initializing Invisible Copilot
@@ -278,8 +281,8 @@
                 <Sparkles class="w-3.5 h-3.5 text-emerald-300" />
               </div>
               <div>
-                <div class="text-xs font-semibold tracking-wide text-white leading-tight">@OpenCluely</div>
-                <div class="text-[9px] font-mono text-slate-400 leading-tight">v2 Setup</div>
+                <div class="text-xs font-semibold tracking-wide text-white leading-tight">@OpenCluely V2</div>
+                <div class="text-[9px] font-mono text-slate-400 leading-tight">First-Time Setup</div>
               </div>
             </div>
 
