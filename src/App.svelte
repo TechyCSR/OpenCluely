@@ -11,6 +11,7 @@
     CandidateProfile,
     CaptureRect,
     HudWindowLabel,
+    LogEntry,
     ModelDownloadProgress,
     StealthStatus,
     StreamDelta,
@@ -53,6 +54,7 @@
   let apiKeysConfigured = $state<Record<string, boolean>>({});
   let whisperModels = $state<WhisperModelSpec[]>([]);
   let downloadProgress = $state<ModelDownloadProgress | null>(null);
+  let appLogs = $state<LogEntry[]>([]);
   let profile = $state<CandidateProfile>({ resumeSummary: '', targetRole: '', jobDescription: '' });
   let listening = $state(false);
   let answerOpen = $state(false);
@@ -145,15 +147,28 @@
       } else {
         await hud.stopListening();
       }
-    } catch {
+    } catch (err) {
       listening = false;
+      void hud.logFrontendEvent('ERROR', surface, `Audio listen error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function refreshLogs() {
+    try {
+      appLogs = await hud.getAppLogs();
+    } catch {
+      // Ignore outside native Tauri context
     }
   }
 
   async function handleRegionSnip(rect: CaptureRect) {
     await hud.closeSnipper();
     await new Promise((resolve) => setTimeout(resolve, 90));
-    await hud.captureAndSolve(rect, undefined, false);
+    try {
+      await hud.captureAndSolve(rect, undefined, false);
+    } catch (err) {
+      void hud.logFrontendEvent('ERROR', 'snipper', `Snip capture error: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   $effect(() => {
@@ -177,11 +192,21 @@
         if (surface === 'settings') {
           whisperModels = await hud.listWhisperModels();
           profile = await hud.getCandidateProfile();
+          appLogs = await hud.getAppLogs();
         }
       } catch {
         // Pure browser preview fallback
       }
     })();
+
+    const onWindowError = (e: ErrorEvent) => {
+      void hud.logFrontendEvent('ERROR', surface, `${e.message} (${e.filename}:${e.lineno})`);
+    };
+    const onUnhandledRejection = (e: PromiseRejectionEvent) => {
+      void hud.logFrontendEvent('ERROR', surface, `Unhandled rejection: ${String(e.reason)}`);
+    };
+    window.addEventListener('error', onWindowError);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
 
     const unlistenPromise = Promise.all([
       hud.onSettingsUpdated((next) => {
@@ -193,19 +218,40 @@
       hud.onKeysUpdated((keys) => {
         apiKeysConfigured = keys;
       }),
+      hud.onListeningChanged((nextListening) => {
+        listening = nextListening;
+      }),
+      hud.onHistoryCleared(() => {
+        entries = [];
+        activeIndex = 0;
+      }),
       hud.onAnswerInit((init) => {
-        const entry: AnswerEntry = {
-          id: init.requestId,
-          prompt: init.prompt,
-          source: init.source,
-          skillId: init.skillId,
-          ocrElapsedMs: init.ocrElapsedMs,
-          content: '',
-          streaming: true,
-          createdAt: Date.now(),
-        };
-        entries = [...entries, entry];
-        activeIndex = entries.length - 1;
+        const existingIdx = entries.findIndex((e) => e.id === init.requestId);
+        if (existingIdx !== -1) {
+          const updated = {
+            ...entries[existingIdx],
+            prompt: init.prompt || entries[existingIdx].prompt,
+            source: init.source,
+            skillId: init.skillId,
+            ocrElapsedMs: init.ocrElapsedMs ?? entries[existingIdx].ocrElapsedMs,
+            streaming: true,
+          };
+          entries = entries.map((item, i) => (i === existingIdx ? updated : item));
+          activeIndex = existingIdx;
+        } else {
+          const entry: AnswerEntry = {
+            id: init.requestId,
+            prompt: init.prompt,
+            source: init.source,
+            skillId: init.skillId,
+            ocrElapsedMs: init.ocrElapsedMs,
+            content: '',
+            streaming: true,
+            createdAt: Date.now(),
+          };
+          entries = [...entries, entry];
+          activeIndex = entries.length - 1;
+        }
         answerOpen = true;
       }),
       hud.onAnswerDelta((delta) => {
@@ -259,6 +305,8 @@
     ]);
 
     return () => {
+      window.removeEventListener('error', onWindowError);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
       void unlistenPromise.then((fns) => fns.forEach((u) => u()));
     };
   });
@@ -281,14 +329,30 @@
   }
 
   async function handleDownloadWhisper(modelId: WhisperModelId) {
-    downloadProgress = { modelId, downloadedBytes: 0, percent: 0, done: false };
+    downloadProgress = {
+      modelId,
+      downloadedBytes: 0,
+      percent: 0,
+      done: false,
+      status: 'downloading',
+    };
     try {
       await hud.downloadWhisperModel(modelId, (prog) => {
         downloadProgress = prog;
       });
       whisperModels = await hud.listWhisperModels();
-    } catch {
-      downloadProgress = null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const cancelled = msg.toLowerCase().includes('cancel');
+      downloadProgress = {
+        modelId,
+        downloadedBytes: 0,
+        percent: 0,
+        done: true,
+        status: cancelled ? 'cancelled' : 'error',
+        error: cancelled ? null : msg,
+      };
+      void hud.logFrontendEvent(cancelled ? 'INFO' : 'ERROR', 'whisper', `Download ${modelId}: ${msg}`);
     }
   }
 </script>
@@ -304,7 +368,7 @@
     {fileDragActive}
     {dropFeedback}
     {collapsePopoversTick}
-    onSnap={() => void hud.captureAndSolve(undefined, undefined, false)}
+    onSnap={() => void hud.captureAndSolve(undefined, undefined, false).catch(() => {})}
     onSnip={() => void hud.openSnipper()}
     onToggleMic={() => void toggleMicListening()}
     onCycleAudioMode={(mode: AudioSourceMode) =>
@@ -326,11 +390,15 @@
     {entries}
     {activeIndex}
     {liveTranscript}
+    {listening}
     {fileDragActive}
     {dropFeedback}
     onChangeIndex={(idx) => (activeIndex = idx)}
-    onSubmitFollowUp={(prompt) => void hud.askAiPrompt(prompt, 'chat')}
-    onSolveTranscript={(text) => void hud.askAiPrompt(text, 'voice')}
+    onSubmitFollowUp={(prompt) => void hud.askAiPrompt(prompt, 'chat').catch(() => {})}
+    onSolveTranscript={(text) => void hud.askAiPrompt(text, 'voice').catch(() => {})}
+    onToggleMic={() => void toggleMicListening()}
+    onOpenSettings={() => void hud.toggleSettings(true)}
+    onOpenUrl={(url) => void hud.openExternalUrl(url)}
     onCopyText={handleCopy}
     onAutoTypeText={(code) => void hud.autoTypeText(code)}
     {typerStatus}
@@ -361,12 +429,32 @@
     {whisperModels}
     {downloadProgress}
     {profile}
+    logs={appLogs}
     {fileDragActive}
     {dropFeedback}
     onSave={saveSettings}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
+    onVerifyKey={(provider, key, baseUrl) => hud.verifyProviderKey(provider, key, baseUrl)}
     onDownloadWhisper={handleDownloadWhisper}
+    onPauseDownload={() => {
+      if (downloadProgress) downloadProgress = { ...downloadProgress, status: 'paused' };
+      void hud.pauseWhisperDownload();
+    }}
+    onResumeDownload={() => {
+      if (downloadProgress) downloadProgress = { ...downloadProgress, status: 'downloading' };
+      void hud.resumeWhisperDownload();
+    }}
+    onCancelDownload={() => {
+      void hud.cancelWhisperDownload();
+    }}
+    onRefreshLogs={() => void refreshLogs()}
+    onClearLogs={() => {
+      appLogs = [];
+      void hud.clearAppLogs();
+    }}
+    onCopyText={handleCopy}
+    onOpenUrl={(url) => void hud.openExternalUrl(url)}
     onSaveProfile={(nextProfile) => {
       profile = nextProfile;
       void hud.saveCandidateProfile(nextProfile);
@@ -381,6 +469,8 @@
     {apiKeysConfigured}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
+    onVerifyKey={(provider, key) => hud.verifyProviderKey(provider, key)}
+    onOpenUrl={(url) => void hud.openExternalUrl(url)}
     onFinish={(next) => void hud.completeOnboarding(next)}
   />
 {/if}
