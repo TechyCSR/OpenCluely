@@ -78,17 +78,22 @@
     }
   }
 
+  function collapseAllMenus() {
+    cancelLeaveCollapse();
+    if (skillMenuOpen || langMenuOpen) {
+      manualCollapseCount += 1;
+      skillMenuOpen = false;
+      langMenuOpen = false;
+      onPopoverStateChange(false);
+    }
+  }
+
   function scheduleLeaveCollapse() {
     if (!skillMenuOpen && !langMenuOpen) return;
     cancelLeaveCollapse();
     leaveCollapseTimer = setTimeout(() => {
-      if (skillMenuOpen || langMenuOpen) {
-        manualCollapseCount += 1;
-        skillMenuOpen = false;
-        langMenuOpen = false;
-        onPopoverStateChange(false);
-      }
-    }, 380);
+      collapseAllMenus();
+    }, 120);
   }
 
   function updatePopoverHeight(which: 'skill' | 'lang', open: boolean) {
@@ -110,6 +115,12 @@
   class="w-full h-full flex flex-col items-stretch p-1"
   onmouseenter={cancelLeaveCollapse}
   onmouseleave={scheduleLeaveCollapse}
+  onpointerdown={(e) => {
+    // Clicking invisible transparent padding below/around open dropdown immediately restores compact height.
+    if (e.target === e.currentTarget) {
+      collapseAllMenus();
+    }
+  }}
 >
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -136,7 +147,10 @@
     <div class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
-        onclick={onSnap}
+        onclick={() => {
+          collapseAllMenus();
+          onSnap();
+        }}
         class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium hover:bg-white/10 text-slate-100 transition-colors cursor-pointer"
         title="Snap screen & solve (Ctrl+Shift+S)"
       >
@@ -146,7 +160,10 @@
 
       <button
         type="button"
-        onclick={onSnip}
+        onclick={() => {
+          collapseAllMenus();
+          onSnip();
+        }}
         class="inline-flex items-center justify-center rounded-lg p-1.5 hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
         title="Select region snip (Ctrl+Shift+A)"
       >
@@ -237,7 +254,10 @@
 
       <button
         type="button"
-        onclick={onOpenSettings}
+        onclick={() => {
+          collapseAllMenus();
+          onOpenSettings();
+        }}
         class="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
         title="Settings & API Keys (Ctrl+,)"
       >
