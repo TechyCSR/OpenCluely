@@ -1,14 +1,19 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
+    BookOpen,
     Check,
     Cpu,
     Download,
     Eye,
     Keyboard,
     Mic,
+    Pause,
+    Play,
     Power,
+    RefreshCw,
     ShieldCheck,
+    Trash2,
     X,
   } from 'lucide-svelte';
   import DropdownMenu from '../components/DropdownMenu.svelte';
@@ -23,6 +28,8 @@
   import type {
     AppSettings,
     CandidateProfile,
+    LlmProviderId,
+    LogEntry,
     ModelDownloadProgress,
     StealthStatus,
     WhisperModelId,
@@ -36,11 +43,20 @@
     whisperModels: WhisperModelSpec[];
     downloadProgress: ModelDownloadProgress | null;
     profile: CandidateProfile;
+    logs?: LogEntry[];
     fileDragActive?: boolean;
     dropFeedback?: string | null;
     onSave: (next: AppSettings) => void;
     onSaveKey: (provider: string, key: string) => void;
+    onVerifyKey?: (provider: LlmProviderId, key?: string, baseUrl?: string) => Promise<string>;
     onDownloadWhisper: (modelId: WhisperModelId) => void;
+    onPauseDownload?: () => void;
+    onResumeDownload?: () => void;
+    onCancelDownload?: () => void;
+    onRefreshLogs?: () => void;
+    onClearLogs?: () => void;
+    onCopyText?: (text: string) => void;
+    onOpenUrl?: (url: string) => void;
     onSaveProfile: (profile: CandidateProfile) => void;
     onClose: () => void;
     onQuit: () => void;
@@ -53,21 +69,33 @@
     whisperModels,
     downloadProgress,
     profile,
+    logs = [],
     fileDragActive = false,
     dropFeedback = null,
     onSave,
     onSaveKey,
+    onVerifyKey,
     onDownloadWhisper,
+    onPauseDownload,
+    onResumeDownload,
+    onCancelDownload,
+    onRefreshLogs,
+    onClearLogs,
+    onCopyText,
+    onOpenUrl,
     onSaveProfile,
     onClose,
     onQuit,
   }: Props = $props();
 
-  let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth'>('models');
+  let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth' | 'logs'>('models');
+  let logFilter = $state<'ALL' | 'ERROR' | 'WARN' | 'INFO'>('ALL');
   let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
   let profileDraft = $state<CandidateProfile>(untrack(() => clonePlain(profile)));
   let keyInputs = $state<Record<string, string>>({});
   let keyStatus = $state<string | null>(null);
+  let keyStatusError = $state(false);
+  let verifyingProvider = $state<string | null>(null);
   let lastSettingsJson = '';
   let lastProfileJson = '';
 
@@ -107,16 +135,40 @@
   function saveKeyInput(provider: string, label: string) {
     const raw = (keyInputs[provider] ?? '').trim();
     if (!raw) {
+      keyStatusError = true;
       keyStatus = `Enter a valid ${label} key before clicking Save`;
       return;
     }
     onSaveKey(provider, raw);
     keyInputs[provider] = '';
+    keyStatusError = false;
     keyStatus = `Saved ${label} key in Windows Credential Manager`;
     setTimeout(() => {
       keyStatus = null;
     }, 3200);
   }
+
+  async function testKeyInput(provider: LlmProviderId, label: string, baseUrl?: string) {
+    if (!onVerifyKey) return;
+    verifyingProvider = provider;
+    keyStatusError = false;
+    keyStatus = `Testing ${label}...`;
+    try {
+      const typed = (keyInputs[provider] ?? '').trim() || undefined;
+      const okMsg = await onVerifyKey(provider, typed, baseUrl);
+      keyStatusError = false;
+      keyStatus = okMsg;
+    } catch (err) {
+      keyStatusError = true;
+      keyStatus = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      verifyingProvider = null;
+    }
+  }
+
+  const filteredLogs = $derived(
+    logFilter === 'ALL' ? logs : logs.filter((entry) => entry.level === logFilter)
+  );
 
   function commit(next: AppSettings) {
     draft = next;
@@ -181,18 +233,22 @@
     {/if}
 
     <!-- Navigation Pills -->
-    <div class="px-4 py-2 border-b border-white/10 flex items-center gap-1.5 shrink-0">
+    <div class="px-4 py-2 border-b border-white/10 flex items-center gap-1 overflow-x-auto shrink-0">
       {#each [
         { id: 'models', label: 'AI Models', icon: Cpu },
         { id: 'voice', label: 'Audio & Whisper', icon: Mic },
         { id: 'skills', label: 'Skills & Profile', icon: Keyboard },
         { id: 'stealth', label: 'Stealth & Keys', icon: ShieldCheck },
+        { id: 'logs', label: 'Guide & Logs', icon: BookOpen },
       ] as tab (tab.id)}
         {@const Icon = tab.icon}
         <button
           type="button"
-          onclick={() => (activeTab = tab.id as typeof activeTab)}
-          class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium transition-colors cursor-pointer {activeTab === tab.id
+          onclick={() => {
+            activeTab = tab.id as typeof activeTab;
+            if (tab.id === 'logs') onRefreshLogs?.();
+          }}
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer shrink-0 {activeTab === tab.id
             ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
             : 'text-slate-400 hover:text-slate-100 hover:bg-white/5'}"
         >
@@ -211,7 +267,7 @@
               Enable ordered fallback providers. Keys save directly into Windows Credential Manager.
             </p>
             {#if keyStatus}
-              <span class="text-[10px] font-medium text-emerald-300 shrink-0">{keyStatus}</span>
+              <span class="text-[10px] font-medium truncate max-w-[320px] {keyStatusError ? 'text-rose-300' : 'text-emerald-300'}">{keyStatus}</span>
             {/if}
           </div>
           {#each draft.routes as route, idx (route.provider)}
@@ -288,6 +344,16 @@
                     >
                       Save
                     </button>
+                    {#if onVerifyKey}
+                      <button
+                        type="button"
+                        disabled={verifyingProvider === route.provider}
+                        onclick={() => void testKeyInput(route.provider, preset?.name ?? route.provider, route.baseUrl)}
+                        class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
+                      >
+                        {verifyingProvider === route.provider ? '...' : 'Test'}
+                      </button>
+                    {/if}
                   </div>
                 {/if}
               </div>
@@ -484,15 +550,58 @@
               </div>
             {/each}
 
-            {#if downloadProgress && !downloadProgress.done}
-              <div class="space-y-1">
-                <div class="flex justify-between text-[10px] font-mono text-cyan-300">
-                  <span>Downloading {downloadProgress.modelId}...</span>
-                  <span>{downloadProgress.percent}%</span>
+            {#if downloadProgress && (!downloadProgress.done || downloadProgress.status === 'error' || downloadProgress.status === 'cancelled')}
+              <div class="rounded-lg border border-white/10 bg-black/30 p-2.5 space-y-2">
+                <div class="flex items-center justify-between gap-2 text-[10px] font-mono">
+                  <span class={downloadProgress.status === 'error' ? 'text-rose-300' : downloadProgress.status === 'paused' ? 'text-amber-300' : 'text-cyan-300'}>
+                    {#if downloadProgress.status === 'error'}
+                      Download failed ({downloadProgress.modelId}): {downloadProgress.error ?? 'Unknown error'}
+                    {:else if downloadProgress.status === 'cancelled'}
+                      Cancelled {downloadProgress.modelId}
+                    {:else if downloadProgress.status === 'paused'}
+                      Paused {downloadProgress.modelId} · {downloadProgress.percent}%
+                    {:else}
+                      Downloading {downloadProgress.modelId}... {downloadProgress.percent}%
+                      {#if downloadProgress.totalBytes}
+                        ({(downloadProgress.downloadedBytes / 1048576).toFixed(1)} / {(downloadProgress.totalBytes / 1048576).toFixed(1)} MB)
+                      {/if}
+                    {/if}
+                  </span>
+
+                  {#if !downloadProgress.done}
+                    <div class="flex items-center gap-1 shrink-0">
+                      {#if downloadProgress.status === 'paused'}
+                        <button
+                          type="button"
+                          onclick={() => onResumeDownload?.()}
+                          class="inline-flex items-center gap-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 px-2 py-0.5 text-emerald-200 cursor-pointer"
+                        >
+                          <Play class="w-3 h-3" /> Resume
+                        </button>
+                      {:else}
+                        <button
+                          type="button"
+                          onclick={() => onPauseDownload?.()}
+                          class="inline-flex items-center gap-1 rounded bg-amber-500/20 hover:bg-amber-500/35 px-2 py-0.5 text-amber-200 cursor-pointer"
+                        >
+                          <Pause class="w-3 h-3" /> Pause
+                        </button>
+                      {/if}
+                      <button
+                        type="button"
+                        onclick={() => onCancelDownload?.()}
+                        class="inline-flex items-center gap-1 rounded bg-rose-500/20 hover:bg-rose-500/35 px-2 py-0.5 text-rose-200 cursor-pointer"
+                      >
+                        <X class="w-3 h-3" /> Cancel
+                      </button>
+                    </div>
+                  {/if}
                 </div>
-                <div class="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                  <div class="h-full bg-cyan-400 transition-all" style="width: {downloadProgress.percent}%"></div>
-                </div>
+                {#if !downloadProgress.done}
+                  <div class="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div class="h-full {downloadProgress.status === 'paused' ? 'bg-amber-400' : 'bg-cyan-400'} transition-all" style="width: {downloadProgress.percent}%"></div>
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>
@@ -567,6 +676,43 @@
             />
           </label>
 
+          <div class="flex items-center justify-between gap-4 pt-1">
+            <div>
+              <div class="font-medium">Auto-Type Speed ({draft.typerWpm} WPM)</div>
+              <div class="text-[11px] text-slate-400">Controls Play/Pause simulated keystroke speed into editors</div>
+            </div>
+            <input
+              type="range"
+              min="40"
+              max="180"
+              step="4"
+              value={draft.typerWpm}
+              oninput={(e) => {
+                const next = clonePlain(draft);
+                next.typerWpm = Number(e.currentTarget.value);
+                commit(next);
+              }}
+              class="w-36 accent-emerald-400"
+            />
+          </div>
+
+          <label class="flex items-center justify-between cursor-pointer pt-1">
+            <div>
+              <div class="font-medium">Trim Leading Spaces (IDE Auto-Indent)</div>
+              <div class="text-[11px] text-slate-400">Lets LeetCode/VS Code auto-indent cleanly when auto-typing</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={draft.typerTrimIndent}
+              onchange={(e) => {
+                const next = clonePlain(draft);
+                next.typerTrimIndent = e.currentTarget.checked;
+                commit(next);
+              }}
+              class="accent-emerald-400"
+            />
+          </label>
+
           <div class="pt-3 border-t border-white/10 space-y-2">
             <div class="font-medium">Local Candidate Profile (Resume & Target JD)</div>
             <input
@@ -590,7 +736,7 @@
             </button>
           </div>
         </div>
-      {:else}
+      {:else if activeTab === 'stealth'}
         <div class="space-y-3">
           <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
             <label class="flex items-center justify-between cursor-pointer">
@@ -698,7 +844,99 @@
             </div>
           </div>
         </div>
+      {:else}
+        <div class="space-y-3">
+          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+              Quick Start (0 to 10 Workflow)
+            </div>
+            <ol class="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
+              <li><strong class="text-white">Set an AI Key</strong> in <em>AI Models</em> (Gemini <span class="font-mono">AIza...</span>, Groq <span class="font-mono">gsk_...</span>, OpenRouter, or offline Ollama) and click <strong class="text-white">Test</strong>.</li>
+              <li><strong class="text-white">Pick Skill & Language</strong> directly on the floating Pill bar; drag anywhere on empty pill background to move it.</li>
+              <li><strong class="text-white">Snap Screen (<kbd class="font-mono">Ctrl+Shift+S</kbd>)</strong> or <strong class="text-white">Snip Region (<kbd class="font-mono">Ctrl+Shift+A</kbd>)</strong> — shows loading immediately, runs fast local OCR, and streams clean comment-free code.</li>
+              <li><strong class="text-white">Live Audio & Voice Chat (<kbd class="font-mono">Alt+R</kbd> or Mic icon in Chat)</strong> — opens Answer Deck with live captions & voice dictation in the same session.</li>
+              <li><strong class="text-white">Single-Session Context</strong> — all Snap, Snip, Voice, File Drops, and Follow-ups stay linked in memory until you click <strong class="text-white">New Session</strong>.</li>
+              <li><strong class="text-white">Auto-Type Controls</strong> — click the Keyboard icon to type into any IDE and use <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>) anytime.</li>
+            </ol>
+          </div>
+
+          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                Diagnostics Logger ({filteredLogs.length})
+              </div>
+              <div class="flex items-center gap-1">
+                {#each ['ALL', 'ERROR', 'WARN', 'INFO'] as lvl (lvl)}
+                  <button
+                    type="button"
+                    onclick={() => (logFilter = lvl as typeof logFilter)}
+                    class="rounded px-2 py-0.5 text-[10px] font-mono cursor-pointer {logFilter === lvl
+                      ? 'bg-emerald-500/25 text-emerald-200'
+                      : 'bg-white/5 text-slate-400 hover:text-slate-200'}"
+                  >
+                    {lvl}
+                  </button>
+                {/each}
+                <button
+                  type="button"
+                  onclick={() => onRefreshLogs?.()}
+                  class="rounded p-1 bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer"
+                  title="Refresh logs"
+                >
+                  <RefreshCw class="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onclick={() => {
+                    const dump = filteredLogs
+                      .map((l) => `[${new Date(l.timestampMs).toISOString()}] [${l.level}] [${l.source}] ${l.message}`)
+                      .join('\n');
+                    onCopyText?.(dump || 'No logs recorded');
+                  }}
+                  class="rounded px-2 py-0.5 text-[10px] bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer"
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  onclick={() => onClearLogs?.()}
+                  class="rounded p-1 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+                  title="Clear logs"
+                >
+                  <Trash2 class="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            <div class="max-h-52 overflow-y-auto hud-scroll rounded-lg border border-white/10 bg-black/45 p-2 font-mono text-[10px] space-y-1 select-text">
+              {#if filteredLogs.length === 0}
+                <div class="text-slate-500 py-4 text-center">No diagnostic entries matching filter.</div>
+              {:else}
+                {#each filteredLogs.slice().reverse() as log (log.id)}
+                  <div class="leading-snug break-all">
+                    <span class="text-slate-500">{new Date(log.timestampMs).toLocaleTimeString()}</span>
+                    <span class="mx-1 {log.level === 'ERROR' ? 'text-rose-400' : log.level === 'WARN' ? 'text-amber-300' : 'text-emerald-300'}">[{log.level}]</span>
+                    <span class="text-slate-400">{log.source}:</span>
+                    <span class="text-slate-200 ml-1">{log.message}</span>
+                  </div>
+                {/each}
+              {/if}
+            </div>
+          </div>
+        </div>
       {/if}
+    </div>
+
+    <!-- Footer -->
+    <div class="px-4 py-2 border-t border-white/10 bg-black/25 flex items-center justify-between text-[10px] text-slate-500 shrink-0">
+      <span>OpenCluely v2.0.0-alpha.1 · Pure Local Stealth</span>
+      <button
+        type="button"
+        onclick={() => onOpenUrl?.('https://techycsr.dev')}
+        class="hover:text-emerald-300 transition-colors cursor-pointer"
+      >
+        Built by @TechyCSR · techycsr.dev
+      </button>
     </div>
   </div>
 </div>
