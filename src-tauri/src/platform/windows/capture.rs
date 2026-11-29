@@ -12,10 +12,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
-/// Normalizes logical capture coordinates by monitor DPI scale factor and clamps to desktop bounds.
-pub fn resolve_physical_rect(
+/// Normalizes logical capture coordinates by monitor DPI scale factor relative to a base origin and clamps to desktop bounds.
+pub fn resolve_physical_rect_with_origin(
     rect: Option<CaptureRect>,
     desktop: CaptureRect,
+    origin_override: Option<(i32, i32)>,
     scale_factor: f64,
 ) -> CaptureRect {
     let Some(logical) = rect else {
@@ -28,12 +29,9 @@ pub fn resolve_physical_rect(
         1.0
     };
 
-    let phys_x = desktop
-        .x
-        .saturating_add((f64::from(logical.x) * scale).round() as i32);
-    let phys_y = desktop
-        .y
-        .saturating_add((f64::from(logical.y) * scale).round() as i32);
+    let (base_x, base_y) = origin_override.unwrap_or((desktop.x, desktop.y));
+    let phys_x = base_x.saturating_add((f64::from(logical.x) * scale).round() as i32);
+    let phys_y = base_y.saturating_add((f64::from(logical.y) * scale).round() as i32);
     let phys_w = ((f64::from(logical.width) * scale).round() as i32).max(1);
     let phys_h = ((f64::from(logical.height) * scale).round() as i32).max(1);
 
@@ -51,6 +49,15 @@ pub fn resolve_physical_rect(
         width: clamped_w,
         height: clamped_h,
     }
+}
+
+/// Normalizes logical capture coordinates by monitor DPI scale factor and clamps to desktop bounds.
+pub fn resolve_physical_rect(
+    rect: Option<CaptureRect>,
+    desktop: CaptureRect,
+    scale_factor: f64,
+) -> CaptureRect {
+    resolve_physical_rect_with_origin(rect, desktop, None, scale_factor)
 }
 
 /// Computes a fast perceptual digest over sampled image rows to drop identical live-watch frames.
@@ -98,11 +105,22 @@ pub fn encode_frame_jpeg(
 #[derive(Default)]
 pub struct WindowsScreenGrabber {
     pub scale_factor: f64,
+    pub origin_override: Option<(i32, i32)>,
 }
 
 impl WindowsScreenGrabber {
     pub fn with_scale(scale_factor: f64) -> Self {
-        Self { scale_factor }
+        Self {
+            scale_factor,
+            origin_override: None,
+        }
+    }
+
+    pub fn with_scale_and_origin(scale_factor: f64, origin_override: Option<(i32, i32)>) -> Self {
+        Self {
+            scale_factor,
+            origin_override,
+        }
     }
 
     pub fn virtual_desktop_bounds() -> CaptureRect {
@@ -124,7 +142,12 @@ impl WindowsScreenGrabber {
 impl ScreenGrabber for WindowsScreenGrabber {
     fn capture_screen(&self, rect: Option<CaptureRect>) -> Result<CapturedFrame, String> {
         let desktop = Self::virtual_desktop_bounds();
-        let target = resolve_physical_rect(rect, desktop, self.scale_factor);
+        let target = resolve_physical_rect_with_origin(
+            rect,
+            desktop,
+            self.origin_override,
+            self.scale_factor,
+        );
         let width = target.width as i32;
         let height = target.height as i32;
 
@@ -246,6 +269,32 @@ mod tests {
         assert_eq!(clamped.x, 3600);
         assert_eq!(clamped.width, 240);
         assert_eq!(clamped.height, 160);
+    }
+
+    #[test]
+    fn resolve_physical_rect_with_monitor_origin_maps_secondary_display() {
+        let desktop = CaptureRect {
+            x: -1920,
+            y: 0,
+            width: 3840,
+            height: 1080,
+        };
+        let logical = CaptureRect {
+            x: 100,
+            y: 50,
+            width: 400,
+            height: 300,
+        };
+        let mapped = resolve_physical_rect_with_origin(Some(logical), desktop, Some((0, 0)), 1.0);
+        assert_eq!(
+            mapped,
+            CaptureRect {
+                x: 100,
+                y: 50,
+                width: 400,
+                height: 300,
+            }
+        );
     }
 
     #[test]
