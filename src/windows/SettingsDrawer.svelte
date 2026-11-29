@@ -6,6 +6,7 @@
     Cpu,
     Download,
     Eye,
+    Info,
     Keyboard,
     Mic,
     Pause,
@@ -90,7 +91,12 @@
 
   let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth' | 'logs'>('models');
   let logFilter = $state<'ALL' | 'ERROR' | 'WARN' | 'INFO'>('ALL');
+  let openInfoKey = $state<string | null>(null);
   let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
+
+  function toggleInfo(key: string) {
+    openInfoKey = openInfoKey === key ? null : key;
+  }
   let profileDraft = $state<CandidateProfile>(untrack(() => clonePlain(profile)));
   let keyInputs = $state<Record<string, string>>({});
   let keyStatus = $state<string | null>(null);
@@ -199,7 +205,7 @@
           Preferences
         </h1>
         <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
-          {stealth.captureExcluded ? 'WDA Protected' : 'Standard'}
+          {stealth.captureExcluded ? 'Invisible on Share' : 'Visible on Share'}
         </span>
       </div>
 
@@ -383,67 +389,103 @@
         </div>
       {:else if activeTab === 'voice'}
         <div class="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
-          <div class="flex items-center justify-between">
-            <div>
-              <div class="font-medium">Speech Engine</div>
-              <div class="text-[11px] text-slate-400">Embedded whisper.cpp offline or cloud fallback</div>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Voice Recognition Engine</span>
+                  <button type="button" onclick={() => toggleInfo('sttEngine')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Free offline transcription or cloud API</div>
+              </div>
+              <DropdownMenu
+                compact={false}
+                value={draft.sttEngine}
+                options={[
+                  { id: 'local_whisper', label: 'Offline Voice (No API Key)' },
+                  { id: 'groq_whisper', label: 'Groq Cloud Voice' },
+                  { id: 'deepgram', label: 'Deepgram Nova-3' },
+                  { id: 'azure_rest', label: 'Azure Speech' },
+                ]}
+                onSelect={(id) => {
+                  const next = clonePlain(draft);
+                  next.sttEngine = id as AppSettings['sttEngine'];
+                  commit(next);
+                }}
+              />
             </div>
-            <DropdownMenu
-              compact={false}
-              value={draft.sttEngine}
-              options={[
-                { id: 'local_whisper', label: 'Local Whisper (Offline)' },
-                { id: 'groq_whisper', label: 'Groq Whisper API' },
-                { id: 'deepgram', label: 'Deepgram Nova-3' },
-                { id: 'azure_rest', label: 'Azure Speech REST' },
-              ]}
-              onSelect={(id) => {
-                const next = clonePlain(draft);
-                next.sttEngine = id as AppSettings['sttEngine'];
-                commit(next);
-              }}
-            />
+            {#if openInfoKey === 'sttEngine'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Choose Offline Voice to convert speech to text privately on your PC with zero API cost, or pick a cloud service if you already have a key.
+              </p>
+            {/if}
           </div>
 
-          <div class="flex items-center justify-between">
-            <div>
-              <div class="font-medium">Audio Capture Source</div>
-              <div class="text-[11px] text-slate-400">WASAPI system loopback + microphone capture</div>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Sound Input Source</span>
+                  <button type="button" onclick={() => toggleInfo('audioSource')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Listen to your mic, computer audio, or both</div>
+              </div>
+              <DropdownMenu
+                compact={false}
+                value={draft.audioSourceMode}
+                options={[
+                  { id: 'dual', label: 'Both (You + Speaker Audio)' },
+                  { id: 'loopback', label: 'Computer Speaker Only' },
+                  { id: 'mic', label: 'Your Microphone Only' },
+                ]}
+                onSelect={(id) => {
+                  const next = clonePlain(draft);
+                  next.audioSourceMode = id as AppSettings['audioSourceMode'];
+                  commit(next);
+                }}
+              />
             </div>
-            <DropdownMenu
-              compact={false}
-              value={draft.audioSourceMode}
-              options={[
-                { id: 'dual', label: 'Dual (You + Interviewer)' },
-                { id: 'loopback', label: 'Interviewer Loopback Only' },
-                { id: 'mic', label: 'Microphone Only' },
-              ]}
-              onSelect={(id) => {
-                const next = clonePlain(draft);
-                next.audioSourceMode = id as AppSettings['audioSourceMode'];
-                commit(next);
-              }}
-            />
+            {#if openInfoKey === 'audioSource'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Pick "Both" for live calls/interviews, "Computer Speaker Only" to capture video/meeting audio, or "Microphone Only" for voice chat.
+              </p>
+            {/if}
           </div>
 
-          <div class="flex items-center justify-between gap-4">
-            <div>
-              <div class="font-medium">Turn Silence Hangover ({draft.vadSilenceMs} ms)</div>
-              <div class="text-[11px] text-slate-400">Higher waits out interviewer mid-sentence pauses</div>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Pause Wait Time ({draft.vadSilenceMs} ms)</span>
+                  <button type="button" onclick={() => toggleInfo('vadSilence')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">How long to wait after someone stops talking</div>
+              </div>
+              <input
+                type="range"
+                min="700"
+                max="3200"
+                step="100"
+                value={draft.vadSilenceMs}
+                oninput={(e) => {
+                  const next = clonePlain(draft);
+                  next.vadSilenceMs = Number(e.currentTarget.value);
+                  commit(next);
+                }}
+                class="w-36 accent-emerald-400"
+              />
             </div>
-            <input
-              type="range"
-              min="700"
-              max="3200"
-              step="100"
-              value={draft.vadSilenceMs}
-              oninput={(e) => {
-                const next = clonePlain(draft);
-                next.vadSilenceMs = Number(e.currentTarget.value);
-                commit(next);
-              }}
-              class="w-36 accent-emerald-400"
-            />
+            {#if openInfoKey === 'vadSilence'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts.
+              </p>
+            {/if}
           </div>
 
           {#if draft.sttEngine === 'deepgram' || draft.sttEngine === 'azure_rest'}
@@ -511,7 +553,17 @@
           {/if}
 
           <div class="pt-2 border-t border-white/10 space-y-2">
-            <div class="font-medium">Embedded Whisper GGML Models</div>
+            <div class="flex items-center gap-1.5 font-medium">
+              <span>Offline Voice Models (No Key Needed)</span>
+              <button type="button" onclick={() => toggleInfo('whisperModels')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                <Info class="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {#if openInfoKey === 'whisperModels'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Download once to turn speech into text locally on your PC. Small (~190 MB) works well on any laptop; Base (~60 MB) is fastest.
+              </p>
+            {/if}
             {#each whisperModels as model (model.id)}
               <div class="flex items-center justify-between rounded-lg border border-white/10 bg-black/25 px-3 py-2">
                 <div>
@@ -610,8 +662,13 @@
         <div class="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
           <div class="flex items-center justify-between">
             <div>
-              <div class="font-medium">Default Skill Profile</div>
-              <div class="text-[11px] text-slate-400">Never restricts open-ended or conceptual answers</div>
+              <div class="flex items-center gap-1.5 font-medium">
+                <span>Default Answer Style</span>
+                <button type="button" onclick={() => toggleInfo('defaultSkill')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                  <Info class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div class="text-[11px] text-slate-400">Tailors how OpenCluely formats solutions</div>
             </div>
             <DropdownMenu
               compact={false}
@@ -624,11 +681,21 @@
               }}
             />
           </div>
+          {#if openInfoKey === 'defaultSkill'}
+            <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+              Sets the default answering style (Coding, System Design, Behavioral, Quiz, etc.). General questions always still work.
+            </p>
+          {/if}
 
           <div class="flex items-center justify-between">
             <div>
-              <div class="font-medium">Preferred Coding Language</div>
-              <div class="text-[11px] text-slate-400">14 supported languages</div>
+              <div class="flex items-center gap-1.5 font-medium">
+                <span>Preferred Coding Language</span>
+                <button type="button" onclick={() => toggleInfo('codingLang')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                  <Info class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div class="text-[11px] text-slate-400">14 languages supported</div>
             </div>
             <DropdownMenu
               compact={false}
@@ -641,80 +708,145 @@
               }}
             />
           </div>
+          {#if openInfoKey === 'codingLang'}
+            <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+              Used when writing code solutions unless the question specifically asks for another language.
+            </p>
+          {/if}
 
-          <label class="flex items-center justify-between cursor-pointer pt-1">
-            <div>
-              <div class="font-medium">Windows.Media.Ocr Fast-Path</div>
-              <div class="text-[11px] text-slate-400">Extract code locally (&lt;60ms) before multimodal fallback</div>
+          <div class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-1.5">
+                <div>
+                  <div class="flex items-center gap-1.5 font-medium">
+                    <span>Fast Local Screen Reader</span>
+                    <button type="button" onclick={() => toggleInfo('ocrFast')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                      <Info class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-slate-400">Reads screen text locally (&lt;60ms) before uploading images</div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.ocrPreferTextFastPath}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.ocrPreferTextFastPath = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
             </div>
-            <input
-              type="checkbox"
-              checked={draft.ocrPreferTextFastPath}
-              onchange={(e) => {
-                const next = clonePlain(draft);
-                next.ocrPreferTextFastPath = e.currentTarget.checked;
-                commit(next);
-              }}
-              class="accent-emerald-400"
-            />
-          </label>
-
-          <label class="flex items-center justify-between cursor-pointer pt-1">
-            <div>
-              <div class="font-medium">Live Watch Mode (Change-Detected)</div>
-              <div class="text-[11px] text-slate-400">Polls screen periodically and skips identical frames automatically</div>
-            </div>
-            <input
-              type="checkbox"
-              checked={draft.liveWatchEnabled}
-              onchange={(e) => {
-                const next = clonePlain(draft);
-                next.liveWatchEnabled = e.currentTarget.checked;
-                commit(next);
-              }}
-              class="accent-emerald-400"
-            />
-          </label>
-
-          <div class="flex items-center justify-between gap-4 pt-1">
-            <div>
-              <div class="font-medium">Auto-Type Speed ({draft.typerWpm} WPM)</div>
-              <div class="text-[11px] text-slate-400">Controls Play/Pause simulated keystroke speed into editors</div>
-            </div>
-            <input
-              type="range"
-              min="40"
-              max="180"
-              step="4"
-              value={draft.typerWpm}
-              oninput={(e) => {
-                const next = clonePlain(draft);
-                next.typerWpm = Number(e.currentTarget.value);
-                commit(next);
-              }}
-              class="w-36 accent-emerald-400"
-            />
+            {#if openInfoKey === 'ocrFast'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Extracts text right on your PC first so AI answers faster using less data. Turn off to always send full screenshot images instead.
+              </p>
+            {/if}
           </div>
 
-          <label class="flex items-center justify-between cursor-pointer pt-1">
-            <div>
-              <div class="font-medium">Trim Leading Spaces (IDE Auto-Indent)</div>
-              <div class="text-[11px] text-slate-400">Lets LeetCode/VS Code auto-indent cleanly when auto-typing</div>
+          <div class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Auto-Watch Screen Changes</span>
+                  <button type="button" onclick={() => toggleInfo('liveWatch')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Automatically solves when new content appears on screen</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.liveWatchEnabled}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.liveWatchEnabled = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
             </div>
-            <input
-              type="checkbox"
-              checked={draft.typerTrimIndent}
-              onchange={(e) => {
-                const next = clonePlain(draft);
-                next.typerTrimIndent = e.currentTarget.checked;
-                commit(next);
-              }}
-              class="accent-emerald-400"
-            />
-          </label>
+            {#if openInfoKey === 'liveWatch'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Checks your screen periodically and solves automatically only when what's on screen changes.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Auto-Type Speed ({draft.typerWpm} WPM)</span>
+                  <button type="button" onclick={() => toggleInfo('typerWpm')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">How fast Play/Pause types code into your editor</div>
+              </div>
+              <input
+                type="range"
+                min="40"
+                max="180"
+                step="4"
+                value={draft.typerWpm}
+                oninput={(e) => {
+                  const next = clonePlain(draft);
+                  next.typerWpm = Number(e.currentTarget.value);
+                  commit(next);
+                }}
+                class="w-36 accent-emerald-400"
+              />
+            </div>
+            {#if openInfoKey === 'typerWpm'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Controls typing speed when you click the Keyboard/Type button. Slower speeds look more natural in live editors.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Match Code Editor Auto-Indent</span>
+                  <button type="button" onclick={() => toggleInfo('trimIndent')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Prevents double spaces when auto-typing into IDEs</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.typerTrimIndent}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.typerTrimIndent = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'trimIndent'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                VS Code and online coding editors add indentation automatically after pressing Enter. Keep this ON unless code loses formatting.
+              </p>
+            {/if}
+          </div>
 
           <div class="pt-3 border-t border-white/10 space-y-2">
-            <div class="font-medium">Local Candidate Profile (Resume & Target JD)</div>
+            <div class="flex items-center gap-1.5 font-medium">
+              <span>Your Resume & Role Context (Optional)</span>
+              <button type="button" onclick={() => toggleInfo('profile')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                <Info class="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {#if openInfoKey === 'profile'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Saved only on your PC so AI can tailor interview/meeting replies to your background. You can also drop a .txt/.md resume file here.
+              </p>
+            {/if}
             <input
               type="text"
               bind:value={profileDraft.targetRole}
@@ -739,79 +871,130 @@
       {:else if activeTab === 'stealth'}
         <div class="space-y-3">
           <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
-            <label class="flex items-center justify-between cursor-pointer">
-              <div>
-                <div class="font-medium">Screen-Capture Exclusion (WDA_EXCLUDEFROMCAPTURE)</div>
-                <div class="text-[11px] text-slate-400">Hides HUD from Zoom, Teams, Meet, Discord & OBS</div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="flex items-center gap-1.5 font-medium">
+                    <span>Hide from Screen Share & Recording</span>
+                    <button type="button" onclick={() => toggleInfo('hideShare')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                      <Info class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-slate-400">Invisible on Zoom, Teams, Meet, Discord & OBS</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.stealth.excludeFromCapture}
+                  onchange={(e) => {
+                    const next = clonePlain(draft);
+                    next.stealth.excludeFromCapture = e.currentTarget.checked;
+                    commit(next);
+                  }}
+                  class="accent-emerald-400 cursor-pointer"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={draft.stealth.excludeFromCapture}
-                onchange={(e) => {
-                  const next = clonePlain(draft);
-                  next.stealth.excludeFromCapture = e.currentTarget.checked;
-                  commit(next);
-                }}
-                class="accent-emerald-400"
-              />
-            </label>
+              {#if openInfoKey === 'hideShare'}
+                <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                  You see OpenCluely normally on your monitor, while anyone watching your screen share or recording sees only your desktop behind it.
+                </p>
+              {/if}
+            </div>
 
-            <label class="flex items-center justify-between cursor-pointer">
-              <div>
-                <div class="font-medium">Anti-Proctor Opaque Mode (Strip WS_EX_LAYERED)</div>
-                <div class="text-[11px] text-slate-400">Drops transparency flag while keeping capture invisibility</div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="flex items-center gap-1.5 font-medium">
+                    <span>Solid Background (Higher Privacy)</span>
+                    <button type="button" onclick={() => toggleInfo('solidMode')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                      <Info class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-slate-400">Turns off see-through glass blur for extra compatibility</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.stealth.opaqueMode}
+                  onchange={(e) => {
+                    const next = clonePlain(draft);
+                    next.stealth.opaqueMode = e.currentTarget.checked;
+                    commit(next);
+                  }}
+                  class="accent-emerald-400 cursor-pointer"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={draft.stealth.opaqueMode}
-                onchange={(e) => {
-                  const next = clonePlain(draft);
-                  next.stealth.opaqueMode = e.currentTarget.checked;
-                  commit(next);
-                }}
-                class="accent-emerald-400"
-              />
-            </label>
+              {#if openInfoKey === 'solidMode'}
+                <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                  Switches the frosted glass look to a crisp dark solid panel while keeping screen-share invisibility enabled.
+                </p>
+              {/if}
+            </div>
 
-            <label class="flex items-center justify-between cursor-pointer">
-              <div>
-                <div class="font-medium">Non-Activating Focus Guard (WS_EX_NOACTIVATE)</div>
-                <div class="text-[11px] text-slate-400">Prevents browser blur / tab-switch events when clicking HUD</div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="flex items-center gap-1.5 font-medium">
+                    <span>Never Steal Keyboard Focus</span>
+                    <button type="button" onclick={() => toggleInfo('keepFocus')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                      <Info class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-slate-400">Prevents "tab switched" browser alerts when clicking buttons</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.stealth.nonActivating}
+                  onchange={(e) => {
+                    const next = clonePlain(draft);
+                    next.stealth.nonActivating = e.currentTarget.checked;
+                    commit(next);
+                  }}
+                  class="accent-emerald-400 cursor-pointer"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={draft.stealth.nonActivating}
-                onchange={(e) => {
-                  const next = clonePlain(draft);
-                  next.stealth.nonActivating = e.currentTarget.checked;
-                  commit(next);
-                }}
-                class="accent-emerald-400"
-              />
-            </label>
+              {#if openInfoKey === 'keepFocus'}
+                <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                  Keeps your active browser or editor selected when you click toolbar buttons, so sites don't notice you clicked another window.
+                </p>
+              {/if}
+            </div>
 
-            <label class="flex items-center justify-between cursor-pointer">
-              <div>
-                <div class="font-medium">Click-Through Passthrough (Pill & Deck)</div>
-                <div class="text-[11px] text-slate-400">Lets mouse clicks pass through Pill & Answer Deck (Settings stays clickable)</div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="flex items-center gap-1.5 font-medium">
+                    <span>Click Through Overlay</span>
+                    <button type="button" onclick={() => toggleInfo('clickThrough')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                      <Info class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-slate-400">Mouse clicks pass straight through Toolbar & Answer Box</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.stealth.clickThrough}
+                  onchange={(e) => {
+                    const next = clonePlain(draft);
+                    next.stealth.clickThrough = e.currentTarget.checked;
+                    commit(next);
+                  }}
+                  class="accent-amber-400 cursor-pointer"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={draft.stealth.clickThrough}
-                onchange={(e) => {
-                  const next = clonePlain(draft);
-                  next.stealth.clickThrough = e.currentTarget.checked;
-                  commit(next);
-                }}
-                class="accent-amber-400"
-              />
-            </label>
+              {#if openInfoKey === 'clickThrough'}
+                <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                  Lets you click buttons behind OpenCluely without moving it. Press Alt+A anytime to turn clicks back on. Settings stays clickable.
+                </p>
+              {/if}
+            </div>
 
             {#if !draft.stealth.opaqueMode}
               <div class="flex items-center justify-between gap-4">
                 <div class="flex items-center gap-1.5">
                   <Eye class="w-3.5 h-3.5 text-slate-400" />
-                  <span class="font-medium">Glass Opacity ({Math.round(draft.stealth.opacity * 100)}%)</span>
+                  <span class="font-medium">Window Visibility / Transparency ({Math.round(draft.stealth.opacity * 100)}%)</span>
+                  <button type="button" onclick={() => toggleInfo('opacity')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
                 </div>
                 <input
                   type="range"
@@ -827,6 +1010,11 @@
                   class="w-36 accent-emerald-400"
                 />
               </div>
+              {#if openInfoKey === 'opacity'}
+                <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                  Lower makes the overlay more see-through so text behind it stays readable; higher makes answers easier to read.
+                </p>
+              {/if}
             {/if}
           </div>
 
@@ -852,11 +1040,11 @@
             </div>
             <ol class="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
               <li><strong class="text-white">Set an AI Key</strong> in <em>AI Models</em> (Gemini <span class="font-mono">AIza...</span>, Groq <span class="font-mono">gsk_...</span>, OpenRouter, or offline Ollama) and click <strong class="text-white">Test</strong>.</li>
-              <li><strong class="text-white">Pick Skill & Language</strong> directly on the floating Pill bar; drag anywhere on empty pill background to move it.</li>
-              <li><strong class="text-white">Snap Screen (<kbd class="font-mono">Ctrl+Shift+S</kbd>)</strong> or <strong class="text-white">Snip Region (<kbd class="font-mono">Ctrl+Shift+A</kbd>)</strong> — shows loading immediately, runs fast local OCR, and streams clean comment-free code.</li>
-              <li><strong class="text-white">Live Audio & Voice Chat (<kbd class="font-mono">Alt+R</kbd> or Mic icon in Chat)</strong> — opens Answer Deck with live captions & voice dictation in the same session.</li>
-              <li><strong class="text-white">Single-Session Context</strong> — all Snap, Snip, Voice, File Drops, and Follow-ups stay linked in memory until you click <strong class="text-white">New Session</strong>.</li>
-              <li><strong class="text-white">Auto-Type Controls</strong> — click the Keyboard icon to type into any IDE and use <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>) anytime.</li>
+              <li><strong class="text-white">Pick Answer Style & Language</strong> directly on the floating toolbar; drag empty spaces on the toolbar to move it anywhere.</li>
+              <li><strong class="text-white">Whole Screen (<kbd class="font-mono">Ctrl+Shift+S</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">Ctrl+Shift+A</kbd>)</strong> — opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
+              <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">Alt+R</kbd> or Mic icon in Chat)</strong> — opens Answer Box with live captions & voice dictation in the same session.</li>
+              <li><strong class="text-white">One Connected Session</strong> — screen, snips, voice, dropped files, and follow-ups share full context until you click <strong class="text-white">New Session</strong>.</li>
+              <li><strong class="text-white">Auto-Type Controls</strong> — click <strong class="text-white">Type</strong> in the Code Sidebar and control it with <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>).</li>
             </ol>
           </div>
 
@@ -929,14 +1117,23 @@
 
     <!-- Footer -->
     <div class="px-4 py-2 border-t border-white/10 bg-black/25 flex items-center justify-between text-[10px] text-slate-500 shrink-0">
-      <span>OpenCluely v2.0.0-alpha.1 · Pure Local Stealth</span>
-      <button
-        type="button"
-        onclick={() => onOpenUrl?.('https://techycsr.dev')}
-        class="hover:text-emerald-300 transition-colors cursor-pointer"
-      >
-        Built by @TechyCSR · techycsr.dev
-      </button>
+      <span>OpenCluely v2.0.0-alpha.1 · 100% Local & Private</span>
+      <div class="flex items-center gap-3">
+        <button
+          type="button"
+          onclick={() => onOpenUrl?.('https://techycsr.dev')}
+          class="hover:text-emerald-300 transition-colors cursor-pointer"
+        >
+          @TechyCSR
+        </button>
+        <button
+          type="button"
+          onclick={() => onOpenUrl?.('https://x.com/OpenCluely')}
+          class="hover:text-emerald-300 transition-colors cursor-pointer"
+        >
+          X @OpenCluely
+        </button>
+      </div>
     </div>
   </div>
 </div>

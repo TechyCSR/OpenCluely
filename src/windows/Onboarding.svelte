@@ -89,9 +89,9 @@
           <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/30">
             <Shield class="w-5 h-5 text-emerald-300" />
           </div>
-          <h1 class="text-lg font-semibold">Native Windows Stealth Active</h1>
+          <h1 class="text-lg font-semibold">Invisible on Screen Share</h1>
           <p class="text-xs text-slate-400 leading-relaxed">
-            Pure Rust core with zero telemetry and zero cloud accounts. Your HUD uses native capture exclusion and non-activating overlays so screen shares and active editors stay undisturbed.
+            100% private with zero accounts or tracking. OpenCluely stays invisible on Zoom, Teams, Meet, Discord & OBS, and never steals keyboard focus from your editor or browser.
           </p>
           <div class="rounded-xl border border-white/10 bg-white/[0.04] p-3 text-xs flex items-center justify-between">
             <span class="text-slate-300">{stealth.summary}</span>
@@ -206,9 +206,9 @@
           <div class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-400/30">
             <Mic class="w-5 h-5 text-cyan-300" />
           </div>
-          <h1 class="text-lg font-semibold">Dual Audio & Embedded Whisper</h1>
+          <h1 class="text-lg font-semibold">Offline Voice & Speaker Transcription</h1>
           <p class="text-xs text-slate-400">
-            Captures both your microphone and interviewer system speaker loopback natively without Python dependencies.
+            Captures both your microphone and computer speaker audio privately on your PC — no cloud key needed.
           </p>
           <div class="space-y-2">
             {#each [
@@ -248,7 +248,14 @@
           onclick={() => onOpenUrl?.('https://techycsr.dev')}
           class="text-[10px] text-slate-500 hover:text-emerald-300 transition-colors cursor-pointer"
         >
-          Built by @TechyCSR · techycsr.dev
+          @TechyCSR
+        </button>
+        <button
+          type="button"
+          onclick={() => onOpenUrl?.('https://x.com/OpenCluely')}
+          class="text-[10px] text-slate-500 hover:text-emerald-300 transition-colors cursor-pointer"
+        >
+          X @OpenCluely
         </button>
       </div>
 

@@ -469,14 +469,14 @@ impl WindowsStealth {
 
             let summary = if affinity_ok && cfg.exclude_from_capture {
                 if cfg.opaque_mode {
-                    "Protected: WDA_EXCLUDEFROMCAPTURE + Opaque Anti-Proctor".to_string()
+                    "Hidden from screen share · Solid view".to_string()
                 } else {
-                    "Protected: WDA_EXCLUDEFROMCAPTURE + Frosted Glass".to_string()
+                    "Hidden from screen share · Glass view".to_string()
                 }
             } else if !cfg.exclude_from_capture {
-                "Capture exclusion disabled by user".to_string()
+                "Visible in screen share (hiding disabled)".to_string()
             } else {
-                "Warning: SetWindowDisplayAffinity failed on this display driver".to_string()
+                "Screen-share hiding unsupported on this display driver".to_string()
             };
 
             Ok(StealthStatus {

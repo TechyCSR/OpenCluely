@@ -247,7 +247,7 @@
         class="rounded-lg p-1.5 transition-colors cursor-pointer {answerOpen
           ? 'bg-white/15 text-white'
           : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
-        title="Toggle Answer & Follow-up Deck (Ctrl+Shift+C)"
+        title="Open Answer & Chat window (Ctrl+Shift+C)"
       >
         <MessageSquare class="w-3.5 h-3.5" />
       </button>
@@ -276,7 +276,7 @@
         class="rounded-lg p-1.5 transition-colors cursor-pointer {settings.stealth.clickThrough
           ? 'bg-amber-500/20 text-amber-300'
           : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
-        title="Toggle click-through passthrough on Pill & Answer (Alt+A)"
+        title="Click through overlay — clicks pass through Toolbar & Answer Box (Alt+A)"
       >
         <MousePointerClick class="w-3.5 h-3.5" />
       </button>
@@ -285,7 +285,7 @@
         type="button"
         onclick={onHideAll}
         class="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100 transition-colors cursor-pointer"
-        title="Hide entire HUD (Ctrl+Shift+V · Panic Ctrl+Alt+Q)"
+        title="Hide OpenCluely (Ctrl+Shift+V · Panic clear Ctrl+Alt+Q)"
       >
         <EyeOff class="w-3.5 h-3.5" />
       </button>
