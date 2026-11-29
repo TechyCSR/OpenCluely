@@ -42,12 +42,14 @@ export const BUILTIN_SKILLS: readonly SkillMeta[] = [
     name: 'Quiz / MCQ',
     shortLabel: 'MCQ',
     description: 'Fastest accurate option selection with brief verification.',
+    requiresCodeLanguage: false,
   },
   {
     id: 'behavioral',
     name: 'Behavioral (STAR)',
     shortLabel: 'STAR',
     description: 'Concise Situation-Task-Action-Result answers grounded in resume/JD.',
+    requiresCodeLanguage: false,
   },
   {
     id: 'webdev',
@@ -127,8 +129,8 @@ export const PROVIDER_PRESETS: readonly ProviderPresetMeta[] = [
     id: 'custom',
     name: 'OpenAI-Compatible',
     defaultModel: 'llama-3.3-70b-instruct',
-    requiresKey: true,
-    defaultBaseUrl: 'https://api.example.com/v1',
+    requiresKey: false,
+    defaultBaseUrl: 'http://127.0.0.1:1234/v1',
     hint: 'Meta, DeepSeek, LM Studio, or vLLM compatible endpoint.',
   },
 ];

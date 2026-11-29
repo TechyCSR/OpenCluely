@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { ChevronDown, Check } from 'lucide-svelte';
 
   export interface DropdownOption {
@@ -13,6 +13,8 @@
     value: string;
     options: readonly DropdownOption[];
     compact?: boolean;
+    align?: 'left' | 'right';
+    maxHeightClass?: string;
     collapseSignal?: number;
     onSelect: (id: string) => void;
     onOpenChange?: (open: boolean) => void;
@@ -22,6 +24,8 @@
     value,
     options,
     compact = true,
+    align = 'left',
+    maxHeightClass = 'max-h-[196px]',
     collapseSignal = 0,
     onSelect,
     onOpenChange,
@@ -39,6 +43,13 @@
       if (untrack(() => open)) {
         setOpen(false);
       }
+    }
+  });
+
+  onDestroy(() => {
+    if (open) {
+      open = false;
+      onOpenChange?.(false);
     }
   });
 
@@ -62,6 +73,8 @@
 
   function handleDocumentKeyDown(e: KeyboardEvent) {
     if (open && e.key === 'Escape') {
+      e.stopPropagation();
+      e.preventDefault();
       setOpen(false);
     }
   }
@@ -73,7 +86,6 @@
 <div
   bind:this={menuRoot}
   onmousedown={(e) => e.stopPropagation()}
-  onpointerdown={(e) => e.stopPropagation()}
   class="relative inline-block text-left"
   data-no-drag
   data-tauri-drag-region="false"
@@ -83,7 +95,7 @@
     onclick={() => setOpen(!open)}
     class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/10 transition-colors cursor-pointer"
   >
-    <span class="truncate max-w-[84px]">
+    <span class={compact ? 'truncate max-w-[84px]' : 'truncate max-w-[200px]'}>
       {compact ? (selected?.shortLabel ?? selected?.label) : selected?.label}
     </span>
     <ChevronDown class="w-3 h-3 text-slate-400 transition-transform {open ? 'rotate-180' : ''}" />
@@ -92,7 +104,7 @@
   {#if open}
     <div
       role="listbox"
-      class="absolute left-0 mt-1.5 z-50 min-w-[196px] max-h-[196px] overflow-y-auto hud-scroll rounded-xl border border-white/15 bg-[#0e1118]/95 backdrop-blur-2xl p-1 shadow-2xl"
+      class="absolute {align === 'right' ? 'right-0' : 'left-0'} mt-1.5 z-50 min-w-[196px] {maxHeightClass} overflow-y-auto hud-scroll rounded-xl border border-white/15 bg-[#0e1118]/95 backdrop-blur-2xl p-1 shadow-2xl"
     >
       {#each options as option (option.id)}
         <button

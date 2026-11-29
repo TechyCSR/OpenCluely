@@ -76,6 +76,7 @@
   const entries = $derived(activeSession?.entries ?? []);
   let activeIndex = $state(0);
   let onboardingResetTick = $state(0);
+  let snipperOpenTick = $state(0);
   let githubStats = $state<GitHubRepoStats | null>(null);
   let liveTranscript = $state<TranscriptLine | null>(null);
   let fileDragActive = $state(false);
@@ -107,7 +108,7 @@
     if (dropFeedbackTimer) clearTimeout(dropFeedbackTimer);
     dropFeedbackTimer = setTimeout(() => {
       dropFeedback = null;
-    }, 3500);
+    }, 5500);
   }
 
   async function handleDroppedFiles(paths: string[]) {
@@ -173,7 +174,9 @@
       }
     } catch (err) {
       listening = false;
-      void hud.logFrontendEvent('ERROR', surface, `Audio listen error: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      showDropFeedback(msg);
+      void hud.logFrontendEvent('ERROR', surface, `Audio listen error: ${msg}`);
     }
   }
 
@@ -253,6 +256,15 @@
       }),
       hud.onListeningChanged((nextListening) => {
         listening = nextListening;
+      }),
+      hud.onAudioError((msg) => {
+        showDropFeedback(msg);
+      }),
+      hud.onVisibilityChanged((snap) => {
+        answerOpen = snap.answerOpen;
+      }),
+      hud.onSnipperOpened(() => {
+        snipperOpenTick += 1;
       }),
       hud.onHistoryCleared(() => {
         activeIndex = 0;
@@ -464,7 +476,12 @@
     onOpenSettings={() => void hud.toggleSettings(true)}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}
     onCopyText={handleCopy}
-    onAutoTypeText={(code) => void hud.autoTypeText(code)}
+    onAutoTypeText={(code) =>
+      void hud.autoTypeText(code).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        showDropFeedback(msg);
+        void hud.logFrontendEvent('ERROR', 'typer', msg);
+      })}
     {typerStatus}
     onPauseAutoType={() => void hud.pauseAutoType()}
     onResumeAutoType={() => void hud.resumeAutoType()}
@@ -478,6 +495,7 @@
   />
 {:else if surface === 'snipper'}
   <SnipperOverlay
+    openTick={snipperOpenTick}
     onConfirmRegion={(rect) => void handleRegionSnip(rect)}
     onCancel={() => void hud.closeSnipper()}
   />

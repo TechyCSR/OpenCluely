@@ -169,7 +169,8 @@ describe('Onboarding Step 2 API key setup', () => {
     });
     flushSync();
 
-    expect(target.textContent).toContain('@OpenCluely');
+    expect(target.textContent).toContain('@OpenCluely V2');
+    expect(target.querySelector('.opaque-mode')).not.toBeNull();
     expect(target.textContent).toContain('Initializing Invisible Copilot');
     expect(target.textContent).toContain('1,229 stars');
     expect(target.textContent).toContain('10,626 downloads');
@@ -616,6 +617,99 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     expect(onOpenUrl).toHaveBeenCalledWith('https://x.com/OpenCluely');
 
     unmount(instance);
+    target.remove();
+  });
+
+  it('closes first DropdownMenu when clicking sibling menu and prevents Escape from closing Settings', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onClose = vi.fn();
+    const pillInstance = mount(CommandPill, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        listening: false,
+        answerOpen: false,
+        onSnap: vi.fn(),
+        onSnip: vi.fn(),
+        onToggleMic: vi.fn(),
+        onCycleAudioMode: vi.fn(),
+        onSelectSkill: vi.fn(),
+        onSelectLanguage: vi.fn(),
+        onToggleAnswer: vi.fn(),
+        onToggleClickThrough: vi.fn(),
+        onOpenSettings: vi.fn(),
+        onHideAll: vi.fn(),
+        onPopoverStateChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const skillBtn = Array.from(target.querySelectorAll('button')).find((b) => b.textContent?.includes('DSA')) as HTMLButtonElement;
+    const langBtn = Array.from(target.querySelectorAll('button')).find((b) => b.textContent?.includes('C++')) as HTMLButtonElement;
+    skillBtn.click();
+    flushSync();
+    expect(target.querySelectorAll('[role="listbox"]')).toHaveLength(1);
+
+    // Clicking sibling Language button must dismiss Skill dropdown first (pointerdown reaches document).
+    langBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    langBtn.click();
+    flushSync();
+    expect(target.querySelectorAll('[role="listbox"]')).toHaveLength(1);
+
+    unmount(pillInstance);
+    target.innerHTML = '';
+
+    const settingsInstance = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onClose,
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const voiceTab = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Audio & Whisper')
+    ) as HTMLButtonElement;
+    voiceTab.click();
+    flushSync();
+
+    const engineBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Offline Voice')
+    ) as HTMLButtonElement;
+    engineBtn.click();
+    flushSync();
+    expect(target.querySelector('[role="listbox"]')).not.toBeNull();
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    expect(target.querySelector('[role="listbox"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    unmount(settingsInstance);
     target.remove();
   });
 });

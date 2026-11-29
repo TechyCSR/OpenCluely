@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import {
     Camera,
     Crop,
@@ -62,6 +63,7 @@
   let langMenuOpen = $state(false);
   let manualCollapseCount = $state(0);
   let leaveCollapseTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastNotifiedPopoverOpen = false;
   const effectiveCollapseSignal = $derived(collapsePopoversTick + manualCollapseCount);
 
   const activeSkillMeta = $derived(findSkill(settings.activeSkill));
@@ -70,6 +72,16 @@
       ? ''
       : `background: rgba(11, 13, 18, ${Math.max(0.35, Math.min(0.98, settings.stealth.opacity)).toFixed(2)});`
   );
+
+  function notifyPopover(open: boolean) {
+    if (open === lastNotifiedPopoverOpen) return;
+    lastNotifiedPopoverOpen = open;
+    onPopoverStateChange(open);
+  }
+
+  onDestroy(() => {
+    cancelLeaveCollapse();
+  });
 
   function cancelLeaveCollapse() {
     if (leaveCollapseTimer) {
@@ -84,7 +96,7 @@
       manualCollapseCount += 1;
       skillMenuOpen = false;
       langMenuOpen = false;
-      onPopoverStateChange(false);
+      notifyPopover(false);
     }
   }
 
@@ -100,7 +112,7 @@
     cancelLeaveCollapse();
     if (which === 'skill') skillMenuOpen = open;
     else langMenuOpen = open;
-    onPopoverStateChange(skillMenuOpen || langMenuOpen);
+    notifyPopover(skillMenuOpen || langMenuOpen);
   }
 
   function nextAudioMode() {
@@ -155,7 +167,7 @@
         title="Snap screen & solve (Ctrl+Shift+S)"
       >
         <Camera class="w-3.5 h-3.5 text-emerald-300" />
-        <span class="hidden sm:inline">Snap</span>
+        <span>Snap</span>
       </button>
 
       <button
@@ -177,7 +189,10 @@
     <div class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
-        onclick={onToggleMic}
+        onclick={() => {
+          collapseAllMenus();
+          onToggleMic();
+        }}
         class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {listening
           ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
           : 'hover:bg-white/10 text-slate-300'}"
@@ -193,7 +208,10 @@
 
       <button
         type="button"
-        onclick={nextAudioMode}
+        onclick={() => {
+          collapseAllMenus();
+          nextAudioMode();
+        }}
         class="rounded px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-400 hover:text-slate-100 hover:bg-white/10 transition-colors cursor-pointer"
         title="Audio channel mode: Dual / Loopback / Mic"
       >
@@ -211,6 +229,7 @@
     <div class="flex items-center gap-0.5">
       <DropdownMenu
         value={settings.activeSkill}
+        maxHeightClass="max-h-[172px]"
         collapseSignal={effectiveCollapseSignal}
         options={BUILTIN_SKILLS.map((s) => ({
           id: s.id,
@@ -225,6 +244,8 @@
       {#if activeSkillMeta.requiresCodeLanguage !== false}
         <DropdownMenu
           value={settings.codingLanguage}
+          align="right"
+          maxHeightClass="max-h-[172px]"
           collapseSignal={effectiveCollapseSignal}
           options={CODING_LANGUAGES.map((l) => ({
             id: l.id,
@@ -243,7 +264,10 @@
     <div class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
-        onclick={onToggleAnswer}
+        onclick={() => {
+          collapseAllMenus();
+          onToggleAnswer();
+        }}
         class="rounded-lg p-1.5 transition-colors cursor-pointer {answerOpen
           ? 'bg-white/15 text-white'
           : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
@@ -272,7 +296,10 @@
 
       <button
         type="button"
-        onclick={onToggleClickThrough}
+        onclick={() => {
+          collapseAllMenus();
+          onToggleClickThrough();
+        }}
         class="rounded-lg p-1.5 transition-colors cursor-pointer {settings.stealth.clickThrough
           ? 'bg-amber-500/20 text-amber-300'
           : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
@@ -283,7 +310,10 @@
 
       <button
         type="button"
-        onclick={onHideAll}
+        onclick={() => {
+          collapseAllMenus();
+          onHideAll();
+        }}
         class="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100 transition-colors cursor-pointer"
         title="Hide OpenCluely (Ctrl+Shift+V · Panic clear Ctrl+Alt+Q)"
       >
@@ -291,4 +321,9 @@
       </button>
     </div>
   </div>
+  {#if dropFeedback && !skillMenuOpen && !langMenuOpen}
+    <div class="mx-auto mt-0.5 max-w-[520px] truncate rounded-md border border-amber-400/30 bg-[#0b0d12]/95 px-2.5 py-0.5 text-[10px] text-amber-200 shadow-lg">
+      {dropFeedback}
+    </div>
+  {/if}
 </div>

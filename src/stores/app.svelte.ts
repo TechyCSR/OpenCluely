@@ -283,6 +283,12 @@ export function createHudClient() {
     onListeningChanged(cb: (listening: boolean) => void) {
       return listen<boolean>('hud:listening-changed', (e) => cb(e.payload));
     },
+    onAudioError(cb: (message: string) => void) {
+      return listen<string>('hud:audio-error', (e) => cb(e.payload));
+    },
+    onVisibilityChanged(cb: (snap: HudVisibilitySnapshot) => void) {
+      return listen<HudVisibilitySnapshot>('hud:visibility-changed', (e) => cb(e.payload));
+    },
     onHistoryCleared(cb: () => void) {
       return listen('hud:history-cleared', () => cb());
     },
