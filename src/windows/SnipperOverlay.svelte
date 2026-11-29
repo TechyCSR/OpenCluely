@@ -62,9 +62,17 @@
 
 <svelte:window
   onkeydown={handleKeyDown}
-  onblur={() => {
-    dragging = false;
-    onCancel();
+  onpointermove={handlePointerMove}
+  onpointerup={(e) => {
+    if (dragging) {
+      dragging = false;
+      if (selection.width >= 16 && selection.height >= 16) {
+        onConfirmRegion(selection);
+      } else {
+        onCancel();
+      }
+    }
+    void e;
   }}
 />
 
