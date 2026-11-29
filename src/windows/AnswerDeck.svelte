@@ -1,16 +1,18 @@
 <script lang="ts">
   import {
-    ChevronLeft,
-    ChevronRight,
     Clipboard,
     CornerDownLeft,
     GripHorizontal,
     Keyboard,
+    Loader2,
+    Mic,
+    MicOff,
     Pause,
     Play,
+    RotateCcw,
+    Settings,
     Sparkles,
     Square,
-    Trash2,
     X,
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
@@ -23,12 +25,16 @@
     entries: AnswerEntry[];
     activeIndex: number;
     liveTranscript: TranscriptLine | null;
+    listening?: boolean;
     typerStatus?: TyperStatusPayload;
     fileDragActive?: boolean;
     dropFeedback?: string | null;
     onChangeIndex: (index: number) => void;
     onSubmitFollowUp: (prompt: string) => void;
     onSolveTranscript: (text: string) => void;
+    onToggleMic?: () => void;
+    onOpenSettings?: () => void;
+    onOpenUrl?: (url: string) => void;
     onCopyText: (text: string) => void;
     onAutoTypeText: (text: string) => void;
     onPauseAutoType?: () => void;
@@ -44,12 +50,16 @@
     entries,
     activeIndex,
     liveTranscript,
+    listening = false,
     typerStatus = { state: 'idle', typedChars: 0, totalChars: 0 },
     fileDragActive = false,
     dropFeedback = null,
     onChangeIndex,
     onSubmitFollowUp,
     onSolveTranscript,
+    onToggleMic,
+    onOpenSettings,
+    onOpenUrl,
     onCopyText,
     onAutoTypeText,
     onPauseAutoType,
@@ -62,16 +72,47 @@
 
   let followUp = $state('');
   let copiedFeedback = $state(false);
+  let scrollContainer = $state<HTMLDivElement | null>(null);
+  let lastDictatedId = '';
 
-  const currentEntry = $derived(entries[activeIndex] ?? null);
-  const cleanedText = $derived(currentEntry ? stripReasoningTags(currentEntry.content) : '');
-  const rendered = $derived(renderAssistantMarkdown(cleanedText));
+  const latestEntry = $derived(entries[activeIndex] ?? entries[entries.length - 1] ?? null);
+  const renderedEntries = $derived(
+    entries.map((entry) => {
+      const cleanedText = stripReasoningTags(entry.content);
+      return {
+        entry,
+        cleanedText,
+        rendered: renderAssistantMarkdown(cleanedText),
+      };
+    })
+  );
+  const latestRendered = $derived(renderedEntries[renderedEntries.length - 1] ?? null);
 
   const surfaceStyle = $derived(
     settings.stealth.opaqueMode
       ? ''
       : `background: rgba(11, 13, 18, ${Math.max(0.35, Math.min(0.98, settings.stealth.opacity)).toFixed(2)});`
   );
+
+  // Append finalized microphone speech into the chat input box for effortless voice follow-ups.
+  $effect(() => {
+    const line = liveTranscript;
+    if (!line || !line.isFinal || line.speaker !== 'you') return;
+    if (line.id === lastDictatedId) return;
+    lastDictatedId = line.id;
+    const spoken = line.text.trim();
+    if (!spoken) return;
+    followUp = followUp.trim() ? `${followUp.trim()} ${spoken}` : spoken;
+  });
+
+  // Auto-scroll single-session conversation thread as answers arrive or stream.
+  $effect(() => {
+    void entries.length;
+    void latestEntry?.content.length;
+    if (scrollContainer) {
+      scrollContainer.scrollTop = scrollContainer.scrollHeight;
+    }
+  });
 
   function handleBodyClick(event: MouseEvent) {
     const target = event.target as HTMLElement | null;
@@ -80,7 +121,10 @@
 
     const action = btn.dataset.action;
     const idx = Number(btn.dataset.codeIndex ?? '-1');
-    const block = rendered.codeBlocks[idx];
+    const turnAttr = btn.closest('[data-entry-idx]')?.getAttribute('data-entry-idx');
+    const entryIdx = turnAttr !== null && turnAttr !== undefined ? Number(turnAttr) : renderedEntries.length - 1;
+    const item = renderedEntries[entryIdx] ?? latestRendered;
+    const block = item?.rendered.codeBlocks[idx];
     if (!block) return;
 
     if (action === 'copy-code') {
@@ -94,9 +138,10 @@
     }
   }
 
-  function handleCopyAll() {
-    if (!cleanedText) return;
-    onCopyText(cleanedText);
+  function handleCopyLatest() {
+    const text = latestRendered?.cleanedText;
+    if (!text) return;
+    onCopyText(text);
     copiedFeedback = true;
     setTimeout(() => {
       copiedFeedback = false;
@@ -116,6 +161,24 @@
       submitFollowUp();
     }
   }
+
+  function sourceBadgeLabel(source: AnswerEntry['source']): string {
+    switch (source) {
+      case 'snip':
+        return 'Snip';
+      case 'screen':
+        return 'Screen';
+      case 'voice':
+        return 'Voice';
+      default:
+        return 'Chat';
+    }
+  }
+
+  function errorNeedsSettings(err: string): boolean {
+    const lower = err.toLowerCase();
+    return lower.includes('api key') || lower.includes('all ai routes failed') || lower.includes('401') || lower.includes('403');
+  }
 </script>
 
 <div class="w-full h-full p-1">
@@ -133,53 +196,33 @@
         <GripHorizontal class="w-3.5 h-3.5 text-slate-500 shrink-0 pointer-events-none" />
         <Sparkles class="w-3.5 h-3.5 text-emerald-400 shrink-0 pointer-events-none" />
         <span class="text-[11px] font-medium truncate text-slate-200">
-          {#if currentEntry}
-            {currentEntry.model ?? currentEntry.provider ?? 'Ready'}
-            {#if currentEntry.latencyMs}
-              <span class="text-slate-400 font-mono"> · {currentEntry.latencyMs}ms</span>
+          {#if latestEntry}
+            {latestEntry.model ?? latestEntry.provider ?? 'Working...'}
+            {#if latestEntry.latencyMs}
+              <span class="text-slate-400 font-mono"> · {latestEntry.latencyMs}ms</span>
             {/if}
-            {#if currentEntry.ocrElapsedMs}
-              <span class="text-emerald-300/80 font-mono"> · OCR {currentEntry.ocrElapsedMs}ms</span>
+            {#if latestEntry.ocrElapsedMs}
+              <span class="text-emerald-300/80 font-mono"> · OCR {latestEntry.ocrElapsedMs}ms</span>
             {/if}
           {:else}
-            OpenCluely Deck
+            OpenCluely Session
           {/if}
         </span>
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
-        {#if entries.length > 1}
-          <div class="flex items-center gap-0.5 rounded-md bg-white/[0.05] px-1 py-0.5 mr-1">
-            <button
-              type="button"
-              disabled={activeIndex <= 0}
-              onclick={() => onChangeIndex(Math.max(0, activeIndex - 1))}
-              class="p-0.5 text-slate-300 disabled:opacity-30 hover:text-white cursor-pointer"
-              title="Previous answer"
-            >
-              <ChevronLeft class="w-3.5 h-3.5" />
-            </button>
-            <span class="text-[10px] font-mono text-slate-400 px-1">
-              {activeIndex + 1}/{entries.length}
-            </span>
-            <button
-              type="button"
-              disabled={activeIndex >= entries.length - 1}
-              onclick={() => onChangeIndex(Math.min(entries.length - 1, activeIndex + 1))}
-              class="p-0.5 text-slate-300 disabled:opacity-30 hover:text-white cursor-pointer"
-              title="Next answer"
-            >
-              <ChevronRight class="w-3.5 h-3.5" />
-            </button>
-          </div>
+        {#if entries.length > 0}
+          <span class="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 rounded bg-white/[0.05]">
+            {entries.length} {entries.length === 1 ? 'turn' : 'turns'}
+          </span>
         {/if}
 
         <button
           type="button"
-          onclick={handleCopyAll}
-          disabled={!cleanedText}
+          onclick={handleCopyLatest}
+          disabled={!latestRendered?.cleanedText}
           class="rounded-md px-1.5 py-1 text-[11px] text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
-          title="Copy full response"
+          title="Copy latest response"
         >
           {#if copiedFeedback}
             <span class="text-emerald-300 font-mono text-[10px]">OK</span>
@@ -221,10 +264,10 @@
               <Square class="w-3 h-3" />
             </button>
           </div>
-        {:else if rendered.codeBlocks.length > 0}
+        {:else if latestRendered && latestRendered.rendered.codeBlocks.length > 0}
           <button
             type="button"
-            onclick={() => onAutoTypeText(rendered.codeBlocks[0].code)}
+            onclick={() => onAutoTypeText(latestRendered.rendered.codeBlocks[0].code)}
             class="rounded-md p-1 text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
             title="Auto-type primary code block (Esc aborts)"
           >
@@ -234,12 +277,16 @@
 
         <button
           type="button"
-          onclick={onClearHistory}
+          onclick={() => {
+            onChangeIndex(0);
+            onClearHistory();
+          }}
           disabled={entries.length === 0}
-          class="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100 disabled:opacity-30 transition-colors cursor-pointer"
-          title="Clear session history"
+          class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+          title="Start a fresh conversation session (clears prior screen/voice/chat context)"
         >
-          <Trash2 class="w-3.5 h-3.5" />
+          <RotateCcw class="w-3 h-3" />
+          <span class="hidden sm:inline">New Session</span>
         </button>
 
         <button
@@ -255,7 +302,7 @@
 
     {#if fileDragActive}
       <div class="px-3 py-1.5 bg-emerald-500/15 border-b border-emerald-400/30 text-[11px] font-medium text-emerald-200 text-center shrink-0">
-        Drop image or text/code file to solve
+        Drop image or text/code file to solve in this session
       </div>
     {:else if dropFeedback}
       <div class="px-3 py-1.5 bg-amber-500/15 border-b border-amber-400/30 text-[11px] text-amber-200 shrink-0">
@@ -263,16 +310,18 @@
       </div>
     {/if}
 
-    <!-- Live Transcription Ticker (only visible when listening) -->
-    {#if liveTranscript}
-      <div class="px-3 py-1.5 border-b border-white/10 bg-cyan-950/25 text-[11px] flex items-center justify-between gap-2 shrink-0">
+    <!-- Live Transcription Ticker (visible while listening or when latest voice line exists) -->
+    {#if listening || liveTranscript}
+      <div class="px-3 py-1.5 border-b border-white/10 bg-cyan-950/30 text-[11px] flex items-center justify-between gap-2 shrink-0">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="font-mono uppercase text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 shrink-0">
-            {liveTranscript.speaker}
+          <span class="font-mono uppercase text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 shrink-0 {listening ? 'led-pulse' : ''}">
+            {liveTranscript ? liveTranscript.speaker : `MIC · ${settings.audioSourceMode.toUpperCase()}`}
           </span>
-          <span class="truncate text-slate-200">{liveTranscript.text}</span>
+          <span class="truncate text-slate-200">
+            {liveTranscript ? liveTranscript.text : 'Listening for speech... speak or capture system audio.'}
+          </span>
         </div>
-        {#if liveTranscript.isFinal}
+        {#if liveTranscript?.isFinal && liveTranscript.text.trim()}
           <button
             type="button"
             onclick={() => onSolveTranscript(liveTranscript.text)}
@@ -284,62 +333,118 @@
       </div>
     {/if}
 
-    <!-- Stacked Content Area -->
+    <!-- Unified Single-Session Stacked Conversation Thread -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div onclick={handleBodyClick} class="flex-1 overflow-y-auto hud-scroll px-4 py-3 text-[13px] leading-relaxed select-text">
-      {#if !currentEntry}
+    <div
+      bind:this={scrollContainer}
+      onclick={handleBodyClick}
+      class="flex-1 overflow-y-auto hud-scroll px-4 py-3 text-[13px] leading-relaxed select-text space-y-4"
+    >
+      {#if renderedEntries.length === 0}
         <div class="h-full flex flex-col items-center justify-center text-center gap-2 text-slate-400">
-          <p class="text-xs font-medium text-slate-300">Ready for input</p>
+          <p class="text-xs font-medium text-slate-300">Single-Session Context Ready</p>
           <p class="text-[11px] max-w-xs text-slate-400">
-            Press <span class="font-mono text-slate-200">Ctrl+Shift+S</span> to capture screen,
-            <span class="font-mono text-slate-200">Alt+R</span> for live voice, or ask a follow-up below.
+            Every <span class="font-mono text-slate-200">Snap</span>, <span class="font-mono text-slate-200">Snip</span>, <span class="font-mono text-slate-200">Voice</span> turn, and <span class="font-mono text-slate-200">Chat</span> follow-up stays in one shared conversation until you click <strong class="text-slate-200">New Session</strong>.
           </p>
         </div>
-      {:else if currentEntry.error}
-        <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-          {currentEntry.error}
-        </div>
       {:else}
-        {#if currentEntry.prompt}
-          <div class="mb-2.5 text-[11px] text-slate-400 border-l-2 border-emerald-400/50 pl-2.5 line-clamp-2">
-            {currentEntry.prompt}
-          </div>
-        {/if}
+        {#each renderedEntries as item, idx (item.entry.id)}
+          <div data-entry-idx={idx} class="space-y-2 {idx > 0 ? 'pt-3 border-t border-white/10' : ''}">
+            <div class="flex items-center gap-2">
+              <span class="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-emerald-300 shrink-0">
+                {sourceBadgeLabel(item.entry.source)}
+              </span>
+              {#if item.entry.prompt}
+                <div class="text-[11px] text-slate-400 border-l-2 border-emerald-400/50 pl-2 line-clamp-2">
+                  {item.entry.prompt}
+                </div>
+              {/if}
+            </div>
 
-        <div class="prose-hud space-y-2.5">
-          {@html rendered.html}
-        </div>
+            {#if item.entry.error}
+              <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
+                <div>{item.entry.error}</div>
+                {#if onOpenSettings && errorNeedsSettings(item.entry.error)}
+                  <button
+                    type="button"
+                    onclick={onOpenSettings}
+                    class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                  >
+                    <Settings class="w-3 h-3" />
+                    Open AI Models & API Keys
+                  </button>
+                {/if}
+              </div>
+            {:else if item.entry.streaming && !item.cleanedText}
+              <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2.5 inline-flex items-center gap-2 text-xs text-emerald-200">
+                <Loader2 class="w-3.5 h-3.5 animate-spin text-emerald-300" />
+                <span>Analyzing context & generating answer...</span>
+              </div>
+            {:else}
+              <div class="prose-hud space-y-2.5">
+                {@html item.rendered.html}
+              </div>
 
-        {#if currentEntry.streaming}
-          <div class="mt-2 inline-flex items-center gap-1.5 text-[11px] text-emerald-300 font-mono">
-            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
-            <span>streaming</span>
+              {#if item.entry.streaming}
+                <div class="mt-1 inline-flex items-center gap-1.5 text-[11px] text-emerald-300 font-mono">
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
+                  <span>streaming</span>
+                </div>
+              {/if}
+            {/if}
           </div>
-        {/if}
+        {/each}
       {/if}
     </div>
 
-    <!-- Bottom Follow-Up Drawer (unlocks focus ONLY while editing) -->
-    <div class="px-3 py-2 border-t border-white/10 bg-black/25 shrink-0">
-      <div class="flex items-center gap-2 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-1.5 focus-within:border-emerald-400/50 transition-colors">
+    <!-- Bottom Follow-Up Drawer with Voice Input & TechyCSR attribution -->
+    <div class="px-3 py-2 border-t border-white/10 bg-black/30 shrink-0 space-y-1.5">
+      <div class="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-2 py-1 focus-within:border-emerald-400/50 transition-colors">
+        <button
+          type="button"
+          onclick={() => onToggleMic?.()}
+          class="rounded-lg p-1.5 transition-colors cursor-pointer {listening
+            ? 'bg-cyan-500/25 text-cyan-200 led-pulse'
+            : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'}"
+          title={listening ? 'Stop voice dictation / listening (Alt+R)' : 'Voice input into chat (Alt+R)'}
+        >
+          {#if listening}
+            <Mic class="w-3.5 h-3.5 text-cyan-300" />
+          {:else}
+            <MicOff class="w-3.5 h-3.5" />
+          {/if}
+        </button>
+
         <input
           type="text"
           bind:value={followUp}
           onkeydown={handleKeyDown}
           onfocus={() => onInputFocusChange(true)}
           onblur={() => onInputFocusChange(false)}
-          placeholder="Click to ask a follow-up (keeps foreground focus otherwise)..."
+          placeholder={listening ? 'Listening... speak or type follow-up in this session...' : 'Ask follow-up in same session (text or mic)...'}
           class="flex-1 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 outline-none select-text"
         />
+
         <button
           type="button"
           onclick={submitFollowUp}
           disabled={!followUp.trim()}
           class="rounded-lg p-1.5 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-30 transition-colors cursor-pointer"
-          title="Send"
+          title="Send follow-up"
         >
           <CornerDownLeft class="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between px-1 text-[10px] text-slate-500">
+        <span>Active skill: <span class="text-slate-400 font-mono">{settings.activeSkill}</span></span>
+        <button
+          type="button"
+          onclick={() => onOpenUrl?.('https://techycsr.dev')}
+          class="hover:text-emerald-300 transition-colors cursor-pointer"
+        >
+          @TechyCSR · techycsr.dev
         </button>
       </div>
     </div>
