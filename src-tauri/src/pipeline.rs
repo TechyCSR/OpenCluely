@@ -330,12 +330,14 @@ impl PipelineRuntime {
         &self,
         scale_factor: f64,
         rect: Option<CaptureRect>,
+        origin_override: Option<(i32, i32)>,
         settings: &AppSettings,
         skip_if_unchanged: bool,
     ) -> Result<(CaptureSummary, String, Option<Vec<u8>>), String> {
         #[cfg(target_os = "windows")]
         {
-            let frame = WindowsScreenGrabber::with_scale(scale_factor).capture_screen(rect)?;
+            let frame = WindowsScreenGrabber::with_scale_and_origin(scale_factor, origin_override)
+                .capture_screen(rect)?;
             let hash = frame_fingerprint(&frame.rgba);
 
             if skip_if_unchanged
@@ -362,7 +364,13 @@ impl PipelineRuntime {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (scale_factor, rect, settings, skip_if_unchanged);
+            let _ = (
+                scale_factor,
+                rect,
+                origin_override,
+                settings,
+                skip_if_unchanged,
+            );
             Err("Screen capture implemented on Windows in Milestone 1".to_string())
         }
     }
