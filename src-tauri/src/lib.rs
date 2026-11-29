@@ -371,15 +371,38 @@ async fn capture_and_solve(
         .lock()
         .map_err(|_| "settings lock poisoned".to_string())?
         .clone();
-    let scale = app
-        .get_webview_window("pill")
-        .and_then(|w| w.scale_factor().ok())
-        .unwrap_or(1.0);
+    let (scale, origin_override) = if rect.is_some() {
+        app.get_webview_window("snipper")
+            .map(|w| {
+                let s = w.scale_factor().unwrap_or(1.0);
+                let pos = w.outer_position().ok().map(|p| (p.x, p.y));
+                (s, pos)
+            })
+            .unwrap_or_else(|| {
+                let s = app
+                    .get_webview_window("pill")
+                    .and_then(|w| w.scale_factor().ok())
+                    .unwrap_or(1.0);
+                (s, None)
+            })
+    } else {
+        let s = app
+            .get_webview_window("pill")
+            .and_then(|w| w.scale_factor().ok())
+            .unwrap_or(1.0);
+        (s, None)
+    };
 
     let pipeline = Arc::clone(&state.pipeline);
     let settings_for_cap = settings.clone();
     let (summary, base_prompt, jpeg) = tokio::task::spawn_blocking(move || {
-        pipeline.capture_screen_for_solve(scale, rect, &settings_for_cap, skip_if_unchanged)
+        pipeline.capture_screen_for_solve(
+            scale,
+            rect,
+            origin_override,
+            &settings_for_cap,
+            skip_if_unchanged,
+        )
     })
     .await
     .map_err(|e| format!("capture worker panicked: {e}"))??;
@@ -529,8 +552,20 @@ fn save_skill_prompt(app: AppHandle, skill_id: String, markdown: String) -> Resu
     Ok(path.to_string_lossy().into_owned())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TyperStateEvent {
+    state: &'static str,
+    typed_chars: usize,
+    total_chars: usize,
+}
+
 #[tauri::command]
-async fn auto_type_text(state: State<'_, AppState>, text: String) -> Result<(), String> {
+async fn auto_type_text(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<(), String> {
     let (wpm, trim_indent) = state
         .settings
         .lock()
@@ -540,14 +575,35 @@ async fn auto_type_text(state: State<'_, AppState>, text: String) -> Result<(), 
     #[cfg(target_os = "windows")]
     {
         let typer = state.typer.clone();
+        let app_handle = app.clone();
         // Dispatch after short delay so cursor stays cleanly in foreground editor.
         tokio::time::sleep(std::time::Duration::from_millis(220)).await;
         tokio::task::spawn_blocking(move || {
-            typer.type_text(
+            let mut last_state = "";
+            let mut last_emit_chars = 0usize;
+            typer.type_text_with_progress(
                 &text,
                 &TyperOptions {
                     wpm,
                     trim_auto_indent: trim_indent,
+                },
+                |state_str, typed_chars, total_chars| {
+                    // Emit on every state transition and periodically during typing to keep UI snappy.
+                    if state_str != last_state
+                        || typed_chars == total_chars
+                        || typed_chars.saturating_sub(last_emit_chars) >= 8
+                    {
+                        last_state = state_str;
+                        last_emit_chars = typed_chars;
+                        let _ = app_handle.emit(
+                            "hud:typer-state",
+                            TyperStateEvent {
+                                state: state_str,
+                                typed_chars,
+                                total_chars,
+                            },
+                        );
+                    }
                 },
             )
         })
@@ -557,17 +613,67 @@ async fn auto_type_text(state: State<'_, AppState>, text: String) -> Result<(), 
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (text, wpm, trim_indent);
+        let _ = (app, text, wpm, trim_indent);
         Err("Auto-typer implemented for Windows in Milestone 1".to_string())
     }
 }
 
 #[tauri::command]
-fn cancel_auto_type(state: State<AppState>) {
+fn pause_auto_type(app: AppHandle, state: State<AppState>) {
     #[cfg(target_os = "windows")]
-    state.typer.cancel();
+    {
+        state.typer.pause();
+        if state.typer.is_active() {
+            let _ = app.emit(
+                "hud:typer-state",
+                TyperStateEvent {
+                    state: "paused",
+                    typed_chars: 0,
+                    total_chars: 0,
+                },
+            );
+        }
+    }
     #[cfg(not(target_os = "windows"))]
-    let _ = state;
+    let _ = (app, state);
+}
+
+#[tauri::command]
+fn resume_auto_type(app: AppHandle, state: State<AppState>) {
+    #[cfg(target_os = "windows")]
+    {
+        state.typer.resume();
+        if state.typer.is_active() {
+            let _ = app.emit(
+                "hud:typer-state",
+                TyperStateEvent {
+                    state: "typing",
+                    typed_chars: 0,
+                    total_chars: 0,
+                },
+            );
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (app, state);
+}
+
+#[tauri::command]
+fn cancel_auto_type(app: AppHandle, state: State<AppState>) {
+    #[cfg(target_os = "windows")]
+    {
+        state.typer.cancel();
+        let _ = app.emit(
+            "hud:typer-state",
+            TyperStateEvent {
+                state: "cancelled",
+                typed_chars: 0,
+                total_chars: 0,
+            },
+        );
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (app, state);
 }
 
 #[tauri::command]
@@ -684,6 +790,7 @@ pub fn run() {
             }
 
             let pipeline = Arc::new(PipelineRuntime::new(models_dir));
+            let boot_settings = loaded.clone();
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 profile: Mutex::new(profile),
@@ -693,6 +800,13 @@ pub fn run() {
                 typer: WindowsKeyTyper::default(),
             });
             register_global_shortcuts(app.handle());
+            let startup_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+                let st = startup_handle.state::<AppState>();
+                st.coordinator
+                    .ensure_startup_surfaces(&startup_handle, &boot_settings);
+            });
             info!("OpenCluely v2 HUD & Native Core active");
             Ok(())
         })
@@ -744,6 +858,8 @@ pub fn run() {
             save_candidate_profile,
             save_skill_prompt,
             auto_type_text,
+            pause_auto_type,
+            resume_auto_type,
             cancel_auto_type,
             quit_app
         ])
