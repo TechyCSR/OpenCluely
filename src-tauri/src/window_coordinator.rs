@@ -316,12 +316,20 @@ impl WindowCoordinator {
 
         let scale = pill.scale_factor().unwrap_or(1.0);
         let pill_pos = pill.outer_position().map_err(|e| e.to_string())?;
+        let pill_w_physical = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
         let gap_physical = (f64::from(gap_px) * scale).round() as i32;
         let collapsed_h_physical = (f64::from(PILL_HEIGHT_COLLAPSED) * scale).round() as i32;
-        let width_physical = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
-        let answer_h_physical = (460.0 * scale).round() as i32;
+        let width_physical = (760.0 * scale).round() as i32;
+        let answer_h_physical = (480.0 * scale).round() as i32;
 
-        let target_x = pill_pos.x;
+        // Center wider Answer + Code Sidebar cleanly under the toolbar and keep inside monitor bounds.
+        let mut target_x = pill_pos.x - (width_physical - pill_w_physical) / 2;
+        if let Ok(Some(mon)) = pill.current_monitor() {
+            let mon_pos = mon.position();
+            let mon_w = mon.size().width as i32;
+            let max_x = mon_pos.x + (mon_w - width_physical).max(0);
+            target_x = target_x.clamp(mon_pos.x, max_x);
+        }
         let target_y = pill_pos.y + collapsed_h_physical + gap_physical;
 
         set_rect_no_activate(

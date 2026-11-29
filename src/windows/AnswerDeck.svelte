@@ -1,12 +1,16 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Clipboard,
+    Code2,
     CornerDownLeft,
     GripHorizontal,
     Keyboard,
     Loader2,
     Mic,
     MicOff,
+    PanelRightClose,
+    PanelRightOpen,
     Pause,
     Play,
     RotateCcw,
@@ -72,8 +76,12 @@
 
   let followUp = $state('');
   let copiedFeedback = $state(false);
+  let sidebarCopied = $state(false);
+  let showCodeSidebar = $state(true);
+  let selectedSnippetIndex = $state(0);
   let scrollContainer = $state<HTMLDivElement | null>(null);
   let lastDictatedId = '';
+  let lastSnippetCount = 0;
 
   const latestEntry = $derived(entries[activeIndex] ?? entries[entries.length - 1] ?? null);
   const renderedEntries = $derived(
@@ -87,6 +95,42 @@
     })
   );
   const latestRendered = $derived(renderedEntries[renderedEntries.length - 1] ?? null);
+
+  const allCodeSnippets = $derived.by(() => {
+    const out: { key: string; index: number; language: string; code: string; source: AnswerEntry['source'] }[] = [];
+    for (let eIdx = 0; eIdx < renderedEntries.length; eIdx++) {
+      const item = renderedEntries[eIdx];
+      for (let bIdx = 0; bIdx < item.rendered.codeBlocks.length; bIdx++) {
+        const block = item.rendered.codeBlocks[bIdx];
+        out.push({
+          key: `${item.entry.id}-${bIdx}`,
+          index: out.length,
+          language: block.language || settings.codingLanguage || 'code',
+          code: block.code,
+          source: item.entry.source,
+        });
+      }
+    }
+    return out;
+  });
+
+  const activeSnippet = $derived(
+    allCodeSnippets[selectedSnippetIndex] ?? allCodeSnippets[allCodeSnippets.length - 1] ?? null
+  );
+
+  // Auto-select latest snippet and ensure sidebar reveals when new code arrives.
+  $effect(() => {
+    const count = allCodeSnippets.length;
+    if (count > lastSnippetCount) {
+      selectedSnippetIndex = count - 1;
+      if (untrack(() => !showCodeSidebar)) {
+        showCodeSidebar = true;
+      }
+    } else if (selectedSnippetIndex >= count && count > 0) {
+      selectedSnippetIndex = count - 1;
+    }
+    lastSnippetCount = count;
+  });
 
   const surfaceStyle = $derived(
     settings.stealth.opaqueMode
@@ -105,7 +149,7 @@
     followUp = followUp.trim() ? `${followUp.trim()} ${spoken}` : spoken;
   });
 
-  // Auto-scroll single-session conversation thread as answers arrive or stream.
+  // Auto-scroll conversation thread as answers arrive or stream.
   $effect(() => {
     void entries.length;
     void latestEntry?.content.length;
@@ -145,6 +189,15 @@
     copiedFeedback = true;
     setTimeout(() => {
       copiedFeedback = false;
+    }, 1200);
+  }
+
+  function handleCopySidebarSnippet() {
+    if (!activeSnippet) return;
+    onCopyText(activeSnippet.code);
+    sidebarCopied = true;
+    setTimeout(() => {
+      sidebarCopied = false;
     }, 1200);
   }
 
@@ -202,7 +255,7 @@
               <span class="text-slate-400 font-mono"> · {latestEntry.latencyMs}ms</span>
             {/if}
             {#if latestEntry.ocrElapsedMs}
-              <span class="text-emerald-300/80 font-mono"> · OCR {latestEntry.ocrElapsedMs}ms</span>
+              <span class="text-emerald-300/80 font-mono"> · Fast Read {latestEntry.ocrElapsedMs}ms</span>
             {/if}
           {:else}
             OpenCluely Session
@@ -211,10 +264,22 @@
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
-        {#if entries.length > 0}
-          <span class="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 rounded bg-white/[0.05]">
-            {entries.length} {entries.length === 1 ? 'turn' : 'turns'}
-          </span>
+        {#if allCodeSnippets.length > 0}
+          <button
+            type="button"
+            onclick={() => (showCodeSidebar = !showCodeSidebar)}
+            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer {showCodeSidebar
+              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+              : 'bg-white/[0.06] text-slate-300 hover:text-white'}"
+            title="Show/hide extracted code snippets sidebar"
+          >
+            {#if showCodeSidebar}
+              <PanelRightClose class="w-3 h-3" />
+            {:else}
+              <PanelRightOpen class="w-3 h-3" />
+            {/if}
+            <span>Code ({allCodeSnippets.length})</span>
+          </button>
         {/if}
 
         <button
@@ -222,7 +287,7 @@
           onclick={handleCopyLatest}
           disabled={!latestRendered?.cleanedText}
           class="rounded-md px-1.5 py-1 text-[11px] text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
-          title="Copy latest response"
+          title="Copy latest full answer"
         >
           {#if copiedFeedback}
             <span class="text-emerald-300 font-mono text-[10px]">OK</span>
@@ -264,12 +329,12 @@
               <Square class="w-3 h-3" />
             </button>
           </div>
-        {:else if latestRendered && latestRendered.rendered.codeBlocks.length > 0}
+        {:else if activeSnippet}
           <button
             type="button"
-            onclick={() => onAutoTypeText(latestRendered.rendered.codeBlocks[0].code)}
+            onclick={() => onAutoTypeText(activeSnippet.code)}
             class="rounded-md p-1 text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
-            title="Auto-type primary code block (Esc aborts)"
+            title="Auto-type selected code into your active editor (Esc stops)"
           >
             <Keyboard class="w-3.5 h-3.5" />
           </button>
@@ -279,11 +344,12 @@
           type="button"
           onclick={() => {
             onChangeIndex(0);
+            selectedSnippetIndex = 0;
             onClearHistory();
           }}
           disabled={entries.length === 0}
           class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
-          title="Start a fresh conversation session (clears prior screen/voice/chat context)"
+          title="Start a fresh session (clears prior screen/voice/chat memory)"
         >
           <RotateCcw class="w-3 h-3" />
           <span class="hidden sm:inline">New Session</span>
@@ -293,7 +359,7 @@
           type="button"
           onclick={onClose}
           class="rounded-md p-1 text-slate-400 hover:bg-rose-500/25 hover:text-rose-200 transition-colors cursor-pointer"
-          title="Hide deck"
+          title="Hide Answer Box"
         >
           <X class="w-3.5 h-3.5" />
         </button>
@@ -310,15 +376,15 @@
       </div>
     {/if}
 
-    <!-- Live Transcription Ticker (visible while listening or when latest voice line exists) -->
+    <!-- Live Voice Captions Ticker -->
     {#if listening || liveTranscript}
       <div class="px-3 py-1.5 border-b border-white/10 bg-cyan-950/30 text-[11px] flex items-center justify-between gap-2 shrink-0">
         <div class="flex items-center gap-2 min-w-0">
           <span class="font-mono uppercase text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 shrink-0 {listening ? 'led-pulse' : ''}">
-            {liveTranscript ? liveTranscript.speaker : `MIC · ${settings.audioSourceMode.toUpperCase()}`}
+            {liveTranscript ? (liveTranscript.speaker === 'you' ? 'You' : 'Speaker') : `Mic · ${settings.audioSourceMode.toUpperCase()}`}
           </span>
           <span class="truncate text-slate-200">
-            {liveTranscript ? liveTranscript.text : 'Listening for speech... speak or capture system audio.'}
+            {liveTranscript ? liveTranscript.text : 'Listening for speech... speak or play system audio.'}
           </span>
         </div>
         {#if liveTranscript?.isFinal && liveTranscript.text.trim()}
@@ -333,72 +399,126 @@
       </div>
     {/if}
 
-    <!-- Unified Single-Session Stacked Conversation Thread -->
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      bind:this={scrollContainer}
-      onclick={handleBodyClick}
-      class="flex-1 overflow-y-auto hud-scroll px-4 py-3 text-[13px] leading-relaxed select-text space-y-4"
-    >
-      {#if renderedEntries.length === 0}
-        <div class="h-full flex flex-col items-center justify-center text-center gap-2 text-slate-400">
-          <p class="text-xs font-medium text-slate-300">Single-Session Context Ready</p>
-          <p class="text-[11px] max-w-xs text-slate-400">
-            Every <span class="font-mono text-slate-200">Snap</span>, <span class="font-mono text-slate-200">Snip</span>, <span class="font-mono text-slate-200">Voice</span> turn, and <span class="font-mono text-slate-200">Chat</span> follow-up stays in one shared conversation until you click <strong class="text-slate-200">New Session</strong>.
-          </p>
-        </div>
-      {:else}
-        {#each renderedEntries as item, idx (item.entry.id)}
-          <div data-entry-idx={idx} class="space-y-2 {idx > 0 ? 'pt-3 border-t border-white/10' : ''}">
-            <div class="flex items-center gap-2">
-              <span class="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-emerald-300 shrink-0">
-                {sourceBadgeLabel(item.entry.source)}
-              </span>
-              {#if item.entry.prompt}
-                <div class="text-[11px] text-slate-400 border-l-2 border-emerald-400/50 pl-2 line-clamp-2">
-                  {item.entry.prompt}
-                </div>
-              {/if}
-            </div>
-
-            {#if item.entry.error}
-              <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
-                <div>{item.entry.error}</div>
-                {#if onOpenSettings && errorNeedsSettings(item.entry.error)}
-                  <button
-                    type="button"
-                    onclick={onOpenSettings}
-                    class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
-                  >
-                    <Settings class="w-3 h-3" />
-                    Open AI Models & API Keys
-                  </button>
+    <!-- Split Workspace: Main Session Thread (Left) + Extracted Code Snippets Sidebar (Right) -->
+    <div class="flex-1 min-h-0 flex overflow-hidden">
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        bind:this={scrollContainer}
+        onclick={handleBodyClick}
+        class="flex-1 min-w-0 overflow-y-auto hud-scroll px-4 py-3 text-[13px] leading-relaxed select-text space-y-4"
+      >
+        {#if renderedEntries.length === 0}
+          <div class="h-full flex flex-col items-center justify-center text-center gap-2 text-slate-400">
+            <p class="text-xs font-medium text-slate-300">Single-Session Context Ready</p>
+            <p class="text-[11px] max-w-xs text-slate-400">
+              Every <span class="font-mono text-slate-200">Snap</span>, <span class="font-mono text-slate-200">Snip</span>, <span class="font-mono text-slate-200">Voice</span> turn, and <span class="font-mono text-slate-200">Chat</span> question stays in one shared conversation until you click <strong class="text-slate-200">New Session</strong>.
+            </p>
+          </div>
+        {:else}
+          {#each renderedEntries as item, idx (item.entry.id)}
+            <div data-entry-idx={idx} class="space-y-2 {idx > 0 ? 'pt-3 border-t border-white/10' : ''}">
+              <div class="flex items-center gap-2">
+                <span class="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-emerald-300 shrink-0">
+                  {sourceBadgeLabel(item.entry.source)}
+                </span>
+                {#if item.entry.prompt}
+                  <div class="text-[11px] text-slate-400 border-l-2 border-emerald-400/50 pl-2 line-clamp-2">
+                    {item.entry.prompt}
+                  </div>
                 {/if}
               </div>
-            {:else if item.entry.streaming && !item.cleanedText}
-              <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2.5 inline-flex items-center gap-2 text-xs text-emerald-200">
-                <Loader2 class="w-3.5 h-3.5 animate-spin text-emerald-300" />
-                <span>Analyzing context & generating answer...</span>
-              </div>
-            {:else}
-              <div class="prose-hud space-y-2.5">
-                {@html item.rendered.html}
-              </div>
 
-              {#if item.entry.streaming}
-                <div class="mt-1 inline-flex items-center gap-1.5 text-[11px] text-emerald-300 font-mono">
-                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
-                  <span>streaming</span>
+              {#if item.entry.error}
+                <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
+                  <div>{item.entry.error}</div>
+                  {#if onOpenSettings && errorNeedsSettings(item.entry.error)}
+                    <button
+                      type="button"
+                      onclick={onOpenSettings}
+                      class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      <Settings class="w-3 h-3" />
+                      Open AI Models & API Keys
+                    </button>
+                  {/if}
                 </div>
+              {:else if item.entry.streaming && !item.cleanedText}
+                <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2.5 inline-flex items-center gap-2 text-xs text-emerald-200">
+                  <Loader2 class="w-3.5 h-3.5 animate-spin text-emerald-300" />
+                  <span>Analyzing context & generating answer...</span>
+                </div>
+              {:else}
+                <div class="prose-hud space-y-2.5">
+                  {@html item.rendered.html}
+                </div>
+
+                {#if item.entry.streaming}
+                  <div class="mt-1 inline-flex items-center gap-1.5 text-[11px] text-emerald-300 font-mono">
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
+                    <span>streaming</span>
+                  </div>
+                {/if}
               {/if}
-            {/if}
+            </div>
+          {/each}
+        {/if}
+      </div>
+
+      {#if showCodeSidebar && allCodeSnippets.length > 0 && activeSnippet}
+        <aside class="w-[265px] shrink-0 border-l border-white/10 bg-black/30 flex flex-col min-h-0">
+          <div class="px-2.5 py-2 border-b border-white/10 flex items-center justify-between gap-1.5 shrink-0">
+            <div class="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+              <Code2 class="w-3.5 h-3.5" />
+              <span>Code Sidebar</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                onclick={handleCopySidebarSnippet}
+                class="rounded px-2 py-0.5 text-[10px] bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+                title="Copy snippet to clipboard"
+              >
+                {sidebarCopied ? 'Copied' : 'Copy'}
+              </button>
+              <button
+                type="button"
+                onclick={() => onAutoTypeText(activeSnippet.code)}
+                class="rounded px-2 py-0.5 text-[10px] bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 cursor-pointer"
+                title="Auto-type this snippet into your editor"
+              >
+                Type
+              </button>
+            </div>
           </div>
-        {/each}
+
+          {#if allCodeSnippets.length > 1}
+            <div class="px-2 py-1.5 border-b border-white/10 flex items-center gap-1 overflow-x-auto shrink-0">
+              {#each allCodeSnippets as snip (snip.key)}
+                <button
+                  type="button"
+                  onclick={() => (selectedSnippetIndex = snip.index)}
+                  class="rounded px-1.5 py-0.5 text-[10px] font-mono shrink-0 cursor-pointer {activeSnippet.index === snip.index
+                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/30'
+                    : 'bg-white/5 text-slate-400 hover:text-slate-200'}"
+                >
+                  #{snip.index + 1} · {snip.language}
+                </button>
+              {/each}
+            </div>
+          {/if}
+
+          <div class="flex-1 overflow-auto hud-scroll p-2.5 select-text">
+            <div class="text-[9px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">
+              {activeSnippet.language} · comment-free ready
+            </div>
+            <pre class="text-[11px] leading-relaxed font-mono text-emerald-100 whitespace-pre overflow-x-auto"><code>{activeSnippet.code}</code></pre>
+          </div>
+        </aside>
       {/if}
     </div>
 
-    <!-- Bottom Follow-Up Drawer with Voice Input & TechyCSR attribution -->
+    <!-- Bottom Follow-Up Drawer with Voice Input & Clean Attribution -->
     <div class="px-3 py-2 border-t border-white/10 bg-black/30 shrink-0 space-y-1.5">
       <div class="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-2 py-1 focus-within:border-emerald-400/50 transition-colors">
         <button
@@ -407,7 +527,7 @@
           class="rounded-lg p-1.5 transition-colors cursor-pointer {listening
             ? 'bg-cyan-500/25 text-cyan-200 led-pulse'
             : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'}"
-          title={listening ? 'Stop voice dictation / listening (Alt+R)' : 'Voice input into chat (Alt+R)'}
+          title={listening ? 'Stop voice listening (Alt+R)' : 'Voice input into chat (Alt+R)'}
         >
           {#if listening}
             <Mic class="w-3.5 h-3.5 text-cyan-300" />
@@ -438,14 +558,23 @@
       </div>
 
       <div class="flex items-center justify-between px-1 text-[10px] text-slate-500">
-        <span>Active skill: <span class="text-slate-400 font-mono">{settings.activeSkill}</span></span>
-        <button
-          type="button"
-          onclick={() => onOpenUrl?.('https://techycsr.dev')}
-          class="hover:text-emerald-300 transition-colors cursor-pointer"
-        >
-          @TechyCSR · techycsr.dev
-        </button>
+        <span>Active mode: <span class="text-slate-400 font-mono">{settings.activeSkill}</span></span>
+        <div class="flex items-center gap-2.5">
+          <button
+            type="button"
+            onclick={() => onOpenUrl?.('https://techycsr.dev')}
+            class="hover:text-emerald-300 transition-colors cursor-pointer"
+          >
+            @TechyCSR
+          </button>
+          <button
+            type="button"
+            onclick={() => onOpenUrl?.('https://x.com/OpenCluely')}
+            class="hover:text-emerald-300 transition-colors cursor-pointer"
+          >
+            X @OpenCluely
+          </button>
+        </div>
       </div>
     </div>
   </div>
