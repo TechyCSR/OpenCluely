@@ -137,6 +137,12 @@ export interface AnswerInitPayload {
   ocrElapsedMs?: number;
 }
 
+export interface TyperStatusPayload {
+  state: 'idle' | 'typing' | 'paused' | 'done' | 'cancelled';
+  typedChars: number;
+  totalChars: number;
+}
+
 export interface AppSettings {
   codingLanguage: string;
   activeSkill: string;

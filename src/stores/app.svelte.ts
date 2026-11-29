@@ -11,6 +11,7 @@ import type {
   StealthStatus,
   StreamDelta,
   TranscriptLine,
+  TyperStatusPayload,
   WhisperModelId,
   WhisperModelSpec,
 } from '../lib/types';
@@ -174,6 +175,12 @@ export function createHudClient() {
     async autoTypeText(text: string): Promise<void> {
       return invoke('auto_type_text', { text });
     },
+    async pauseAutoType(): Promise<void> {
+      return invoke('pause_auto_type');
+    },
+    async resumeAutoType(): Promise<void> {
+      return invoke('resume_auto_type');
+    },
     async cancelAutoType(): Promise<void> {
       return invoke('cancel_auto_type');
     },
@@ -209,6 +216,12 @@ export function createHudClient() {
     },
     onCollapsePopovers(cb: () => void) {
       return listen('hud:collapse-popovers', () => cb());
+    },
+    onTyperState(cb: (payload: TyperStatusPayload) => void) {
+      return listen<TyperStatusPayload>('hud:typer-state', (e) => cb(e.payload));
+    },
+    onSnipperOpened(cb: () => void) {
+      return listen('hud:snipper-opened', () => cb());
     },
     onDragDrop(cb: (payload: DragDropEvent) => void) {
       return getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
