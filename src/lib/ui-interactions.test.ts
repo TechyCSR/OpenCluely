@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '../stores/app.svelte';
+import AnswerDeck from '../windows/AnswerDeck.svelte';
 import CommandPill from '../windows/CommandPill.svelte';
 import Onboarding from '../windows/Onboarding.svelte';
 import SettingsDrawer from '../windows/SettingsDrawer.svelte';
@@ -179,6 +180,158 @@ describe('Onboarding Step 2 API key setup', () => {
     flushSync();
 
     expect(onSaveKey).toHaveBeenCalledWith('gemini', 'AIza-demo-test-key');
+
+    unmount(instance);
+    target.remove();
+  });
+});
+
+describe('AnswerDeck auto-type Play/Pause/End & Pill settings click', () => {
+  it('renders Pause/Play/End buttons during auto-type and dispatches callbacks', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onPauseAutoType = vi.fn();
+    const onStopAutoType = vi.fn();
+    const instance = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        entries: [
+          {
+            id: '1',
+            prompt: 'solve',
+            source: 'screen',
+            skillId: 'dsa',
+            content: '```cpp\nint x = 1;\n```',
+            streaming: false,
+            createdAt: Date.now(),
+          },
+        ],
+        activeIndex: 0,
+        liveTranscript: null,
+        typerStatus: { state: 'typing', typedChars: 4, totalChars: 10 },
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onPauseAutoType,
+        onResumeAutoType: vi.fn(),
+        onStopAutoType,
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    expect(target.textContent).toContain('4/10');
+    const pauseBtn = target.querySelector('button[title="Pause auto-typing"]') as HTMLButtonElement;
+    const stopBtn = target.querySelector('button[title="End auto-typing (Esc)"]') as HTMLButtonElement;
+    expect(pauseBtn).not.toBeNull();
+    expect(stopBtn).not.toBeNull();
+    pauseBtn.click();
+    stopBtn.click();
+    expect(onPauseAutoType).toHaveBeenCalledTimes(1);
+    expect(onStopAutoType).toHaveBeenCalledTimes(1);
+
+    unmount(instance);
+    target.remove();
+
+    // Verify Play (Resume) button when paused
+    const pausedTarget = document.createElement('div');
+    document.body.appendChild(pausedTarget);
+    const onResumeAutoType = vi.fn();
+    const pausedInstance = mount(AnswerDeck, {
+      target: pausedTarget,
+      props: {
+        settings: structuredClone(defaultSettings),
+        entries: [],
+        activeIndex: 0,
+        liveTranscript: null,
+        typerStatus: { state: 'paused', typedChars: 4, totalChars: 10 },
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onPauseAutoType: vi.fn(),
+        onResumeAutoType,
+        onStopAutoType: vi.fn(),
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    expect(pausedTarget.textContent).toContain('Paused');
+    const playBtn = pausedTarget.querySelector('button[title="Resume auto-typing (Play)"]') as HTMLButtonElement;
+    expect(playBtn).not.toBeNull();
+    playBtn.click();
+    expect(onResumeAutoType).toHaveBeenCalledTimes(1);
+
+    unmount(pausedInstance);
+    pausedTarget.remove();
+  });
+
+  it('triggers Settings and Snip buttons cleanly and collapses open menus', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onOpenSettings = vi.fn();
+    const onSnip = vi.fn();
+    const onPopoverStateChange = vi.fn();
+    const instance = mount(CommandPill, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        listening: false,
+        answerOpen: false,
+        collapsePopoversTick: 0,
+        onSnap: vi.fn(),
+        onSnip,
+        onToggleMic: vi.fn(),
+        onCycleAudioMode: vi.fn(),
+        onSelectSkill: vi.fn(),
+        onSelectLanguage: vi.fn(),
+        onToggleAnswer: vi.fn(),
+        onToggleClickThrough: vi.fn(),
+        onOpenSettings,
+        onHideAll: vi.fn(),
+        onPopoverStateChange,
+      },
+    });
+    flushSync();
+
+    const skillBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('DSA')
+    ) as HTMLButtonElement;
+    skillBtn.click();
+    flushSync();
+    expect(target.querySelector('[role="listbox"]')).not.toBeNull();
+
+    const settingsBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.title.includes('Settings & API Keys')
+    ) as HTMLButtonElement;
+    settingsBtn.click();
+    flushSync();
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(target.querySelector('[role="listbox"]')).toBeNull();
+
+    const snipBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.title.includes('Select region snip')
+    ) as HTMLButtonElement;
+    snipBtn.click();
+    flushSync();
+    expect(onSnip).toHaveBeenCalledTimes(1);
 
     unmount(instance);
     target.remove();
