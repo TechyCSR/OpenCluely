@@ -1,0 +1,54 @@
+name: Release Windows V2
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install user-space libclang & Ninja
+        shell: pwsh
+        run: |
+          pip install libclang ninja
+          $llvm = python -c "import clang, os; print(os.path.join(os.path.dirname(clang.__file__), 'native'))"
+          echo "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
+          echo "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install frontend dependencies & run tests
+        run: |
+          npm ci
+          npm run check
+          npm test
+
+      - name: Build Tauri NSIS Setup Installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: set TAURI_SIGNING_PRIVATE_KEY / Windows Authenticode cert secrets when available.
+        with:
+          args: --bundles nsis
+          tagName: ${{ github.ref_name }}
+          releaseName: '@OpenCluely ${{ github.ref_name }} (Windows x64)'
+          releaseBody: 'Automated Windows x64 standalone NSIS installer build for @OpenCluely V2.'
+          releaseDraft: true
+          prerelease: true

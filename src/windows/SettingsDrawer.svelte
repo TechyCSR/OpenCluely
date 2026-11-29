@@ -99,7 +99,7 @@
     onQuit,
   }: Props = $props();
 
-  let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth' | 'logs'>('models');
+  let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth' | 'logs' | 'about'>('models');
   let logFilter = $state<'ALL' | 'ERROR' | 'WARN' | 'INFO'>('ALL');
   let openInfoKey = $state<string | null>(null);
   let resetBanner = $state<string | null>(null);
@@ -291,6 +291,7 @@
         { id: 'skills', label: 'Skills & Profile', icon: Keyboard },
         { id: 'stealth', label: 'Stealth & Keys', icon: ShieldCheck },
         { id: 'logs', label: 'Guide & Logs', icon: BookOpen },
+        { id: 'about', label: 'About', icon: Sparkles },
       ] as tab (tab.id)}
         {@const Icon = tab.icon}
         <button
@@ -1081,7 +1082,7 @@
             </div>
           </div>
         </div>
-      {:else}
+      {:else if activeTab === 'logs'}
         <div class="space-y-3">
           <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2">
             <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
@@ -1188,6 +1189,112 @@
                 {/each}
               {/if}
             </div>
+          </div>
+        </div>
+      {:else}
+        <div class="space-y-3.5">
+          <!-- @OpenCluely V2 App Card -->
+          <div class="rounded-2xl border border-emerald-400/20 bg-gradient-to-br from-emerald-500/12 via-white/[0.02] to-cyan-500/10 p-4 space-y-3">
+            <div class="flex items-start justify-between gap-3 flex-wrap">
+              <div class="flex items-center gap-3">
+                <div class="h-10 w-10 rounded-xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center shrink-0">
+                  <Sparkles class="w-5 h-5 text-emerald-300" />
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-sm font-semibold text-white">@OpenCluely V2</h2>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
+                      Windows x64
+                    </span>
+                  </div>
+                  <p class="text-[11px] text-slate-300 mt-0.5">
+                    100% private, screen-share invisible desktop AI copilot with zero telemetry or cloud accounts.
+                  </p>
+                </div>
+              </div>
+
+              {#if githubStats}
+                <button
+                  type="button"
+                  onclick={() => onOpenUrl?.(githubStats.repoUrl)}
+                  class="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/35 hover:bg-black/55 px-3 py-1 text-[10px] font-mono text-slate-200 cursor-pointer"
+                >
+                  <span class="inline-flex items-center gap-1 text-amber-300">
+                    <Star class="w-3 h-3 fill-amber-300" />
+                    {githubStats.stars.toLocaleString()} stars
+                  </span>
+                  <span class="text-slate-600">·</span>
+                  <span class="inline-flex items-center gap-1 text-emerald-300">
+                    <Download class="w-3 h-3" />
+                    {githubStats.downloads.toLocaleString()} downloads
+                  </span>
+                </button>
+              {/if}
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+              <div class="rounded-lg border border-white/10 bg-black/25 px-3 py-2">
+                <span class="font-medium text-white">Invisible Overlay:</span> Hidden from Zoom, Meet, Teams, Discord & OBS without stealing window focus.
+              </div>
+              <div class="rounded-lg border border-white/10 bg-black/25 px-3 py-2">
+                <span class="font-medium text-white">Offline Voice & Screen:</span> Local Whisper audio + fast Windows OCR + Code Sidebar & Play/Pause typing.
+              </div>
+            </div>
+          </div>
+
+          <!-- Author Card (@TechyCSR) -->
+          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div class="text-[10px] font-mono uppercase tracking-wider text-emerald-300">Author & Maintainer</div>
+                <div class="text-sm font-semibold text-white mt-0.5">@TechyCSR</div>
+              </div>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-slate-300">Open Source Creator</span>
+            </div>
+            <p class="text-[11px] text-slate-300 leading-relaxed">
+              Built & maintained by <strong class="text-white">@TechyCSR</strong> — focused on fast, private, local-first desktop AI tools built in Rust, Tauri, and Svelte.
+            </p>
+            <div class="flex items-center gap-2 flex-wrap pt-0.5">
+              <button
+                type="button"
+                onclick={() => onOpenUrl?.('https://techycsr.dev')}
+                class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 px-3 py-1.5 text-[11px] font-medium text-emerald-100 cursor-pointer"
+              >
+                Website · techycsr.dev
+              </button>
+              <button
+                type="button"
+                onclick={() => onOpenUrl?.('https://github.com/TechyCSR')}
+                class="rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-[11px] font-medium text-slate-100 cursor-pointer"
+              >
+                GitHub · @TechyCSR
+              </button>
+              <button
+                type="button"
+                onclick={() => onOpenUrl?.('https://github.com/TechyCSR/OpenCluely')}
+                class="rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-[11px] font-medium text-slate-100 cursor-pointer"
+              >
+                OpenCluely Repo
+              </button>
+              <button
+                type="button"
+                onclick={() => onOpenUrl?.('https://x.com/OpenCluely')}
+                class="rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-[11px] font-medium text-slate-100 cursor-pointer"
+              >
+                X · @OpenCluely
+              </button>
+            </div>
+          </div>
+
+          <!-- Windows Compatibility Notes -->
+          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1.5 text-[11px] text-slate-400">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">Windows Notes</div>
+            <p>
+              <strong class="text-slate-200">Administrator Windows:</strong> Windows blocks standard apps from auto-typing into apps running as Administrator. If blocked, OpenCluely copies your snippet to clipboard automatically so you can press <kbd class="font-mono text-slate-200">Ctrl+V</kbd>.
+            </p>
+            <p>
+              <strong class="text-slate-200">SmartScreen on Direct Downloads:</strong> Unsigned public builds show <em>More info → Run anyway</em> on first install until signed with an Authenticode certificate.
+            </p>
           </div>
         </div>
       {/if}

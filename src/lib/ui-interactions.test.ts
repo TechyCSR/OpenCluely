@@ -610,6 +610,20 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     onboardingBtn.click();
     expect(onRestartOnboarding).toHaveBeenCalledTimes(1);
 
+    const aboutTab = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.trim() === 'About'
+    ) as HTMLButtonElement;
+    aboutTab.click();
+    flushSync();
+    expect(target.textContent).toContain('@OpenCluely V2');
+    expect(target.textContent).toContain('Author & Maintainer');
+    expect(target.textContent).toContain('Website · techycsr.dev');
+    const websiteBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Website · techycsr.dev')
+    ) as HTMLButtonElement;
+    websiteBtn.click();
+    expect(onOpenUrl).toHaveBeenCalledWith('https://techycsr.dev');
+
     const xBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('@OpenCluely')
     ) as HTMLButtonElement;
