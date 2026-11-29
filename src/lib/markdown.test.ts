@@ -27,4 +27,20 @@ describe('renderAssistantMarkdown', () => {
     expect(res.html).not.toContain('href="javascript:');
     expect(res.html).toContain('href="https://opencluely.dev"');
   });
+
+  it('strips fenced code blocks from prose html when moved to the Code Sidebar', () => {
+    const md = [
+      'Here is the explanation.',
+      '',
+      '```python',
+      'def solve(x):',
+      '    return x * 2',
+      '```',
+    ].join('\n');
+    const res = renderAssistantMarkdown(md, { stripCodeBlocksToSidebar: true });
+    expect(res.codeBlocks).toEqual([{ language: 'python', code: 'def solve(x):\n    return x * 2' }]);
+    expect(res.html).toContain('Here is the explanation.');
+    expect(res.html).not.toContain('def solve');
+    expect(res.html).not.toContain('<pre');
+  });
 });

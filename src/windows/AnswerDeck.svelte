@@ -1,6 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
+    ChevronLeft,
+    ChevronRight,
     Clipboard,
     Code2,
     CornerDownLeft,
@@ -13,19 +15,22 @@
     PanelRightOpen,
     Pause,
     Play,
-    RotateCcw,
+    Plus,
     Settings,
     Sparkles,
     Square,
+    Trash2,
     X,
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { renderAssistantMarkdown } from '../lib/markdown';
   import { stripReasoningTags } from '../lib/sanitizer';
-  import type { AnswerEntry, AppSettings, TranscriptLine, TyperStatusPayload } from '../lib/types';
+  import type { AnswerEntry, AppSettings, ChatSession, TranscriptLine, TyperStatusPayload } from '../lib/types';
 
   interface Props {
     settings: AppSettings;
+    sessions?: ChatSession[];
+    activeSessionId?: string;
     entries: AnswerEntry[];
     activeIndex: number;
     liveTranscript: TranscriptLine | null;
@@ -33,6 +38,9 @@
     typerStatus?: TyperStatusPayload;
     fileDragActive?: boolean;
     dropFeedback?: string | null;
+    onSelectSession?: (sessionId: string) => void;
+    onCreateSession?: () => void;
+    onDeleteSession?: (sessionId: string) => void;
     onChangeIndex: (index: number) => void;
     onSubmitFollowUp: (prompt: string) => void;
     onSolveTranscript: (text: string) => void;
@@ -51,6 +59,8 @@
 
   let {
     settings,
+    sessions = [],
+    activeSessionId = '',
     entries,
     activeIndex,
     liveTranscript,
@@ -58,6 +68,9 @@
     typerStatus = { state: 'idle', typedChars: 0, totalChars: 0 },
     fileDragActive = false,
     dropFeedback = null,
+    onSelectSession,
+    onCreateSession,
+    onDeleteSession,
     onChangeIndex,
     onSubmitFollowUp,
     onSolveTranscript,
@@ -83,6 +96,17 @@
   let lastDictatedId = '';
   let lastSnippetCount = 0;
 
+  const effectiveSessions = $derived(
+    sessions.length > 0
+      ? sessions
+      : [{ id: activeSessionId || 'default-chat', title: 'Chat 1', createdAt: 0, updatedAt: 0, entries }]
+  );
+  const activeSessionIndex = $derived.by(() => {
+    const idx = effectiveSessions.findIndex((s) => s.id === activeSessionId);
+    return idx >= 0 ? idx : Math.max(0, effectiveSessions.length - 1);
+  });
+  const activeChat = $derived(effectiveSessions[activeSessionIndex] ?? effectiveSessions[0]);
+
   const latestEntry = $derived(entries[activeIndex] ?? entries[entries.length - 1] ?? null);
   const renderedEntries = $derived(
     entries.map((entry) => {
@@ -90,7 +114,9 @@
       return {
         entry,
         cleanedText,
-        rendered: renderAssistantMarkdown(cleanedText),
+        rendered: renderAssistantMarkdown(cleanedText, {
+          stripCodeBlocksToSidebar: showCodeSidebar,
+        }),
       };
     })
   );
@@ -245,20 +271,52 @@
       onmousedown={handleDragRegionMouseDown}
       class="h-9 px-3 border-b border-white/10 bg-white/[0.03] flex items-center justify-between gap-2 shrink-0 select-none cursor-grab active:cursor-grabbing"
     >
-      <div class="flex items-center gap-2 min-w-0 pointer-events-none">
+      <div class="flex items-center gap-2 min-w-0">
         <GripHorizontal class="w-3.5 h-3.5 text-slate-500 shrink-0 pointer-events-none" />
         <Sparkles class="w-3.5 h-3.5 text-emerald-400 shrink-0 pointer-events-none" />
-        <span class="text-[11px] font-medium truncate text-slate-200">
+
+        <div class="flex items-center gap-0.5 rounded-md border border-white/10 bg-black/30 px-1 py-0.5 shrink-0">
+          <button
+            type="button"
+            disabled={activeSessionIndex <= 0}
+            onclick={() => {
+              const prev = effectiveSessions[activeSessionIndex - 1];
+              if (prev) onSelectSession?.(prev.id);
+            }}
+            class="rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-25 cursor-pointer"
+            title="Previous saved chat"
+          >
+            <ChevronLeft class="w-3 h-3" />
+          </button>
+          <span
+            class="px-1.5 text-[10px] font-mono text-slate-200 max-w-[115px] truncate"
+            title={`${activeChat?.title ?? 'Chat'} (${activeSessionIndex + 1} of ${effectiveSessions.length})`}
+          >
+            {activeSessionIndex + 1}/{effectiveSessions.length} · {activeChat?.title ?? 'Chat'}
+          </span>
+          <button
+            type="button"
+            disabled={activeSessionIndex >= effectiveSessions.length - 1}
+            onclick={() => {
+              const next = effectiveSessions[activeSessionIndex + 1];
+              if (next) onSelectSession?.(next.id);
+            }}
+            class="rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-25 cursor-pointer"
+            title="Next saved chat"
+          >
+            <ChevronRight class="w-3 h-3" />
+          </button>
+        </div>
+
+        <span class="text-[11px] font-medium truncate text-slate-400 pointer-events-none hidden sm:inline">
           {#if latestEntry}
             {latestEntry.model ?? latestEntry.provider ?? 'Working...'}
             {#if latestEntry.latencyMs}
-              <span class="text-slate-400 font-mono"> · {latestEntry.latencyMs}ms</span>
+              <span class="font-mono"> · {latestEntry.latencyMs}ms</span>
             {/if}
             {#if latestEntry.ocrElapsedMs}
-              <span class="text-emerald-300/80 font-mono"> · Fast Read {latestEntry.ocrElapsedMs}ms</span>
+              <span class="text-emerald-300/80 font-mono"> · {latestEntry.ocrElapsedMs}ms read</span>
             {/if}
-          {:else}
-            OpenCluely Session
           {/if}
         </span>
       </div>
@@ -345,14 +403,35 @@
           onclick={() => {
             onChangeIndex(0);
             selectedSnippetIndex = 0;
-            onClearHistory();
+            if (onCreateSession) {
+              onCreateSession();
+            } else {
+              onClearHistory();
+            }
           }}
-          disabled={entries.length === 0}
-          class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
-          title="Start a fresh session (clears prior screen/voice/chat memory)"
+          class="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 transition-colors cursor-pointer"
+          title="Start a new saved chat (previous chats remain accessible via < >)"
         >
-          <RotateCcw class="w-3 h-3" />
-          <span class="hidden sm:inline">New Session</span>
+          <Plus class="w-3 h-3" />
+          <span class="hidden sm:inline">New Chat</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={effectiveSessions.length <= 1 && entries.length === 0}
+          onclick={() => {
+            onChangeIndex(0);
+            selectedSnippetIndex = 0;
+            if (onDeleteSession && activeChat) {
+              onDeleteSession(activeChat.id);
+            } else {
+              onClearHistory();
+            }
+          }}
+          class="rounded-md p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-200 disabled:opacity-25 transition-colors cursor-pointer"
+          title="Delete active chat"
+        >
+          <Trash2 class="w-3.5 h-3.5" />
         </button>
 
         <button
@@ -410,9 +489,9 @@
       >
         {#if renderedEntries.length === 0}
           <div class="h-full flex flex-col items-center justify-center text-center gap-2 text-slate-400">
-            <p class="text-xs font-medium text-slate-300">Single-Session Context Ready</p>
-            <p class="text-[11px] max-w-xs text-slate-400">
-              Every <span class="font-mono text-slate-200">Snap</span>, <span class="font-mono text-slate-200">Snip</span>, <span class="font-mono text-slate-200">Voice</span> turn, and <span class="font-mono text-slate-200">Chat</span> question stays in one shared conversation until you click <strong class="text-slate-200">New Session</strong>.
+            <p class="text-xs font-medium text-slate-300">{activeChat?.title ?? 'Chat'} Ready</p>
+            <p class="text-[11px] max-w-sm text-slate-400 leading-relaxed">
+              Saved chats stay stored until you delete them. Switch chats anytime with <span class="font-mono text-slate-200">&lt; &gt;</span> — whatever chat is open receives your Screen, Snip, Voice, Drop, and Follow-up questions.
             </p>
           </div>
         {:else}
@@ -449,9 +528,29 @@
                   <span>Analyzing context & generating answer...</span>
                 </div>
               {:else}
-                <div class="prose-hud space-y-2.5">
-                  {@html item.rendered.html}
-                </div>
+                {#if item.rendered.html.trim()}
+                  <div class="prose-hud space-y-2.5">
+                    {@html item.rendered.html}
+                  </div>
+                {/if}
+
+                {#if showCodeSidebar && item.rendered.codeBlocks.length > 0}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      const firstForTurn = allCodeSnippets.find((s) => s.key === `${item.entry.id}-0`);
+                      if (firstForTurn) selectedSnippetIndex = firstForTurn.index;
+                    }}
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/25 bg-emerald-500/[0.08] hover:bg-emerald-500/15 px-2.5 py-1 text-[11px] text-emerald-200 transition-colors cursor-pointer"
+                  >
+                    <Code2 class="w-3.5 h-3.5" />
+                    <span>
+                      {item.rendered.codeBlocks.length === 1
+                        ? `${item.rendered.codeBlocks[0].language} snippet shown in Code Sidebar →`
+                        : `${item.rendered.codeBlocks.length} code snippets shown in Code Sidebar →`}
+                    </span>
+                  </button>
+                {/if}
 
                 {#if item.entry.streaming}
                   <div class="mt-1 inline-flex items-center gap-1.5 text-[11px] text-emerald-300 font-mono">
