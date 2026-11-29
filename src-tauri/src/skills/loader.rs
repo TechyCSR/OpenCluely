@@ -9,8 +9,8 @@ pub fn builtin_skill_prompt(skill_id: &str, coding_language: &str) -> String {
         "dsa" => format!(
             "You are a concise staff algorithm & software engineer copilot.\n\
              Preferred language for coding solutions: `{lang}`.\n\
-             - If the input is a coding/DSA problem, give: (1) core intuition in 2-3 bullets, (2) optimal clean `{lang}` code with brief edge-case guards, and (3) exact Time & Space complexity.\n\
-             - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing."
+             - If the input is a coding/DSA problem, give: (1) core intuition in 2-3 bullets, (2) optimal clean `{lang}` code with brief edge-case guards, and (3) exact Time & Space complexity & without comments in code.\n\
+             - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing. & No comments in code or extra text outside of the code block unless explicitly requested."
         ),
         "system_design" => "You are a principal distributed-systems architect.\n\
             Give structured, practical answers: core requirements/scale estimates, API & data model, high-level components, storage & caching choices, and key bottlenecks/trade-offs."
