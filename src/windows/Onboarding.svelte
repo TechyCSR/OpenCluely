@@ -2,26 +2,30 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import {
     ArrowRight,
+    AudioLines,
     Check,
     CheckCircle2,
-    Code2,
     Cpu,
+    Download,
+    ExternalLink,
     EyeOff,
     GripHorizontal,
+    Keyboard,
     KeyRound,
     Mic,
-    Monitor,
     Shield,
     Sparkles,
+    Star,
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { clonePlain } from '../lib/clone';
-  import type { AppSettings, LlmProviderId, StealthStatus } from '../lib/types';
+  import type { AppSettings, GitHubRepoStats, LlmProviderId, StealthStatus } from '../lib/types';
 
   interface Props {
     settings: AppSettings;
     stealth: StealthStatus;
     apiKeysConfigured?: Record<string, boolean>;
+    githubStats?: GitHubRepoStats | null;
     resetTick?: number;
     skipLoader?: boolean;
     onSaveKey?: (provider: string, key: string) => void;
@@ -34,6 +38,7 @@
     settings,
     stealth,
     apiKeysConfigured = {},
+    githubStats = null,
     resetTick = 0,
     skipLoader = false,
     onSaveKey,
@@ -219,6 +224,24 @@
               Loading @OpenCluely · {loadProgress}%
             </div>
           </div>
+
+          {#if githubStats}
+            <button
+              type="button"
+              onclick={() => onOpenUrl?.(githubStats.repoUrl)}
+              class="inline-flex items-center gap-3 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1 text-[10px] font-mono text-slate-300 transition-colors cursor-pointer"
+            >
+              <span class="inline-flex items-center gap-1 text-amber-300">
+                <Star class="w-3 h-3 fill-amber-300" />
+                {githubStats.stars.toLocaleString()} stars
+              </span>
+              <span class="text-slate-600">·</span>
+              <span class="inline-flex items-center gap-1 text-emerald-300">
+                <Download class="w-3 h-3" />
+                {githubStats.downloads.toLocaleString()} downloads
+              </span>
+            </button>
+          {/if}
         </div>
 
         <div class="flex items-center justify-center gap-4 text-[10px] text-slate-500">
@@ -285,33 +308,56 @@
           </div>
 
           {#if step === 1}
-            <div class="space-y-4">
+            <div class="space-y-3.5">
               <div class="rounded-2xl border border-emerald-400/20 bg-gradient-to-br from-emerald-500/12 via-white/[0.02] to-cyan-500/10 p-4 space-y-2.5">
-                <div class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-medium text-emerald-200">
-                  <Shield class="w-3 h-3" />
-                  <span>Invisible on Screen Share</span>
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-medium text-emerald-200">
+                    <Shield class="w-3 h-3" />
+                    <span>Invisible on Screen Share</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onclick={() => onOpenUrl?.(githubStats?.repoUrl ?? 'https://github.com/TechyCSR/OpenCluely')}
+                    class="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/35 hover:bg-black/55 px-2.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer"
+                    title="Open TechyCSR/OpenCluely on GitHub"
+                  >
+                    <span class="inline-flex items-center gap-1 text-amber-300">
+                      <Star class="w-3 h-3 fill-amber-300" />
+                      {githubStats ? githubStats.stars.toLocaleString() : 'GitHub'}
+                    </span>
+                    {#if githubStats}
+                      <span class="text-slate-600">·</span>
+                      <span class="inline-flex items-center gap-1 text-emerald-300">
+                        <Download class="w-3 h-3" />
+                        {githubStats.downloads.toLocaleString()}
+                      </span>
+                    {/if}
+                    <ExternalLink class="w-2.5 h-2.5 text-slate-400" />
+                  </button>
                 </div>
-                <h1 class="text-lg font-semibold text-white">Your Private, Always-Ready Desktop Copilot</h1>
+
+                <h1 class="text-lg font-semibold text-white">Undetectable AI Copilot Built for Live Screens</h1>
                 <p class="text-xs text-slate-300 leading-relaxed">
-                  Zero accounts, zero cloud telemetry. OpenCluely stays completely hidden from Zoom, Teams, Meet, Discord & OBS and never steals keyboard focus from your active app.
+                  Zero accounts, zero telemetry. OpenCluely hides from Zoom, Teams, Meet, Discord & OBS, hears audio invisibly offline, and types clean code without touching your clipboard.
                 </p>
               </div>
 
               <div class="grid grid-cols-3 gap-2.5">
-                <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-1.5">
-                  <Monitor class="w-4 h-4 text-emerald-300" />
-                  <div class="text-[11px] font-semibold text-slate-100">Screen & Snip</div>
-                  <div class="text-[10px] text-slate-400 leading-snug">Solve full screen or drag a custom region in 1 click.</div>
+                <div class="rounded-xl border border-cyan-400/20 bg-cyan-500/[0.05] p-3 space-y-1.5">
+                  <AudioLines class="w-4 h-4 text-cyan-300" />
+                  <div class="text-[11px] font-semibold text-slate-100">Invisible Audio Input</div>
+                  <div class="text-[10px] text-slate-400 leading-snug">Silent mic + speaker loopback capture offline via Whisper — zero cloud keys.</div>
                 </div>
-                <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-1.5">
-                  <Code2 class="w-4 h-4 text-cyan-300" />
-                  <div class="text-[11px] font-semibold text-slate-100">Code Sidebar</div>
-                  <div class="text-[10px] text-slate-400 leading-snug">Clean, comment-free snippets with Play/Pause auto-typing.</div>
+                <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.05] p-3 space-y-1.5">
+                  <EyeOff class="w-4 h-4 text-emerald-300" />
+                  <div class="text-[11px] font-semibold text-slate-100">Stealth Screen & Focus</div>
+                  <div class="text-[10px] text-slate-400 leading-snug">Hidden on recordings; clicking controls never triggers browser tab-switch alerts.</div>
                 </div>
-                <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-1.5">
-                  <EyeOff class="w-4 h-4 text-violet-300" />
-                  <div class="text-[11px] font-semibold text-slate-100">Multi-Chat Memory</div>
-                  <div class="text-[10px] text-slate-400 leading-snug">Switch saved chats anytime using &lt; &gt; arrows.</div>
+                <div class="rounded-xl border border-violet-400/20 bg-violet-500/[0.05] p-3 space-y-1.5">
+                  <Keyboard class="w-4 h-4 text-violet-300" />
+                  <div class="text-[11px] font-semibold text-slate-100">Snip & Code Auto-Type</div>
+                  <div class="text-[10px] text-slate-400 leading-snug">Instant screen/area OCR, clean Code Sidebar & Play/Pause humanized typing.</div>
                 </div>
               </div>
 

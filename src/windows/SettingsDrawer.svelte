@@ -16,6 +16,7 @@
     RotateCcw,
     ShieldCheck,
     Sparkles,
+    Star,
     Trash2,
     X,
   } from 'lucide-svelte';
@@ -31,6 +32,7 @@
   import type {
     AppSettings,
     CandidateProfile,
+    GitHubRepoStats,
     LlmProviderId,
     LogEntry,
     ModelDownloadProgress,
@@ -46,6 +48,7 @@
     whisperModels: WhisperModelSpec[];
     downloadProgress: ModelDownloadProgress | null;
     profile: CandidateProfile;
+    githubStats?: GitHubRepoStats | null;
     logs?: LogEntry[];
     fileDragActive?: boolean;
     dropFeedback?: string | null;
@@ -74,6 +77,7 @@
     whisperModels,
     downloadProgress,
     profile,
+    githubStats = null,
     logs = [],
     fileDragActive = false,
     dropFeedback = null,
@@ -214,28 +218,26 @@
       onmousedown={handleDragRegionMouseDown}
       class="px-4 py-3 border-b border-white/10 bg-white/[0.03] flex items-center justify-between select-none cursor-grab active:cursor-grabbing shrink-0"
     >
-      <div class="flex items-center gap-2.5 pointer-events-none">
-        <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
-        <h1 class="text-xs font-semibold tracking-wide uppercase text-slate-200">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="h-2.5 w-2.5 rounded-full bg-emerald-400 shrink-0 pointer-events-none"></span>
+        <h1 class="text-xs font-semibold tracking-wide uppercase text-slate-200 pointer-events-none shrink-0">
           Preferences
         </h1>
-        <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
+        <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300 pointer-events-none shrink-0">
           {stealth.captureExcluded ? 'Invisible on Share' : 'Visible on Share'}
         </span>
+        <button
+          type="button"
+          onclick={() => onOpenUrl?.(githubStats?.repoUrl ?? 'https://github.com/TechyCSR/OpenCluely')}
+          class="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-0.5 text-[10px] font-mono text-amber-200 transition-colors cursor-pointer shrink-0"
+          title="Star TechyCSR/OpenCluely on GitHub"
+        >
+          <Star class="w-3 h-3 text-amber-300 fill-amber-300" />
+          <span>{githubStats ? githubStats.stars.toLocaleString() : 'GitHub'}</span>
+        </button>
       </div>
 
       <div class="flex items-center gap-1.5">
-        {#if onRestartOnboarding}
-          <button
-            type="button"
-            onclick={() => onRestartOnboarding?.()}
-            class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 px-2 py-1 text-[10px] font-medium text-emerald-200 transition-colors cursor-pointer"
-            title="Start from the Onboarding setup screen"
-          >
-            <Sparkles class="w-3 h-3" />
-            <span>Onboarding</span>
-          </button>
-        {/if}
         {#if onResetDefaults}
           <button
             type="button"

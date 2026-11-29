@@ -144,6 +144,7 @@ describe('Onboarding Step 2 API key setup', () => {
     document.body.appendChild(target);
 
     const onSaveKey = vi.fn();
+    const onOpenUrl = vi.fn();
     const instance = mount(Onboarding, {
       target,
       props: {
@@ -155,7 +156,14 @@ describe('Onboarding Step 2 API key setup', () => {
           summary: 'ok',
         },
         apiKeysConfigured: {},
+        githubStats: {
+          stars: 1229,
+          downloads: 10626,
+          forks: 289,
+          repoUrl: 'https://github.com/TechyCSR/OpenCluely',
+        },
         onSaveKey,
+        onOpenUrl,
         onFinish: vi.fn(),
       },
     });
@@ -163,12 +171,23 @@ describe('Onboarding Step 2 API key setup', () => {
 
     expect(target.textContent).toContain('@OpenCluely');
     expect(target.textContent).toContain('Initializing Invisible Copilot');
+    expect(target.textContent).toContain('1,229 stars');
+    expect(target.textContent).toContain('10,626 downloads');
     const skipBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Skip')
     ) as HTMLButtonElement;
     skipBtn.click();
     flushSync();
     expect(target.textContent).toContain('Invisible on Screen Share');
+    expect(target.textContent).toContain('Invisible Audio Input');
+    expect(target.textContent).toContain('Stealth Screen & Focus');
+    expect(target.textContent).toContain('Snip & Code Auto-Type');
+
+    const repoBadge = target.querySelector('button[title="Open TechyCSR/OpenCluely on GitHub"]') as HTMLButtonElement;
+    expect(repoBadge.textContent).toContain('1,229');
+    expect(repoBadge.textContent).toContain('10,626');
+    repoBadge.click();
+    expect(onOpenUrl).toHaveBeenCalledWith('https://github.com/TechyCSR/OpenCluely');
 
     const continueBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Continue')
@@ -510,6 +529,12 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
           error: null,
         },
         profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        githubStats: {
+          stars: 1229,
+          downloads: 10626,
+          forks: 289,
+          repoUrl: 'https://github.com/TechyCSR/OpenCluely',
+        },
         logs: [
           { id: 1, timestampMs: 1700000000000, level: 'ERROR', source: 'ai::router', message: 'test err' },
         ],
@@ -532,15 +557,17 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     });
     flushSync();
 
+    expect(target.querySelector('button[title="Start from the Onboarding setup screen"]')).toBeNull();
+    const starsBtn = target.querySelector('button[title="Star TechyCSR/OpenCluely on GitHub"]') as HTMLButtonElement;
+    expect(starsBtn.textContent).toContain('1,229');
+    starsBtn.click();
+    expect(onOpenUrl).toHaveBeenCalledWith('https://github.com/TechyCSR/OpenCluely');
+
     const resetBtn = target.querySelector('button[title="Reset all settings to default values"]') as HTMLButtonElement;
     resetBtn.click();
     flushSync();
     expect(onResetDefaults).toHaveBeenCalledTimes(1);
     expect(target.textContent).toContain('All settings restored to factory defaults');
-
-    const onboardingBtn = target.querySelector('button[title="Start from the Onboarding setup screen"]') as HTMLButtonElement;
-    onboardingBtn.click();
-    expect(onRestartOnboarding).toHaveBeenCalledTimes(1);
 
     const voiceTab = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Audio & Whisper')
@@ -575,6 +602,12 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     expect(target.textContent).toContain('test err');
     expect(target.textContent).toContain('@TechyCSR');
     expect(target.textContent).toContain('@OpenCluely');
+
+    const onboardingBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Start from Onboarding')
+    ) as HTMLButtonElement;
+    onboardingBtn.click();
+    expect(onRestartOnboarding).toHaveBeenCalledTimes(1);
 
     const xBtn = Array.from(target.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('@OpenCluely')
