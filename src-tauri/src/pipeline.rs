@@ -24,7 +24,7 @@ use crate::platform::windows::{
     ocr::WindowsOcrEngine,
 };
 
-const MAX_HISTORY_MESSAGES: usize = 12;
+const MAX_HISTORY_MESSAGES: usize = 30;
 const MAX_DROPPED_TEXT_BYTES: u64 = 512 * 1024;
 const MAX_DROPPED_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -210,38 +210,42 @@ impl PipelineRuntime {
                         match detector.push_frame(chunk.source, &frame, prob) {
                             TurnAction::None => {}
                             TurnAction::EmitPartial { source, samples } => {
-                                if let Ok(text) =
-                                    transcribe_turn(&whisper, &http, &settings, samples).await
-                                    && !text.is_empty()
-                                {
-                                    let _ = app.emit(
-                                        "hud:transcript-line",
-                                        TranscriptEventPayload {
-                                            id: format!("live-{turn_counter}"),
-                                            speaker: speaker_label(source),
-                                            text,
-                                            is_final: false,
-                                            timestamp: now_ms(),
-                                        },
-                                    );
+                                match transcribe_turn(&whisper, &http, &settings, samples).await {
+                                    Ok(text) if !text.is_empty() => {
+                                        let _ = app.emit(
+                                            "hud:transcript-line",
+                                            TranscriptEventPayload {
+                                                id: format!("live-{turn_counter}"),
+                                                speaker: speaker_label(source),
+                                                text,
+                                                is_final: false,
+                                                timestamp: now_ms(),
+                                            },
+                                        );
+                                    }
+                                    Err(err) => {
+                                        warn!(error = %err, "partial transcription warning")
+                                    }
+                                    _ => {}
                                 }
                             }
                             TurnAction::FinalizeTurn { source, samples } => {
                                 turn_counter += 1;
-                                if let Ok(text) =
-                                    transcribe_turn(&whisper, &http, &settings, samples).await
-                                    && !text.is_empty()
-                                {
-                                    let _ = app.emit(
-                                        "hud:transcript-line",
-                                        TranscriptEventPayload {
-                                            id: format!("turn-{turn_counter}"),
-                                            speaker: speaker_label(source),
-                                            text,
-                                            is_final: true,
-                                            timestamp: now_ms(),
-                                        },
-                                    );
+                                match transcribe_turn(&whisper, &http, &settings, samples).await {
+                                    Ok(text) if !text.is_empty() => {
+                                        let _ = app.emit(
+                                            "hud:transcript-line",
+                                            TranscriptEventPayload {
+                                                id: format!("turn-{turn_counter}"),
+                                                speaker: speaker_label(source),
+                                                text,
+                                                is_final: true,
+                                                timestamp: now_ms(),
+                                            },
+                                        );
+                                    }
+                                    Err(err) => warn!(error = %err, "final transcription failed"),
+                                    _ => {}
                                 }
                             }
                         }
