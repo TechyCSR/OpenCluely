@@ -1158,11 +1158,13 @@ async fn auto_type_text(
 
     #[cfg(target_os = "windows")]
     {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
         let typer = state.typer.clone();
         let app_handle = app.clone();
+        let text_for_fallback = text.clone();
         // Dispatch after short delay so cursor stays cleanly in foreground editor.
         tokio::time::sleep(std::time::Duration::from_millis(220)).await;
-        tokio::task::spawn_blocking(move || {
+        let res = tokio::task::spawn_blocking(move || {
             let mut last_state = "";
             let mut last_emit_chars = 0usize;
             typer.type_text_with_progress(
@@ -1192,7 +1194,19 @@ async fn auto_type_text(
             )
         })
         .await
-        .map_err(|e| format!("typer task error: {e}"))?
+        .map_err(|e| format!("typer task error: {e}"))?;
+
+        if let Err(err) = res {
+            if err.contains("Administrator") {
+                let _ = app.clipboard().write_text(text_for_fallback);
+                return Err(
+                    "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard — press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
+                        .to_string(),
+                );
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]

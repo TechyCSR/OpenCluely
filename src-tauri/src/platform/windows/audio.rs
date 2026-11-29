@@ -92,6 +92,7 @@ struct RunningWorkers {
 /// Real Win32 WASAPI dual-channel capture (`You` microphone + `Interviewer` system loopback).
 pub struct WindowsAudioCapture {
     tx: UnboundedSender<AudioChunk>,
+    err_tx: Option<UnboundedSender<(AudioSourceKind, String)>>,
     workers: Mutex<Option<RunningWorkers>>,
 }
 
@@ -99,6 +100,18 @@ impl WindowsAudioCapture {
     pub fn new(tx: UnboundedSender<AudioChunk>) -> Self {
         Self {
             tx,
+            err_tx: None,
+            workers: Mutex::new(None),
+        }
+    }
+
+    pub fn with_error_channel(
+        tx: UnboundedSender<AudioChunk>,
+        err_tx: UnboundedSender<(AudioSourceKind, String)>,
+    ) -> Self {
+        Self {
+            tx,
+            err_tx: Some(err_tx),
             workers: Mutex::new(None),
         }
     }
@@ -107,11 +120,15 @@ impl WindowsAudioCapture {
         source: AudioSourceKind,
         stop: Arc<AtomicBool>,
         tx: UnboundedSender<AudioChunk>,
+        err_tx: Option<UnboundedSender<(AudioSourceKind, String)>>,
     ) -> JoinHandle<()> {
         thread::spawn(move || {
             let _ = initialize_mta();
             if let Err(err) = run_wasapi_loop(source, &stop, &tx) {
                 warn!(?source, error = %err, "WASAPI audio stream stopped");
+                if let Some(ref etx) = err_tx {
+                    let _ = etx.send((source, err));
+                }
             }
             deinitialize();
         })
@@ -249,6 +266,7 @@ impl AudioCapture for WindowsAudioCapture {
                 AudioSourceKind::Microphone,
                 Arc::clone(&stop),
                 self.tx.clone(),
+                self.err_tx.clone(),
             ));
         }
         if enable_loopback {
@@ -256,6 +274,7 @@ impl AudioCapture for WindowsAudioCapture {
                 AudioSourceKind::Loopback,
                 Arc::clone(&stop),
                 self.tx.clone(),
+                self.err_tx.clone(),
             ));
         }
 

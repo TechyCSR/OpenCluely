@@ -116,6 +116,7 @@ pub struct PipelineRuntime {
 struct ActiveAudioPipeline {
     #[cfg(target_os = "windows")]
     capture: WindowsAudioCapture,
+    stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
@@ -221,7 +222,9 @@ impl PipelineRuntime {
         #[cfg(target_os = "windows")]
         {
             let (tx, mut rx) = mpsc::unbounded_channel::<AudioChunk>();
-            let capture = WindowsAudioCapture::new(tx);
+            let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(AudioSourceKind, String)>();
+            let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+            let capture = WindowsAudioCapture::with_error_channel(tx, err_tx);
             let (mic_on, loopback_on) = match settings.audio_source_mode {
                 AudioSourceMode::Mic => (true, false),
                 AudioSourceMode::Loopback => (false, true),
@@ -229,6 +232,7 @@ impl PipelineRuntime {
             };
             capture.start(mic_on, loopback_on)?;
 
+            let mut active_channels = usize::from(mic_on) + usize::from(loopback_on);
             let whisper = Arc::clone(&self.whisper);
             let http = self.http_client.clone();
             let silero_path = self.models_dir.join("ggml-silero-v5.1.2.bin");
@@ -245,70 +249,130 @@ impl PipelineRuntime {
                     .checked_sub(std::time::Duration::from_secs(10))
                     .unwrap_or_else(std::time::Instant::now);
 
-                while let Some(chunk) = rx.recv().await {
-                    let buf = match chunk.source {
-                        AudioSourceKind::Microphone => &mut mic_buf,
-                        AudioSourceKind::Loopback => &mut loop_buf,
-                    };
-                    buf.extend_from_slice(&chunk.samples);
+                loop {
+                    tokio::select! {
+                        maybe_chunk = rx.recv() => {
+                            let Some(chunk) = maybe_chunk else { break; };
+                            let buf = match chunk.source {
+                                AudioSourceKind::Microphone => &mut mic_buf,
+                                AudioSourceKind::Loopback => &mut loop_buf,
+                            };
+                            buf.extend_from_slice(&chunk.samples);
 
-                    while buf.len() >= 512 {
-                        let frame: Vec<f32> = buf.drain(..512).collect();
-                        let prob = scorer.speech_probability(&frame);
-                        match detector.push_frame(chunk.source, &frame, prob) {
-                            TurnAction::None => {}
-                            TurnAction::EmitPartial { source, samples } => {
-                                match transcribe_turn(&whisper, &http, &settings, samples).await {
-                                    Ok(text) if !text.is_empty() => {
-                                        let _ = app.emit(
-                                            "hud:transcript-line",
-                                            TranscriptEventPayload {
-                                                id: format!("live-{turn_counter}"),
-                                                speaker: speaker_label(source),
-                                                text,
-                                                is_final: false,
-                                                timestamp: now_ms(),
-                                            },
-                                        );
-                                    }
-                                    Err(err) => {
-                                        warn!(error = %err, "partial transcription warning");
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            TurnAction::FinalizeTurn { source, samples } => {
-                                turn_counter += 1;
-                                match transcribe_turn(&whisper, &http, &settings, samples).await {
-                                    Ok(text) if !text.is_empty() => {
-                                        let _ = app.emit(
-                                            "hud:transcript-line",
-                                            TranscriptEventPayload {
-                                                id: format!("turn-{turn_counter}"),
-                                                speaker: speaker_label(source),
-                                                text,
-                                                is_final: true,
-                                                timestamp: now_ms(),
-                                            },
-                                        );
-                                    }
-                                    Err(err) => {
-                                        warn!(error = %err, "final transcription failed");
-                                        if last_err_emit.elapsed().as_secs() >= 5 {
-                                            last_err_emit = std::time::Instant::now();
-                                            let _ = app.emit("hud:audio-error", &err);
+                            while buf.len() >= 512 {
+                                let frame: Vec<f32> = buf.drain(..512).collect();
+                                let prob = scorer.speech_probability(&frame);
+                                match detector.push_frame(chunk.source, &frame, prob) {
+                                    TurnAction::None => {}
+                                    TurnAction::EmitPartial { source, samples } => {
+                                        match transcribe_turn(&whisper, &http, &settings, samples).await {
+                                            Ok(text) if !text.is_empty() => {
+                                                let _ = app.emit(
+                                                    "hud:transcript-line",
+                                                    TranscriptEventPayload {
+                                                        id: format!("live-{turn_counter}"),
+                                                        speaker: speaker_label(source),
+                                                        text,
+                                                        is_final: false,
+                                                        timestamp: now_ms(),
+                                                    },
+                                                );
+                                            }
+                                            Err(err) => {
+                                                warn!(error = %err, "partial transcription warning");
+                                            }
+                                            _ => {}
                                         }
                                     }
-                                    _ => {}
+                                    TurnAction::FinalizeTurn { source, samples } => {
+                                        turn_counter += 1;
+                                        match transcribe_turn(&whisper, &http, &settings, samples).await {
+                                            Ok(text) if !text.is_empty() => {
+                                                let _ = app.emit(
+                                                    "hud:transcript-line",
+                                                    TranscriptEventPayload {
+                                                        id: format!("turn-{turn_counter}"),
+                                                        speaker: speaker_label(source),
+                                                        text,
+                                                        is_final: true,
+                                                        timestamp: now_ms(),
+                                                    },
+                                                );
+                                            }
+                                            Err(err) => {
+                                                warn!(error = %err, "final transcription failed");
+                                                if last_err_emit.elapsed().as_secs() >= 5 {
+                                                    last_err_emit = std::time::Instant::now();
+                                                    let _ = app.emit("hud:audio-error", &err);
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
                                 }
                             }
                         }
+                        maybe_err = err_rx.recv() => {
+                            if let Some((src, err)) = maybe_err {
+                                active_channels = active_channels.saturating_sub(1);
+                                let label = match src {
+                                    AudioSourceKind::Microphone => "Microphone audio disconnected/unavailable",
+                                    AudioSourceKind::Loopback => "Speaker loopback audio unavailable",
+                                };
+                                let _ = app.emit("hud:audio-error", format!("{label}: {err}"));
+                                if active_channels == 0 {
+                                    let _ = app.emit("hud:listening-changed", false);
+                                    break;
+                                }
+                            }
+                        }
+                        _ = &mut stop_rx => {
+                            // Drain any remaining queued chunks without blocking, then flush active utterance.
+                            while let Ok(chunk) = rx.try_recv() {
+                                let buf = match chunk.source {
+                                    AudioSourceKind::Microphone => &mut mic_buf,
+                                    AudioSourceKind::Loopback => &mut loop_buf,
+                                };
+                                buf.extend_from_slice(&chunk.samples);
+                                while buf.len() >= 512 {
+                                    let frame: Vec<f32> = buf.drain(..512).collect();
+                                    let prob = scorer.speech_probability(&frame);
+                                    let _ = detector.push_frame(chunk.source, &frame, prob);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                // Flush trailing buffered speech immediately when stopping manually (Alt+R).
+                if let TurnAction::FinalizeTurn { source, samples } = detector.drain() {
+                    turn_counter += 1;
+                    match transcribe_turn(&whisper, &http, &settings, samples).await {
+                        Ok(text) if !text.is_empty() => {
+                            let _ = app.emit(
+                                "hud:transcript-line",
+                                TranscriptEventPayload {
+                                    id: format!("turn-{turn_counter}"),
+                                    speaker: speaker_label(source),
+                                    text,
+                                    is_final: true,
+                                    timestamp: now_ms(),
+                                },
+                            );
+                        }
+                        Err(err) => warn!(error = %err, "drain transcription warning"),
+                        _ => {}
                     }
                 }
             });
 
             if let Ok(mut guard) = self.audio_worker.lock() {
-                *guard = Some(ActiveAudioPipeline { capture, task });
+                *guard = Some(ActiveAudioPipeline {
+                    capture,
+                    stop_tx: Some(stop_tx),
+                    task,
+                });
             }
             Ok(())
         }
@@ -326,12 +390,21 @@ impl PipelineRuntime {
             .lock()
             .map_err(|_| "audio worker lock poisoned".to_string())?
             .take();
-        if let Some(worker) = taken {
+        if let Some(mut worker) = taken {
             #[cfg(target_os = "windows")]
             {
                 let _ = worker.capture.stop();
             }
-            worker.task.abort();
+            if let Some(stop_tx) = worker.stop_tx.take() {
+                // Signal worker to drain buffered speech via TurnDetector::drain() and exit cleanly.
+                let _ = stop_tx.send(());
+                let handle = worker.task;
+                tauri::async_runtime::spawn(async move {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(6), handle).await;
+                });
+            } else {
+                worker.task.abort();
+            }
         }
         Ok(())
     }
