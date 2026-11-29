@@ -3,6 +3,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { writeText } from '@tauri-apps/plugin-clipboard-manager';
   import { createHudClient, defaultSettings } from './stores/app.svelte';
+  import { clonePlain } from './lib/clone';
   import type {
     AnswerEntry,
     AppSettings,
@@ -14,6 +15,7 @@
     StealthStatus,
     StreamDelta,
     TranscriptLine,
+    TyperStatusPayload,
     WhisperModelId,
     WhisperModelSpec,
   } from './lib/types';
@@ -41,7 +43,7 @@
   const surface = resolveSurface();
   const hud = createHudClient();
 
-  let settings = $state<AppSettings>(structuredClone(defaultSettings));
+  let settings = $state<AppSettings>(clonePlain(defaultSettings));
   let stealth = $state<StealthStatus>({
     captureExcluded: true,
     nonActivating: true,
@@ -61,6 +63,11 @@
   let dropFeedback = $state<string | null>(null);
   let collapsePopoversTick = $state(0);
   let globalSettingsHotkeyRegistered = $state(false);
+  let typerStatus = $state<TyperStatusPayload>({
+    state: 'idle',
+    typedChars: 0,
+    totalChars: 0,
+  });
   let dropFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   function handleWindowKeydown(e: KeyboardEvent) {
@@ -145,6 +152,7 @@
 
   async function handleRegionSnip(rect: CaptureRect) {
     await hud.closeSnipper();
+    await new Promise((resolve) => setTimeout(resolve, 90));
     await hud.captureAndSolve(rect, undefined, false);
   }
 
@@ -224,6 +232,17 @@
       }),
       hud.onCollapsePopovers(() => {
         collapsePopoversTick += 1;
+      }),
+      hud.onTyperState((payload) => {
+        if (payload.state === 'done' || payload.state === 'cancelled') {
+          typerStatus = { state: 'idle', typedChars: 0, totalChars: 0 };
+        } else {
+          typerStatus = {
+            state: payload.state,
+            typedChars: payload.typedChars || typerStatus.typedChars,
+            totalChars: payload.totalChars || typerStatus.totalChars,
+          };
+        }
       }),
       hud
         .onDragDrop((payload) => {
@@ -314,6 +333,10 @@
     onSolveTranscript={(text) => void hud.askAiPrompt(text, 'voice')}
     onCopyText={handleCopy}
     onAutoTypeText={(code) => void hud.autoTypeText(code)}
+    {typerStatus}
+    onPauseAutoType={() => void hud.pauseAutoType()}
+    onResumeAutoType={() => void hud.resumeAutoType()}
+    onStopAutoType={() => void hud.cancelAutoType()}
     onClearHistory={() => {
       entries = [];
       activeIndex = 0;
