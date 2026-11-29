@@ -20,7 +20,7 @@ use crate::platform::windows::stealth::{
 pub const ALL_OVERLAY_LABELS: [&str; 5] = ["pill", "answer", "snipper", "settings", "onboarding"];
 pub const PILL_WIDTH_LOGICAL: i32 = 560;
 pub const PILL_HEIGHT_COLLAPSED: i32 = 48;
-pub const PILL_HEIGHT_POPOVER: i32 = 260;
+pub const PILL_HEIGHT_POPOVER: i32 = 236;
 pub const TOP_MARGIN_LOGICAL: i32 = 14;
 
 static POPOVER_WATCH_GEN: AtomicU64 = AtomicU64::new(0);
@@ -156,6 +156,16 @@ impl WindowCoordinator {
         Ok(last_status)
     }
 
+    /// Re-asserts startup onboarding/pill surfaces once the OS event loop and WebViews have booted.
+    pub fn ensure_startup_surfaces(&self, app: &AppHandle, settings: &AppSettings) {
+        if !settings.onboarding_completed
+            && let Some(onboarding) = app.get_webview_window("onboarding")
+        {
+            let _ = onboarding.center();
+            let _ = show_focused_window(&onboarding, &settings.stealth);
+        }
+    }
+
     pub fn apply_stealth_to_all(
         &self,
         app: &AppHandle,
@@ -188,6 +198,9 @@ impl WindowCoordinator {
         if !next_visible {
             guard.focus_unlocked = false;
             set_focus_unlock_flag(false);
+            if let Some(pill) = app.get_webview_window("pill") {
+                let _ = self.position_pill_top_center(&pill, PILL_HEIGHT_COLLAPSED);
+            }
             for label in ALL_OVERLAY_LABELS {
                 if let Some(win) = app.get_webview_window(label) {
                     hide_instant(&win)?;
@@ -358,6 +371,21 @@ impl WindowCoordinator {
                 size.height as i32,
             )?;
         }
+        if let Ok(guard) = self.state.lock()
+            && (guard.onboarding_open || guard.settings_open)
+        {
+            for bg in ["onboarding", "settings"] {
+                if let Some(win) = app.get_webview_window(bg) {
+                    let _ = win.set_always_on_top(false);
+                    let win_clone = win.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                        let _ = win_clone.set_always_on_top(true);
+                    });
+                }
+            }
+        }
+        let _ = app.emit_to("snipper", "hud:snipper-opened", ());
         self.set_window_visible(app, "snipper", true, true, stealth)
     }
 
