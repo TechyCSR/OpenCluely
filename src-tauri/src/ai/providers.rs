@@ -265,6 +265,88 @@ where
     Ok(())
 }
 
+/// Validates a provider API key with a minimal metadata/ping request before running real prompts.
+pub async fn verify_provider_api_key(
+    client: &reqwest::Client,
+    provider: LlmProviderId,
+    base_url: Option<&str>,
+    api_key: &str,
+) -> Result<String, String> {
+    let key = api_key.trim();
+    if key.is_empty() && provider != LlmProviderId::Ollama {
+        return Err("No API key stored for this provider".to_string());
+    }
+
+    let res = match provider {
+        LlmProviderId::Gemini => client
+            .get("https://generativelanguage.googleapis.com/v1beta/models")
+            .header("x-goog-api-key", key)
+            .send()
+            .await
+            .map_err(|e| format!("Gemini check failed: {e}"))?,
+        LlmProviderId::Groq => client
+            .get("https://api.groq.com/openai/v1/models")
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|e| format!("Groq check failed: {e}"))?,
+        LlmProviderId::Openrouter => client
+            .get("https://openrouter.ai/api/v1/models")
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|e| format!("OpenRouter check failed: {e}"))?,
+        LlmProviderId::Openai => client
+            .get("https://api.openai.com/v1/models")
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|e| format!("OpenAI check failed: {e}"))?,
+        LlmProviderId::Anthropic => client
+            .get("https://api.anthropic.com/v1/models")
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01")
+            .send()
+            .await
+            .map_err(|e| format!("Anthropic check failed: {e}"))?,
+        LlmProviderId::Ollama => {
+            let base = base_url
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("http://127.0.0.1:11434")
+                .trim_end_matches('/');
+            client
+                .get(format!("{base}/api/tags"))
+                .send()
+                .await
+                .map_err(|e| format!("Ollama unreachable: {e}"))?
+        }
+        LlmProviderId::Custom => {
+            let base = base_url
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("https://api.openai.com/v1")
+                .trim_end_matches('/');
+            let mut req = client.get(format!("{base}/models"));
+            if !key.is_empty() {
+                req = req.bearer_auth(key);
+            }
+            req.send()
+                .await
+                .map_err(|e| format!("Custom endpoint check failed: {e}"))?
+        }
+    };
+
+    let status = res.status();
+    if status.is_success() {
+        Ok(format!("{provider:?} key verified (HTTP {status})"))
+    } else {
+        let body = res.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(160).collect();
+        Err(format!("HTTP {status}: {snippet}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
