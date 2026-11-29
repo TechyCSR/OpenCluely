@@ -114,6 +114,16 @@ export interface ModelDownloadProgress {
   totalBytes?: number;
   percent: number;
   done: boolean;
+  status: 'downloading' | 'paused' | 'cancelled' | 'error' | 'done';
+  error?: string | null;
+}
+
+export interface LogEntry {
+  id: number;
+  timestampMs: number;
+  level: string;
+  source: string;
+  message: string;
 }
 
 export interface CandidateProfile {

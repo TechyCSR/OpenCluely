@@ -7,6 +7,8 @@ import type {
   CandidateProfile,
   CaptureRect,
   HudVisibilitySnapshot,
+  LlmProviderId,
+  LogEntry,
   ModelDownloadProgress,
   StealthStatus,
   StreamDelta,
@@ -166,6 +168,38 @@ export function createHudClient() {
       onProgress.onmessage = (msg) => onProgressCb(msg);
       return invoke<string>('download_whisper_model', { modelId, onProgress });
     },
+    async pauseWhisperDownload(): Promise<void> {
+      return invoke('pause_whisper_download');
+    },
+    async resumeWhisperDownload(): Promise<void> {
+      return invoke('resume_whisper_download');
+    },
+    async cancelWhisperDownload(): Promise<void> {
+      return invoke('cancel_whisper_download');
+    },
+    async verifyProviderKey(
+      provider: LlmProviderId,
+      apiKey?: string,
+      baseUrl?: string
+    ): Promise<string> {
+      return invoke<string>('verify_provider_key', {
+        provider,
+        apiKey: apiKey ?? null,
+        baseUrl: baseUrl ?? null,
+      });
+    },
+    async getAppLogs(): Promise<LogEntry[]> {
+      return invoke<LogEntry[]>('get_app_logs');
+    },
+    async clearAppLogs(): Promise<void> {
+      return invoke('clear_app_logs');
+    },
+    async logFrontendEvent(level: string, source: string, message: string): Promise<void> {
+      return invoke('log_frontend_event', { level, source, message });
+    },
+    async openExternalUrl(url: string): Promise<void> {
+      return invoke('open_external_url', { url });
+    },
     async getCandidateProfile(): Promise<CandidateProfile> {
       return invoke<CandidateProfile>('get_candidate_profile');
     },
@@ -222,6 +256,12 @@ export function createHudClient() {
     },
     onSnipperOpened(cb: () => void) {
       return listen('hud:snipper-opened', () => cb());
+    },
+    onListeningChanged(cb: (listening: boolean) => void) {
+      return listen<boolean>('hud:listening-changed', (e) => cb(e.payload));
+    },
+    onHistoryCleared(cb: () => void) {
+      return listen('hud:history-cleared', () => cb());
     },
     onDragDrop(cb: (payload: DragDropEvent) => void) {
       return getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
