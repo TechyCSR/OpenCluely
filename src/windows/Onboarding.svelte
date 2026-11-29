@@ -3,13 +3,15 @@
   import { ArrowRight, Check, CheckCircle2, Cpu, GripHorizontal, KeyRound, Mic, Shield } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { clonePlain } from '../lib/clone';
-  import type { AppSettings, StealthStatus } from '../lib/types';
+  import type { AppSettings, LlmProviderId, StealthStatus } from '../lib/types';
 
   interface Props {
     settings: AppSettings;
     stealth: StealthStatus;
     apiKeysConfigured?: Record<string, boolean>;
     onSaveKey?: (provider: string, key: string) => void;
+    onVerifyKey?: (provider: LlmProviderId, key?: string) => Promise<string>;
+    onOpenUrl?: (url: string) => void;
     onFinish: (next: AppSettings) => void;
   }
 
@@ -18,6 +20,8 @@
     stealth,
     apiKeysConfigured = {},
     onSaveKey,
+    onVerifyKey,
+    onOpenUrl,
     onFinish,
   }: Props = $props();
 
@@ -25,9 +29,11 @@
   let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
   let apiKeyDraft = $state('');
   let keySavedNotice = $state<string | null>(null);
+  let verifyState = $state<{ ok: boolean; msg: string } | null>(null);
+  let verifying = $state(false);
 
   const activeProvider = $derived(
-    draft.routes.find((r) => r.enabled)?.provider ?? 'gemini'
+    (draft.routes.find((r) => r.enabled)?.provider ?? 'gemini') as LlmProviderId
   );
 
   function saveInlineKey() {
@@ -35,10 +41,25 @@
     if (!trimmed || !onSaveKey) return;
     onSaveKey(activeProvider, trimmed);
     apiKeyDraft = '';
+    verifyState = null;
     keySavedNotice = `Saved ${activeProvider.toUpperCase()} key to Windows Credential Manager`;
     setTimeout(() => {
       keySavedNotice = null;
     }, 3000);
+  }
+
+  async function testInlineKey() {
+    if (!onVerifyKey) return;
+    verifying = true;
+    verifyState = null;
+    try {
+      const msg = await onVerifyKey(activeProvider, apiKeyDraft.trim() || undefined);
+      verifyState = { ok: true, msg };
+    } catch (err) {
+      verifyState = { ok: false, msg: err instanceof Error ? err.message : String(err) };
+    } finally {
+      verifying = false;
+    }
   }
 
   function finish() {
@@ -149,9 +170,33 @@
                 >
                   Save Key
                 </button>
+                {#if onVerifyKey}
+                  <button
+                    type="button"
+                    disabled={verifying || (!apiKeyDraft.trim() && !apiKeysConfigured[activeProvider])}
+                    onclick={() => void testInlineKey()}
+                    class="rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer"
+                  >
+                    {verifying ? '...' : 'Test'}
+                  </button>
+                {/if}
               </div>
+              <p class="text-[10px] text-slate-400">
+                {#if activeProvider === 'gemini'}
+                  Use a Google AI Studio key starting with <span class="font-mono text-slate-300">AIza...</span>
+                {:else if activeProvider === 'groq'}
+                  Use a Groq Console API key starting with <span class="font-mono text-slate-300">gsk_...</span>
+                {:else}
+                  Use an OpenRouter key starting with <span class="font-mono text-slate-300">sk-or-...</span>
+                {/if}
+              </p>
               {#if keySavedNotice}
                 <div class="text-[10px] text-emerald-300">{keySavedNotice}</div>
+              {/if}
+              {#if verifyState}
+                <div class="text-[10px] {verifyState.ok ? 'text-emerald-300' : 'text-rose-300'}">
+                  {verifyState.msg}
+                </div>
               {/if}
             </div>
           {/if}
@@ -189,14 +234,23 @@
     </div>
 
     <div class="flex items-center justify-between pt-4 border-t border-white/10">
-      <button
-        type="button"
-        disabled={step === 1}
-        onclick={() => (step = Math.max(1, step - 1))}
-        class="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:text-white disabled:opacity-0 cursor-pointer"
-      >
-        Back
-      </button>
+      <div class="flex items-center gap-3">
+        <button
+          type="button"
+          disabled={step === 1}
+          onclick={() => (step = Math.max(1, step - 1))}
+          class="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:text-white disabled:opacity-0 cursor-pointer"
+        >
+          Back
+        </button>
+        <button
+          type="button"
+          onclick={() => onOpenUrl?.('https://techycsr.dev')}
+          class="text-[10px] text-slate-500 hover:text-emerald-300 transition-colors cursor-pointer"
+        >
+          Built by @TechyCSR · techycsr.dev
+        </button>
+      </div>
 
       {#if step < 3}
         <button
