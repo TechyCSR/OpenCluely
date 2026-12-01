@@ -40,6 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: portable-avx2-v1
       - name: Check formatting
         working-directory: src-tauri
         run: cargo fmt --all --check

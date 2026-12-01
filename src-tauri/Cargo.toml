@@ -1,6 +1,6 @@
 [package]
 name = "opencluely"
-version = "2.0.0"
+version = "2.0.1"
 description = "Private stealth desktop AI copilot built with Tauri v2 and Rust"
 authors = ["OpenCluely Contributors"]
 edition = "2024"

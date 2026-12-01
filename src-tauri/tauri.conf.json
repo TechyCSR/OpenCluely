@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OpenCluely",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "identifier": "dev.opencluely.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -99,6 +99,8 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "TechyCSR",
+    "copyright": "MIT License - TechyCSR",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
