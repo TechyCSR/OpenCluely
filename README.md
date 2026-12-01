@@ -46,9 +46,9 @@ No accounts, no subscriptions, and zero telemetry. Every key is saved locally in
 
 ## What Is New in V2
 
-Compared to the v1 Electron runtime (`main` branch), **V2 (`rebuild`)** moves the entire engine to native **Rust + Win32 + Tauri v2**:
+Compared to the [v1 Electron runtime (`v1` branch)](https://github.com/TechyCSR/OpenCluely/tree/v1), **V2** moves the entire engine to native **Rust + Win32 + Tauri v2**:
 
-| Area | OpenCluely v1 (`main`) | **@OpenCluely V2 (`rebuild`)** |
+| Area | OpenCluely v1 ([`v1`](https://github.com/TechyCSR/OpenCluely/tree/v1)) | **@OpenCluely V2** |
 | :--- | :--- | :--- |
 | **Desktop Runtime** | Electron + Chromium bundle | **Tauri v2 + Rust Core + Svelte 5** (~6 MB standalone `.exe`) |
 | **Screen-Share Stealth** | Basic content protection | **Win32 Capture Exclusion (`WDA_EXCLUDEFROMCAPTURE`) + Non-Focus Guard (`WS_EX_NOACTIVATE`)** |
@@ -78,7 +78,7 @@ Compared to the v1 Electron runtime (`main` branch), **V2 (`rebuild`)** moves th
 | Platform | Installer | Status & Notes |
 | :--- | :--- | :--- |
 | **Windows 10 / 11 (x64)** | [OpenCluely V2 Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **NSIS Installer (~6 MB)** · Static CRT, silent WebView2 bootstrapper, clean upgrade overwrite, opens opaque Setup Wizard on first launch. |
-| **macOS & Linux** | — | Platform abstractions (`NSPanel` / `ScreenCaptureKit`) are scoped under `src-tauri/src/platform/`; pre-built V2 installers currently target Windows x64. For v1 cross-platform builds, see [`main`](https://github.com/TechyCSR/OpenCluely/tree/main). |
+| **macOS & Linux** | — | Platform abstractions (`NSPanel` / `ScreenCaptureKit`) are scoped under `src-tauri/src/platform/`; pre-built V2 installers currently target Windows x64. For v1 cross-platform builds, see the [`v1` branch](https://github.com/TechyCSR/OpenCluely/tree/v1). |
 
 > **First-Time Windows SmartScreen Notice:** Direct unsigned GitHub builds show *"Windows protected your PC → More info → Run anyway"* until signed with an Authenticode certificate.
 
@@ -122,7 +122,7 @@ Compared to the v1 Electron runtime (`main` branch), **V2 (`rebuild`)** moves th
 ### Run Tests & Dev Mode
 
 ```powershell
-git clone -b rebuild https://github.com/TechyCSR/OpenCluely.git
+git clone https://github.com/TechyCSR/OpenCluely.git
 cd OpenCluely
 npm install
 
@@ -149,6 +149,12 @@ npx tauri build --bundles nsis
 
 Output installer is written to:
 `src-tauri/target/release/bundle/nsis/OpenCluely_<version>_x64-setup.exe`
+
+---
+
+## License
+
+OpenCluely is released under the [MIT License](LICENSE).
 
 ---
 
