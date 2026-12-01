@@ -1,6 +1,6 @@
 {
   "name": "opencluely",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0",
   "private": true,
   "description": "Private, stealth desktop AI copilot built with Tauri v2, Rust, and Svelte 5",
   "type": "module",

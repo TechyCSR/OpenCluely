@@ -9,7 +9,7 @@ on:
       dry_run:
         description: 'Build without publishing a GitHub Release'
         required: false
-        default: 'false'
+        default: false
         type: boolean
 
 permissions:
@@ -70,17 +70,22 @@ jobs:
         shell: pwsh
         run: |
           $ver = $env:VERSION
-          # package.json
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $pkg.version = $ver
-          $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -NoNewline
-          # tauri.conf.json
-          $tc = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          $tc.version = $ver
-          $tc | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.conf.json -NoNewline
-          # Cargo.toml — replace the version line under [package]
-          (Get-Content src-tauri/Cargo.toml) -replace '^version\s*=\s*".*"', "version = `"$ver`"" |
-            Set-Content src-tauri/Cargo.toml
+          node -e "
+            const fs = require('fs');
+            const v = process.env.VERSION;
+            for (const p of ['package.json', 'src-tauri/tauri.conf.json']) {
+              const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+              j.version = v;
+              fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n');
+            }
+            const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+            lock.version = v;
+            if (lock.packages && lock.packages['']) lock.packages[''].version = v;
+            fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
+          "
+          $cargo = Get-Content src-tauri/Cargo.toml -Raw
+          $cargo = $cargo -replace '(?m)^version\s*=\s*"[^"]*"', "version = `"$ver`""
+          [System.IO.File]::WriteAllText("$PWD/src-tauri/Cargo.toml", $cargo, [System.Text.UTF8Encoding]::new($false))
 
       # ---------- Frontend checks ----------
       - name: Install frontend dependencies
@@ -137,29 +142,36 @@ jobs:
         shell: pwsh
         run: |
           $prev = git describe --tags --abbrev=0 HEAD~1 2>$null
-          if (!$prev) { $prev = (git rev-list --max-parents=0 HEAD | Select-Object -First 1) }
-
-          $log = git log "$prev..HEAD" --pretty=format:"%s" --no-merges
+          if ($prev) {
+            $log = git log "$prev..HEAD" --pretty=format:"%s" --no-merges
+          } else {
+            $log = git log HEAD --pretty=format:"%s" --no-merges -n 40
+          }
 
           $feat = @(); $fix = @(); $docs = @(); $other = @()
           foreach ($line in $log) {
             if ($line -match '^feat') { $feat += "- $line" }
             elseif ($line -match '^fix') { $fix += "- $line" }
             elseif ($line -match '^docs|^chore\(readme\)') { $docs += "- $line" }
-            else { $other += "- $line" }
+            elseif ($line.Trim()) { $other += "- $line" }
           }
 
-          $body = "## @OpenCluely $env:GITHUB_REF_NAME (Windows x64)`n`n"
-          $body += "**Native Tauri v2 + Rust + Svelte 5 NSIS installer.**`n`n"
-          $body += "### Installer`n- ``$env:EXE_NAME```n- Verify: ``Get-FileHash .\$env:EXE_NAME -Algorithm SHA256```n`n"
-          if ($feat) { $body += "### Features`n$($feat -join "`n")`n`n" }
-          if ($fix) { $body += "### Fixes`n$($fix -join "`n")`n`n" }
-          if ($docs) { $body += "### Docs`n$($docs -join "`n")`n`n" }
-          if ($other) { $body += "### Other`n$($other -join "`n")`n`n" }
+          $lines = @(
+            "## @OpenCluely $env:GITHUB_REF_NAME (Windows x64)"
+            ""
+            "**Native Tauri v2 + Rust + Svelte 5 NSIS installer.**"
+            ""
+            "### Installer"
+            "- ``$env:EXE_NAME``"
+            "- Verify: ``Get-FileHash .\$env:EXE_NAME -Algorithm SHA256``"
+            ""
+          )
+          if ($feat) { $lines += @("### Features") + $feat + @("") }
+          if ($fix) { $lines += @("### Fixes") + $fix + @("") }
+          if ($docs) { $lines += @("### Docs") + $docs + @("") }
+          if ($other) { $lines += @("### Other") + $other + @("") }
 
-          # Escape for GitHub Actions multiline
-          $body = $body -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
-          echo "body=$body" >> $env:GITHUB_OUTPUT
+          [System.IO.File]::WriteAllText("$PWD/RELEASE_NOTES.md", ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
 
       # ---------- Upload build artifact (always) ----------
       - name: Upload build artifacts
@@ -171,12 +183,12 @@ jobs:
 
       # ---------- Publish GitHub Release (tag push only, unless dry_run) ----------
       - name: Publish GitHub Release
-        if: github.ref_type == 'tag' && inputs.dry_run != 'true'
+        if: github.ref_type == 'tag' && !inputs.dry_run
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: '@OpenCluely ${{ github.ref_name }} (Windows x64)'
-          body: ${{ steps.changelog.outputs.body }}
+          body_path: RELEASE_NOTES.md
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
