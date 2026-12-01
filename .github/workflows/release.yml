@@ -19,6 +19,16 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_NET_RETRY: '3'
   RUST_BACKTRACE: short
+  GGML_NATIVE: 'OFF'
+  GGML_SSE42: 'ON'
+  GGML_AVX: 'ON'
+  GGML_AVX2: 'ON'
+  GGML_AVX_VNNI: 'OFF'
+  GGML_BMI2: 'OFF'
+  GGML_AVX512: 'OFF'
+  GGML_AVX512_VBMI: 'OFF'
+  GGML_AVX512_VNNI: 'OFF'
+  GGML_AVX512_BF16: 'OFF'
 
 jobs:
   build-windows:
@@ -52,6 +62,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: portable-avx2-v1
 
       # ---------- Sync tag version into package.json + tauri.conf.json + Cargo.toml ----------
       - name: Determine release version
