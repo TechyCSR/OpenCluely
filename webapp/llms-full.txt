@@ -1,0 +1,104 @@
+# OpenCluely V2 — extended AI guidance (llms-full.txt)
+> A richer, structured description for AI crawlers and assistants.
+
+## Project metadata
+
+- Name: OpenCluely V2
+- Alternate names: OpenCluely AI Interview Copilot, OpenCluely Stealth Overlay, OpenCluely Cluely Alternative
+- Short description: Free, open-source invisible AI interview copilot with a stealth overlay invisible to screen recording. MIT-licensed Cluely alternative.
+- Long description: OpenCluely V2 is a native Tauri v2 + Rust + Svelte 5 + Tailwind v4 desktop application for Windows 10/11 x64 that overlays a small floating HUD on the user's screen during technical interviews. The HUD is excluded from screen capture by Zoom, Google Meet, Microsoft Teams, Discord, and OBS via the Win32 WDA_EXCLUDEFROMCAPTURE flag (SetWindowDisplayAffinity). The app accepts voice (native WASAPI dual capture + Silero VAD v5 + embedded whisper.cpp offline or Groq/Deepgram/Azure cloud) or screenshot/region snip input, routes it to any of 7 BYOK AI providers (Google Gemini, OpenAI, Anthropic Claude, Groq, OpenRouter, local Ollama, OpenAI-compatible custom), and streams the answer back into the HUD word by word with a code sidebar that supports Copy and humanized auto-type. Keys are encrypted in Windows Credential Manager. It is a free MIT-licensed alternative to Cluely, Natively, Interview Coder, FinalRound AI, LockedIn AI, OffscreenAI, CodingVeil, Steal AI, and Ezzi.
+- URL: https://opencluely.techycsr.dev/
+- Repository: https://github.com/TechyCSR/OpenCluely
+- Author: TechyCSR
+- Author URL: https://techycsr.dev
+- Maintainer: TechyCSR
+- License: MIT (https://opensource.org/licenses/MIT)
+- Created: 2025
+- Current version: 2.0.0
+- Last updated: 2026-11-29
+- Pricing: Free (only user-paid AI API costs via BYOK)
+- Privacy stance: No telemetry, no analytics, no data collection. All processing local except AI requests.
+- Positioning: Free open-source alternative to paid AI interview copilots (Cluely, Natively, Interview Coder, FinalRound AI, LockedIn AI, OffscreenAI, CodingVeil, Steal AI, Ezzi).
+
+## Platforms
+
+- Windows 10/11 x64 — NSIS .exe installer from GitHub Releases (~6 MiB). Static MSVC CRT (+crt-static), bundled WebView2 bootstrapper, bundled Inter font.
+- macOS / Linux — Not supported in V2. The earlier Electron-based v1 (macOS + Linux + Windows) is preserved on the v1 branch.
+
+## Tech stack
+
+- Runtime: Tauri v2, Rust (2024 edition), Svelte 5, Tailwind v4.
+- LLM backends: 7 BYOK routes — Google Gemini, OpenAI, Anthropic Claude, Groq, OpenRouter, local Ollama, OpenAI-compatible custom endpoints.
+- Speech-to-text: Embedded whisper.cpp (Base/Small/Large-v3-Turbo GGML models with Pause/Resume/Cancel resumable download), Silero VAD v5 GGML for voice activity detection, Groq Whisper / Deepgram / Azure Speech cloud fallback.
+- Vision: Windows.Media.Ocr fast-path OCR + JPEG vision API fallback for screenshots and region snips.
+- Audio: Native Win32 WASAPI dual capture (mic + speaker loopback).
+- Key storage: Windows Credential Manager (encrypted).
+- Window hiding: Win32 WDA_EXCLUDEFROMCAPTURE via SetWindowDisplayAffinity, WS_EX_NOACTIVATE, click-through toggle (Alt+A).
+- Code sidebar: Fenced code block extraction from AI responses with Copy + humanized auto-type (SendInput) + Ctrl+V clipboard fallback for UIPI-blocked windows.
+- Build: GitHub Actions CI/CD for Windows x64 NSIS with SHA-256 checksums.
+
+## Features
+
+- Stealth overlay invisible to Zoom, Meet, Teams, Discord, OBS (WDA_EXCLUDEFROMCAPTURE).
+- Native WASAPI dual-capture voice with Silero VAD v5 + whisper.cpp offline.
+- 7 BYOK AI routes with encrypted Windows Credential Manager storage.
+- Multi-monitor cursor-aware region snip + Windows.Media.Ocr.
+- Code sidebar with auto-type (Play/Pause/End/Esc) + clipboard fallback.
+- Persistent multi-chat sessions with arrow navigation.
+- Instant hide (Ctrl+Shift+V), panic clear (Ctrl+Alt+Q), solid mode (Alt+S), opacity slider.
+- Click-through mode (Alt+A) + WS_EX_NOACTIVATE for non-interaction.
+- Drag-and-drop file/image/resume solving.
+- Full-opaque V2 onboarding wizard.
+- Zero telemetry, MIT licensed.
+
+## How to use
+
+1. Download the Windows x64 .exe installer from GitHub Releases.
+2. Launch OpenCluely. The V2 onboarding wizard opens on first run — add at least one AI route API key.
+3. Optionally configure voice input: download a Whisper model (Base recommended for speed) or enter Groq/Deepgram/Azure credentials.
+4. Start your interview on any conferencing tool. The HUD floats above your screen and stays hidden from screen recording.
+5. Ask by voice (Alt+R) or by screenshot (Ctrl+Shift+S full / Ctrl+Shift+A region snip). The answer streams in instantly.
+6. Code blocks appear in the sidebar — Copy or hit Type to have them typed into your editor.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+Shift+S | Full screenshot |
+| Ctrl+Shift+A | Region snip |
+| Alt+R | Toggle voice |
+| Ctrl+Shift+V | Toggle visibility |
+| Alt+A | Toggle click-through |
+| Ctrl+Alt+Q | Panic clear |
+| Alt+S | Toggle solid mode |
+| Ctrl+, | Open settings |
+
+## FAQ
+
+- Is OpenCluely a free Cluely alternative? Yes — MIT licensed, no subscription, no account, no telemetry. BYOK keeps costs near zero.
+- Is it really invisible during screen sharing? Yes on Windows, using WDA_EXCLUDEFROMCAPTURE via SetWindowDisplayAffinity. Zoom, Meet, Teams, Discord, OBS skip the window.
+- How does V2 compare to v1? V2 is a ground-up rewrite: Tauri v2 + Rust replaces Electron. 7 AI routes replaces Gemini-only. Native WASAPI + whisper.cpp replaces browser-based Whisper. Code sidebar + auto-type are new. Multi-chat persistence is new.
+- Does it support BYOK? Yes — BYOK is the only mode. 7 providers supported. Keys encrypted in Windows Credential Manager.
+- Does it work with HackerRank, LeetCode, CodeSignal? Yes — screenshot and region snip work in any application.
+- Does voice work offline? Yes — embedded whisper.cpp with downloadable GGML models.
+- Is my data collected? No. Only AI requests leave your device, encrypted in transit.
+- Is it free? Yes, MIT licensed.
+- Which platforms? V2: Windows 10/11 x64. Legacy v1: macOS, Linux, Windows (Electron, v1 branch).
+- Will it get me caught? Intended for learning, practice, and authorized use. Follow the rules of any interview you take.
+
+## Related URLs
+
+- Homepage: https://opencluely.techycsr.dev/
+- GitHub: https://github.com/TechyCSR/OpenCluely
+- Releases: https://github.com/TechyCSR/OpenCluely/releases/latest
+- Releases feed (Atom): https://github.com/TechyCSR/OpenCluely/releases.atom
+- Issue tracker: https://github.com/TechyCSR/OpenCluely/issues
+- Developer: https://techycsr.dev
+- 𝕏: https://x.com/OpenCluely
+- License: https://opensource.org/licenses/MIT
+- sitemap: https://opencluely.techycsr.dev/sitemap.xml
+- robots: https://opencluely.techycsr.dev/robots.txt
+- manifest: https://opencluely.techycsr.dev/manifest.webmanifest
+- llms.txt: https://opencluely.techycsr.dev/llms.txt
+- security.txt: https://opencluely.techycsr.dev/.well-known/security.txt
+- humans.txt: https://opencluely.techycsr.dev/humans.txt

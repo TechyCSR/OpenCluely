@@ -1,0 +1,60 @@
+{
+  "name": "OpenCluely V2 — Invisible AI Interview Copilot",
+  "short_name": "OpenCluely V2",
+  "description": "The free, open-source invisible AI interview copilot. Native Tauri v2 + Rust stealth overlay with 7 BYOK AI routes, offline WASAPI voice, code sidebar + auto-type. Invisible to Zoom, Meet, Teams, Discord, OBS.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07090d",
+  "theme_color": "#07090d",
+  "categories": ["productivity", "developer", "education", "utilities"],
+  "lang": "en-US",
+  "dir": "ltr",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "favicon-32.png",
+      "sizes": "32x32",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "favicon-16.png",
+      "sizes": "16x16",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "og-image.png",
+      "sizes": "1200x630",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "og-image.png",
+      "sizes": "1200x630",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "OpenCluely V2 — the invisible AI interview copilot"
+    }
+  ],
+  "publisher": {
+    "name": "TechyCSR",
+    "url": "https://techycsr.dev"
+  }
+}
