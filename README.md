@@ -15,9 +15,7 @@ Rebuilt from scratch in **Tauri v2, Rust, and Svelte 5** — an ultra-lightweigh
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-111111?style=for-the-badge&labelColor=000000" alt="Platform Windows x64" />
 </p>
 
-<p>
-  <b>1,229+ GitHub Stars</b> &nbsp;·&nbsp; <b>10,626+ Release Downloads</b> &nbsp;·&nbsp; <b>289+ Forks</b> &nbsp;·&nbsp; <b>Zero Telemetry &amp; BYOK</b>
-</p>
+
 
 <a href="https://opencluely.techycsr.dev"><b>Website</b></a> &nbsp;|&nbsp;
 <a href="#download"><b>Download</b></a> &nbsp;|&nbsp;
