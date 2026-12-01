@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [rebuild]
+    branches: [main]
   pull_request:
-    branches: [rebuild]
+    branches: [main]
 
 jobs:
   frontend:

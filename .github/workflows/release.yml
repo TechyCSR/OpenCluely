@@ -5,15 +5,28 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build without publishing a GitHub Release'
+        required: false
+        default: 'false'
+        type: boolean
 
 permissions:
   contents: write
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '3'
+  RUST_BACKTRACE: short
 
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -21,6 +34,8 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -34,21 +49,138 @@ jobs:
           echo "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
           echo "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Install frontend dependencies & run tests
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # ---------- Sync tag version into package.json + tauri.conf.json + Cargo.toml ----------
+      - name: Determine release version
+        id: version
+        shell: pwsh
         run: |
-          npm ci
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $ver = (Get-Content package.json | ConvertFrom-Json).version
+          }
+          echo "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Sync version across manifests
+        shell: pwsh
+        run: |
+          $ver = $env:VERSION
+          # package.json
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $pkg.version = $ver
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -NoNewline
+          # tauri.conf.json
+          $tc = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $tc.version = $ver
+          $tc | ConvertTo-Json -Depth 10 | Set-Content src-tauri/tauri.conf.json -NoNewline
+          # Cargo.toml — replace the version line under [package]
+          (Get-Content src-tauri/Cargo.toml) -replace '^version\s*=\s*".*"', "version = `"$ver`"" |
+            Set-Content src-tauri/Cargo.toml
+
+      # ---------- Frontend checks ----------
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Svelte check & tests
+        run: |
           npm run check
           npm test
 
-      - name: Build Tauri NSIS Setup Installer
-        uses: tauri-apps/tauri-action@v0
+      # ---------- Rust checks ----------
+      - name: Cargo format check
+        working-directory: src-tauri
+        run: cargo fmt --all --check
+
+      - name: Cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Cargo tests
+        working-directory: src-tauri
+        run: cargo test
+
+      # ---------- Build ----------
+      - name: Build Tauri NSIS installer
+        shell: pwsh
+        run: npx tauri build --bundles nsis
+
+      # ---------- Gather artifacts ----------
+      - name: Collect installer & generate SHA-256 checksums
+        id: artifacts
+        shell: pwsh
+        run: |
+          $bundle = "src-tauri/target/release/bundle/nsis"
+          $exe = Get-ChildItem "$bundle/*.exe" | Where-Object { $_.Name -notmatch 'blockmap' } | Select-Object -First 1
+          if (!$exe) { throw "No NSIS .exe found in $bundle" }
+
+          $staging = "release-artifacts"
+          New-Item -ItemType Directory -Force $staging | Out-Null
+          Copy-Item $exe.FullName "$staging/"
+
+          # SHA-256 checksums
+          $hashFile = "$staging/SHA256SUMS.txt"
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Set-Content $hashFile
+
+          echo "EXE_NAME=$($exe.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          echo "STAGING=$staging" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      # ---------- Categorized changelog ----------
+      - name: Generate categorized changelog
+        id: changelog
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $prev = git describe --tags --abbrev=0 HEAD~1 2>$null
+          if (!$prev) { $prev = (git rev-list --max-parents=0 HEAD | Select-Object -First 1) }
+
+          $log = git log "$prev..HEAD" --pretty=format:"%s" --no-merges
+
+          $feat = @(); $fix = @(); $docs = @(); $other = @()
+          foreach ($line in $log) {
+            if ($line -match '^feat') { $feat += "- $line" }
+            elseif ($line -match '^fix') { $fix += "- $line" }
+            elseif ($line -match '^docs|^chore\(readme\)') { $docs += "- $line" }
+            else { $other += "- $line" }
+          }
+
+          $body = "## @OpenCluely $env:GITHUB_REF_NAME (Windows x64)`n`n"
+          $body += "**Native Tauri v2 + Rust + Svelte 5 NSIS installer.**`n`n"
+          $body += "### Installer`n- ``$env:EXE_NAME```n- Verify: ``Get-FileHash .\$env:EXE_NAME -Algorithm SHA256```n`n"
+          if ($feat) { $body += "### Features`n$($feat -join "`n")`n`n" }
+          if ($fix) { $body += "### Fixes`n$($fix -join "`n")`n`n" }
+          if ($docs) { $body += "### Docs`n$($docs -join "`n")`n`n" }
+          if ($other) { $body += "### Other`n$($other -join "`n")`n`n" }
+
+          # Escape for GitHub Actions multiline
+          $body = $body -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+          echo "body=$body" >> $env:GITHUB_OUTPUT
+
+      # ---------- Upload build artifact (always) ----------
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencluely-v2-windows-x64
+          path: ${{ env.STAGING }}/*
+          retention-days: 30
+
+      # ---------- Publish GitHub Release (tag push only, unless dry_run) ----------
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' && inputs.dry_run != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: '@OpenCluely ${{ github.ref_name }} (Windows x64)'
+          body: ${{ steps.changelog.outputs.body }}
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            ${{ env.STAGING }}/${{ env.EXE_NAME }}
+            ${{ env.STAGING }}/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional: set TAURI_SIGNING_PRIVATE_KEY / Windows Authenticode cert secrets when available.
-        with:
-          args: --bundles nsis
-          tagName: ${{ github.ref_name }}
-          releaseName: '@OpenCluely ${{ github.ref_name }} (Windows x64)'
-          releaseBody: 'Automated Windows x64 standalone NSIS installer build for @OpenCluely V2.'
-          releaseDraft: true
-          prerelease: true
