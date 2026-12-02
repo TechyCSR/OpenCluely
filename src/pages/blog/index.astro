@@ -36,8 +36,26 @@ const jsonLd = [
     </div>
   </section>
 
-  <section class="section" style="padding-top:1rem">
+  <section class="section" style="padding-top:0.6rem">
     <div class="container">
+      <div class="start-here-bar" aria-label="Recommended reading path">
+        <a href="/blog/opencluely-v2-vs-cluely" class="start-step">
+          <span>Step 01 · Start here</span>
+          <strong>OpenCluely V2 vs Paid Tools</strong>
+          <small>Why open source &amp; BYOK wins</small>
+        </a>
+        <a href="/blog/run-opencluely-100-percent-offline-with-whisper-and-ollama" class="start-step">
+          <span>Step 02 · Setup</span>
+          <strong>Run 100% Free &amp; Offline</strong>
+          <small>Built-in Whisper + Ollama guide</small>
+        </a>
+        <a href="/blog/how-screen-share-invisibility-actually-works" class="start-step">
+          <span>Step 03 · Stealth Truth</span>
+          <strong>Zoom vs. Exam Lockdowns</strong>
+          <small>What stays hidden &amp; real limits</small>
+        </a>
+      </div>
+
       <div class="blog-toolbar">
         <div class="filter-pills" id="cat-filters">
           {categories.map((cat, idx) => (
@@ -48,6 +66,11 @@ const jsonLd = [
         <div class="blog-search">
           <input type="search" id="blog-search" placeholder="Search articles (press /)" aria-label="Search blog posts" />
         </div>
+      </div>
+
+      <div class="blog-status-row">
+        <span id="blog-count">Showing {allPosts.length} of {allPosts.length} articles</span>
+        <button type="button" id="clear-filters" class="clear-filter-btn hidden">Reset filters</button>
       </div>
 
       <div class="post-grid" id="post-grid">
@@ -73,6 +96,13 @@ const jsonLd = [
                 </div>
                 <h3>{post.data.title}</h3>
                 <p>{post.data.description}</p>
+                {post.data.tags.length > 0 && (
+                  <div class="post-tags">
+                    {post.data.tags.slice(0, 3).map((tag) => (
+                      <span class="post-tag">#{tag}</span>
+                    ))}
+                  </div>
+                )}
                 <span class="post-readmore">
                   Read article
                   <svg class="ic"><use href="#i-arrow" /></svg>
@@ -83,9 +113,10 @@ const jsonLd = [
         })}
       </div>
 
-      <p id="no-posts" class="hidden" style="text-align:center;color:var(--muted);padding:3rem 0">
-        No matching articles found. Try clearing your search filter.
-      </p>
+      <div id="no-posts" class="hidden" style="text-align:center;color:var(--muted);padding:3rem 0">
+        <p style="margin-bottom:12px">No matching articles found.</p>
+        <button type="button" id="empty-reset" class="btn btn-line" style="min-height:38px;padding:8px 16px">Show all articles</button>
+      </div>
     </div>
   </section>
 
@@ -95,7 +126,18 @@ const jsonLd = [
       var cards = Array.prototype.slice.call(document.querySelectorAll('#post-grid .post-card'));
       var input = document.getElementById('blog-search');
       var empty = document.getElementById('no-posts');
+      var countEl = document.getElementById('blog-count');
+      var clearBtn = document.getElementById('clear-filters');
+      var emptyReset = document.getElementById('empty-reset');
+      var total = cards.length;
       var currentCat = 'All';
+
+      function resetAll() {
+        currentCat = 'All';
+        if (input) input.value = '';
+        pills.forEach(function (other) { other.classList.toggle('active', other.getAttribute('data-cat') === 'All'); });
+        applyFilter();
+      }
 
       function applyFilter() {
         var q = (input ? input.value : '').trim().toLowerCase();
@@ -108,6 +150,8 @@ const jsonLd = [
           if (show) shown++;
         });
         if (empty) empty.classList.toggle('hidden', shown > 0);
+        if (countEl) countEl.textContent = 'Showing ' + shown + ' of ' + total + ' articles';
+        if (clearBtn) clearBtn.classList.toggle('hidden', currentCat === 'All' && !q);
       }
 
       pills.forEach(function (p) {
@@ -117,6 +161,9 @@ const jsonLd = [
           applyFilter();
         });
       });
+
+      if (clearBtn) clearBtn.addEventListener('click', resetAll);
+      if (emptyReset) emptyReset.addEventListener('click', resetAll);
 
       if (input) {
         input.addEventListener('input', applyFilter);

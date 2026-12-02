@@ -1,6 +1,6 @@
 ---
 import BaseLayout from './BaseLayout.astro';
-import type { CollectionEntry } from 'astro:content';
+import { getCollection, type CollectionEntry } from 'astro:content';
 
 interface Heading {
   depth: number;
@@ -17,6 +17,16 @@ interface Props {
 
 const { post, headings, prevPost, nextPost } = Astro.props;
 const { title, description, pubDate, updatedDate, category, coverImage, coverAlt, quickAnswer, readTime } = post.data;
+
+const allPublished = await getCollection('blog', ({ data }) => !data.draft);
+const relatedPosts = allPublished
+  .filter((p) => p.id !== post.id)
+  .sort((a, b) => {
+    const aScore = (a.data.category === category ? 2 : 0) + a.data.tags.filter((t) => post.data.tags.includes(t)).length;
+    const bScore = (b.data.category === category ? 2 : 0) + b.data.tags.filter((t) => post.data.tags.includes(t)).length;
+    return bScore - aScore || b.data.pubDate.valueOf() - a.data.pubDate.valueOf();
+  })
+  .slice(0, 2);
 
 const canonical = new URL(`/blog/${post.id}`, Astro.site).href;
 const isoPub = pubDate.toISOString();
@@ -63,7 +73,7 @@ const jsonLd = [
   <div class="read-progress" id="read-progress" aria-hidden="true"></div>
 
   <article class="article-wrap">
-    <div>
+    <div class="article-main">
       <header class="article-head">
         <nav class="breadcrumb" aria-label="Breadcrumb">
           <a href="/">Home</a>
@@ -97,24 +107,73 @@ const jsonLd = [
         <p>{quickAnswer}</p>
       </div>
 
+      {tocHeadings.length > 0 && (
+        <details class="mobile-toc">
+          <summary>
+            <span>Jump to a section</span>
+            <span>+</span>
+          </summary>
+          <ul class="toc-list">
+            {tocHeadings.map((h) => (
+              <li>
+                <a href={`#${h.slug}`} class={h.depth === 3 ? 'sub' : ''}>{h.text}</a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       <figure class="article-cover">
         <img src={coverImage} alt={coverAlt} />
       </figure>
 
-      <div class="prose">
+      <div class="prose" id="article-prose">
         <slot />
       </div>
 
+      <section class="author-card" aria-label="About the author">
+        <div>
+          <strong style="font-size:.98rem;color:#fff">Written by @TechyCSR</strong>
+          <p>Creator and maintainer of OpenCluely. Rebuilding developer tools in Rust, Tauri, and TypeScript with zero telemetry.</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <a href="https://x.com/OpenCluely" target="_blank" rel="noopener" class="btn btn-line" style="min-height:36px;padding:7px 14px;font-size:.82rem">Follow @OpenCluely</a>
+          <a href="https://github.com/TechyCSR/OpenCluely" target="_blank" rel="noopener" class="btn btn-line" style="min-height:36px;padding:7px 14px;font-size:.82rem">GitHub Repo</a>
+        </div>
+      </section>
+
       <section class="article-cta">
         <div>
-          <strong style="font-size:1.12rem;display:block;margin-bottom:4px">Try OpenCluely V2 Free (~6 MB)</strong>
-          <span style="color:var(--muted);font-size:.92rem">Open source MIT Windows installer with stealth mode, offline Whisper voice, and 7 AI providers.</span>
+          <strong style="font-size:1.1rem;display:block;margin-bottom:4px">Try OpenCluely V2 Free (~6 MB)</strong>
+          <span style="color:var(--muted);font-size:.91rem">Open source MIT Windows installer with stealth mode, offline Whisper voice, and 7 AI providers.</span>
         </div>
         <a href="/#download" class="btn btn-solid">
           <svg class="ic"><use href="#i-download" /></svg>
           Download V2
         </a>
       </section>
+
+      {relatedPosts.length > 0 && (
+        <section class="related-wrap" aria-label="Related guides">
+          <h3>Keep reading</h3>
+          <div class="related-grid">
+            {relatedPosts.map((rp) => (
+              <a href={`/blog/${rp.id}`} class="post-card">
+                <div class="post-cover">
+                  <img src={rp.data.coverImage} alt={rp.data.coverAlt} loading="lazy" />
+                </div>
+                <div class="post-body" style="padding:16px">
+                  <div class="post-meta">
+                    <span class="cat-tag">{rp.data.category}</span>
+                    <span>{rp.data.readTime}</span>
+                  </div>
+                  <h3 style="font-size:.98rem">{rp.data.title}</h3>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {(prevPost || nextPost) && (
         <nav class="post-pager" aria-label="Article navigation">
@@ -137,7 +196,7 @@ const jsonLd = [
     {tocHeadings.length > 0 && (
       <aside class="toc-box" aria-label="On this page">
         <div class="toc-title">On this page</div>
-        <ul class="toc-list">
+        <ul class="toc-list" id="toc-list">
           {tocHeadings.map((h) => (
             <li>
               <a href={`#${h.slug}`} class={h.depth === 3 ? 'sub' : ''}>{h.text}</a>
@@ -168,6 +227,47 @@ const jsonLd = [
             }).catch(function () {});
           }
         });
+      }
+
+      /* Inject one-click Copy buttons on every code snippet in the article */
+      var prose = document.getElementById('article-prose');
+      if (prose) {
+        prose.querySelectorAll('pre').forEach(function (pre) {
+          var wrap = document.createElement('div');
+          wrap.className = 'prose-pre-wrap';
+          pre.parentNode.insertBefore(wrap, pre);
+          wrap.appendChild(pre);
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'prose-copy-btn';
+          btn.textContent = 'Copy';
+          btn.addEventListener('click', function () {
+            var txt = pre.innerText || pre.textContent || '';
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(txt).then(function () {
+                btn.textContent = 'Copied!';
+                setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+              }).catch(function () {});
+            }
+          });
+          wrap.appendChild(btn);
+        });
+      }
+
+      /* Active TOC highlighting on scroll */
+      var tocLinks = Array.prototype.slice.call(document.querySelectorAll('#toc-list a'));
+      if (tocLinks.length && 'IntersectionObserver' in window) {
+        var headings = tocLinks.map(function (a) {
+          return document.getElementById(a.getAttribute('href').slice(1));
+        }).filter(Boolean);
+        var tocObs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (!e.isIntersecting) return;
+            var href = '#' + e.target.id;
+            tocLinks.forEach(function (a) { a.classList.toggle('active', a.getAttribute('href') === href); });
+          });
+        }, { rootMargin: '-18% 0px -70% 0px' });
+        headings.forEach(function (h) { tocObs.observe(h); });
       }
     })();
   </script>

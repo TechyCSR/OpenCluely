@@ -8,5 +8,8 @@ const { src, alt, caption } = Astro.props;
 ---
 <figure class="app-shot">
   <img src={src} alt={alt} loading="lazy" />
-  {caption && <figcaption>{caption}</figcaption>}
+  <figcaption>
+    <span>{caption || alt}</span>
+    <span class="app-shot-hint">Click image to zoom</span>
+  </figcaption>
 </figure>
