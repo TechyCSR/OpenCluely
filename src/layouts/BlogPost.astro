@@ -1,0 +1,174 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import type { CollectionEntry } from 'astro:content';
+
+interface Heading {
+  depth: number;
+  slug: string;
+  text: string;
+}
+
+interface Props {
+  post: CollectionEntry<'blog'>;
+  headings: Heading[];
+  prevPost?: CollectionEntry<'blog'> | null;
+  nextPost?: CollectionEntry<'blog'> | null;
+}
+
+const { post, headings, prevPost, nextPost } = Astro.props;
+const { title, description, pubDate, updatedDate, category, coverImage, coverAlt, quickAnswer, readTime } = post.data;
+
+const canonical = new URL(`/blog/${post.id}`, Astro.site).href;
+const isoPub = pubDate.toISOString();
+const isoMod = (updatedDate ?? pubDate).toISOString();
+const fmtDate = pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'TechArticle',
+    headline: title,
+    description,
+    image: new URL(coverImage, Astro.site).href,
+    datePublished: isoPub,
+    dateModified: isoMod,
+    mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
+    author: { '@type': 'Person', name: 'TechyCSR', url: 'https://techycsr.dev' },
+    publisher: {
+      '@type': 'Organization',
+      name: 'OpenCluely',
+      logo: { '@type': 'ImageObject', url: new URL('/og-image.png', Astro.site).href },
+    },
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://opencluely.techycsr.dev/' },
+      { '@type': 'ListItem', position: 2, name: 'Blog', item: 'https://opencluely.techycsr.dev/blog' },
+      { '@type': 'ListItem', position: 3, name: title, item: canonical },
+    ],
+  },
+];
+---
+<BaseLayout
+  title={`${title} | OpenCluely V2 Blog`}
+  description={description}
+  image={coverImage}
+  type="article"
+  publishedTime={isoPub}
+  jsonLd={jsonLd}
+>
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+
+  <article class="article-wrap">
+    <div>
+      <header class="article-head">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="/">Home</a>
+          <span>/</span>
+          <a href="/blog">Blog</a>
+          <span>/</span>
+          <span>{category}</span>
+        </nav>
+
+        <div class="post-meta">
+          <span class="cat-tag">{category}</span>
+          <span>{fmtDate}</span>
+          <span>·</span>
+          <span>{readTime}</span>
+        </div>
+
+        <h1>{title}</h1>
+        <p class="article-sub">{description}</p>
+
+        <div class="article-author">
+          <span>By <strong style="color:#fff">@TechyCSR</strong></span>
+          <span>·</span>
+          <a href={`https://x.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(canonical)}&via=OpenCluely`} target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">Share on X</a>
+          <span>·</span>
+          <button type="button" id="copy-post-url" style="background:none;border:none;color:var(--emerald);cursor:pointer;font-weight:600">Copy Link</button>
+        </div>
+      </header>
+
+      <div class="quick-answer-box">
+        <span class="quick-answer-label">TL;DR Summary</span>
+        <p>{quickAnswer}</p>
+      </div>
+
+      <figure class="article-cover">
+        <img src={coverImage} alt={coverAlt} />
+      </figure>
+
+      <div class="prose">
+        <slot />
+      </div>
+
+      <section class="article-cta">
+        <div>
+          <strong style="font-size:1.12rem;display:block;margin-bottom:4px">Try OpenCluely V2 Free (~6 MB)</strong>
+          <span style="color:var(--muted);font-size:.92rem">Open source MIT Windows installer with stealth mode, offline Whisper voice, and 7 AI providers.</span>
+        </div>
+        <a href="/#download" class="btn btn-solid">
+          <svg class="ic"><use href="#i-download" /></svg>
+          Download V2
+        </a>
+      </section>
+
+      {(prevPost || nextPost) && (
+        <nav class="post-pager" aria-label="Article navigation">
+          {prevPost ? (
+            <a href={`/blog/${prevPost.id}`} class="pager-card">
+              <span>Previous Article</span>
+              <strong>{prevPost.data.title}</strong>
+            </a>
+          ) : <div></div>}
+          {nextPost ? (
+            <a href={`/blog/${nextPost.id}`} class="pager-card" style="text-align:right">
+              <span>Next Article</span>
+              <strong>{nextPost.data.title}</strong>
+            </a>
+          ) : <div></div>}
+        </nav>
+      )}
+    </div>
+
+    {tocHeadings.length > 0 && (
+      <aside class="toc-box" aria-label="On this page">
+        <div class="toc-title">On this page</div>
+        <ul class="toc-list">
+          {tocHeadings.map((h) => (
+            <li>
+              <a href={`#${h.slug}`} class={h.depth === 3 ? 'sub' : ''}>{h.text}</a>
+            </li>
+          ))}
+        </ul>
+      </aside>
+    )}
+  </article>
+
+  <script is:inline>
+    (function () {
+      var bar = document.getElementById('read-progress');
+      if (bar) {
+        window.addEventListener('scroll', function () {
+          var max = document.documentElement.scrollHeight - window.innerHeight;
+          var pct = max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
+          bar.style.width = pct + '%';
+        }, { passive: true });
+      }
+      var copyBtn = document.getElementById('copy-post-url');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(window.location.href).then(function () {
+              copyBtn.textContent = 'Copied!';
+              setTimeout(function () { copyBtn.textContent = 'Copy Link'; }, 1400);
+            }).catch(function () {});
+          }
+        });
+      }
+    })();
+  </script>
+</BaseLayout>

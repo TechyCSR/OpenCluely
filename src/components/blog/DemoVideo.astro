@@ -1,0 +1,15 @@
+---
+interface Props {
+  caption?: string;
+}
+const { caption = 'Real screen capture recording: OpenCluely stays visible to you while Zoom sees only the normal desktop.' } = Astro.props;
+---
+<figure class="app-shot">
+  <div class="video-frame" style="border-radius:0;padding:0;background:#000">
+    <video controls muted loop playsinline preload="none" poster="/og-image.png" style="border-radius:0">
+      <source src="https://github.com/user-attachments/assets/896a7140-1e85-405d-bfbe-e05c9f3a816b" type="video/mp4" />
+      Your browser does not support video playback.
+    </video>
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>

@@ -1,0 +1,232 @@
+---
+import '../styles/global.css';
+import SvgSprite from '../components/SvgSprite.astro';
+import Navbar from '../components/Navbar.astro';
+import Footer from '../components/Footer.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  image?: string;
+  type?: 'website' | 'article';
+  showLoader?: boolean;
+  publishedTime?: string;
+  jsonLd?: Record<string, unknown>[];
+}
+
+const {
+  title,
+  description,
+  image = '/og-image.png',
+  type = 'website',
+  showLoader = false,
+  publishedTime,
+  jsonLd = [],
+} = Astro.props;
+
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site).href.replace(/\/$/, '') || 'https://opencluely.techycsr.dev/';
+const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site).href;
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#07090d" />
+  <meta name="color-scheme" content="dark" />
+  <title>{title}</title>
+  <meta name="description" content={description} />
+  <meta name="author" content="TechyCSR" />
+  <link rel="canonical" href={canonicalUrl} />
+  <link rel="alternate" type="application/rss+xml" title="OpenCluely Blog RSS" href="https://opencluely.techycsr.dev/rss.xml" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+
+  <meta property="og:type" content={type} />
+  <meta property="og:site_name" content="OpenCluely V2" />
+  <meta property="og:title" content={title} />
+  <meta property="og:description" content={description} />
+  <meta property="og:url" content={canonicalUrl} />
+  <meta property="og:image" content={ogImageUrl} />
+  {publishedTime && <meta property="article:published_time" content={publishedTime} />}
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@OpenCluely" />
+  <meta name="twitter:creator" content="@TechyCSR" />
+  <meta name="twitter:title" content={title} />
+  <meta name="twitter:description" content={description} />
+  <meta name="twitter:image" content={ogImageUrl} />
+
+  {jsonLd.map((block) => (
+    <script type="application/ld+json" set:html={JSON.stringify(block)} />
+  ))}
+</head>
+<body>
+  <a class="skip-link" href="#main" style="position:absolute;left:-9999px;top:0;z-index:999;padding:8px 16px;background:var(--emerald);color:#000;font-weight:700;border-radius:0 0 8px 0;">Skip to content</a>
+
+  {showLoader && (
+    <>
+      <div class="page-loader" id="page-loader" aria-hidden="true">
+        <div class="loader-stage">
+          <div class="loader-word" id="loader-word" aria-label="OpenCluely">
+            <span class="lc" style="--i:0">O</span><span class="lc" style="--i:1">p</span><span class="lc" style="--i:2">e</span><span class="lc" style="--i:3">n</span><span class="lc lc-acc" style="--i:4">C</span><span class="lc lc-acc" style="--i:5">l</span><span class="lc lc-acc" style="--i:6">u</span><span class="lc lc-acc" style="--i:7">e</span><span class="lc lc-acc" style="--i:8">l</span><span class="lc lc-acc" style="--i:9">y</span>
+          </div>
+          <div class="loader-v2" id="loader-v2">V2</div>
+        </div>
+      </div>
+      <noscript><style>.page-loader{display:none!important}</style></noscript>
+    </>
+  )}
+
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <SvgSprite />
+  <Navbar activePath={Astro.url.pathname} />
+
+  <main id="main">
+    <slot />
+  </main>
+
+  <Footer />
+
+  <div class="lightbox" id="lightbox" aria-hidden="true">
+    <img id="lightbox-img" src="" alt="" />
+  </div>
+
+  <script is:inline>
+    (function () {
+      var REPO = 'TechyCSR/OpenCluely';
+      var CACHE_PREFIX = 'oc_v2_cache_';
+      var CACHE_TTL = 10 * 60 * 1000;
+
+      function fmtNum(n) {
+        if (n == null || isNaN(n)) return '--';
+        return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
+      }
+      function cacheGet(k) {
+        try {
+          var raw = localStorage.getItem(CACHE_PREFIX + k);
+          if (!raw) return null;
+          var obj = JSON.parse(raw);
+          return Date.now() - obj.t < CACHE_TTL ? obj.v : null;
+        } catch (_) { return null; }
+      }
+      function cacheSet(k, v) {
+        try { localStorage.setItem(CACHE_PREFIX + k, JSON.stringify({ t: Date.now(), v: v })); } catch (_) {}
+      }
+      window.__ocGetJSON = function (url, key) {
+        var cached = cacheGet(key);
+        if (cached) return Promise.resolve(cached);
+        return fetch(url).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        }).then(function (d) { cacheSet(key, d); return d; });
+      };
+
+      /* Page Loader */
+      var loader = document.getElementById('page-loader');
+      var loaderWord = document.getElementById('loader-word');
+      var loaderV2 = document.getElementById('loader-v2');
+      if (loader) {
+        var timers = [];
+        var dismiss = function () {
+          timers.forEach(clearTimeout);
+          loader.classList.add('done');
+        };
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          dismiss();
+        } else {
+          var runSeq = function () {
+            timers.push(setTimeout(function () { if (loaderWord) loaderWord.classList.add('fade-out'); }, 900));
+            timers.push(setTimeout(function () { if (loaderV2) loaderV2.classList.add('show'); }, 1150));
+            timers.push(setTimeout(function () { if (loaderV2) loaderV2.classList.add('exit'); }, 1680));
+            timers.push(setTimeout(function () { loader.classList.add('done'); }, 1880));
+          };
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runSeq, { once: true });
+          else runSeq();
+          loader.addEventListener('click', dismiss, { once: true });
+          document.addEventListener('keydown', function onKey(e) {
+            if (e.key === 'Escape') { dismiss(); document.removeEventListener('keydown', onKey); }
+          });
+          timers.push(setTimeout(dismiss, 2600));
+        }
+      }
+
+      /* Live GitHub pills in shared Navbar */
+      window.__ocGetJSON('https://api.github.com/repos/' + REPO, 'repo').then(function (r) {
+        if (typeof r.stargazers_count === 'number') {
+          var s = fmtNum(r.stargazers_count);
+          var ns = document.getElementById('nav-stars');
+          var hs = document.getElementById('hero-stars');
+          if (ns) ns.textContent = s;
+          if (hs) hs.textContent = s;
+        }
+      }).catch(function () {});
+
+      window.__ocGetJSON('https://img.shields.io/github/downloads/' + REPO + '/total.json', 'total_dl').then(function (d) {
+        var msg = d && (d.message || d.value);
+        var nd = document.getElementById('nav-dl');
+        if (msg && nd) nd.textContent = msg;
+      }).catch(function () {});
+
+      /* Sticky Navbar scroll state + mobile drawer */
+      var nav = document.getElementById('nav');
+      if (nav) {
+        var onScroll = function () { nav.classList.toggle('scrolled', window.scrollY > 14); };
+        onScroll();
+        window.addEventListener('scroll', onScroll, { passive: true });
+      }
+      var menuBtn = document.getElementById('menu-btn');
+      var drawer = document.getElementById('mobile-drawer');
+      function setDrawer(open) {
+        if (!menuBtn || !drawer) return;
+        drawer.classList.toggle('open', open);
+        drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+        menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        var use = menuBtn.querySelector('use');
+        if (use) use.setAttribute('href', open ? '#i-close' : '#i-menu');
+      }
+      if (menuBtn && drawer) {
+        menuBtn.addEventListener('click', function (e) { e.stopPropagation(); setDrawer(!drawer.classList.contains('open')); });
+        drawer.querySelectorAll('a').forEach(function (a) { a.addEventListener('click', function () { setDrawer(false); }); });
+        document.addEventListener('click', function (e) { if (drawer.classList.contains('open') && nav && !nav.contains(e.target)) setDrawer(false); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && drawer.classList.contains('open')) setDrawer(false); });
+      }
+
+      /* Scroll reveals */
+      var reveals = document.querySelectorAll('.reveal');
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+          });
+        }, { threshold: 0.08 });
+        reveals.forEach(function (r) { io.observe(r); });
+      } else {
+        reveals.forEach(function (r) { r.classList.add('in'); });
+      }
+
+      /* Image Lightbox for screenshots inside blog posts */
+      var lb = document.getElementById('lightbox');
+      var lbImg = document.getElementById('lightbox-img');
+      if (lb && lbImg) {
+        document.querySelectorAll('.app-shot img, .article-cover img').forEach(function (img) {
+          img.addEventListener('click', function () {
+            lbImg.src = img.currentSrc || img.src;
+            lbImg.alt = img.alt || '';
+            lb.classList.add('open');
+            lb.setAttribute('aria-hidden', 'false');
+          });
+        });
+        lb.addEventListener('click', function () { lb.classList.remove('open'); lb.setAttribute('aria-hidden', 'true'); });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && lb.classList.contains('open')) { lb.classList.remove('open'); lb.setAttribute('aria-hidden', 'true'); }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

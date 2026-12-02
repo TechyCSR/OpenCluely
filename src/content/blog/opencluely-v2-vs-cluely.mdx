@@ -1,0 +1,56 @@
+---
+title: "OpenCluely V2 vs Cluely: Honest Comparison From the Builder"
+description: "Why pay a monthly subscription or trust closed cloud servers when you can run OpenCluely V2 free, offline, and open source under the MIT license?"
+pubDate: 2026-12-02
+category: Comparisons
+tags: ["opencluely", "cluely-alternative", "open-source", "privacy", "byok"]
+coverImage: /media/v2-answer-code.png
+coverAlt: "OpenCluely V2 answer window with split code sidebar showing an LRU Cache solution"
+quickAnswer: "OpenCluely V2 is a free, MIT-licensed desktop alternative to Cluely. You bring your own API keys (or run 100% free offline with Ollama and Whisper), keep every key encrypted on your Windows PC, and send zero analytics anywhere."
+readTime: 4 min read
+featured: true
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+People keep asking the same straightforward question: how does **OpenCluely V2** actually compare to paid tools like Cluely, Interview Coder, or FinalRound AI?
+
+Here is the honest breakdown, without marketing spin.
+
+## Quick Side-by-Side Comparison
+
+| What Matters | OpenCluely V2 | Typical Paid Copilots |
+| :--- | :--- | :--- |
+| **Price** | Free forever (MIT open source) | $20 to $99+ every month |
+| **Account Required** | None | Email signup + login wall |
+| **AI Providers** | 7 options (Gemini, OpenAI, Claude, Groq, OpenRouter, Ollama, Custom) | Locked to vendor backend |
+| **Runs 100% Offline** | Yes (Whisper + Ollama) | Cloud only |
+| **Installer Size** | ~6 MB native Windows installer | Heavy Electron bundles |
+| **Code Workflow** | Separate Code Sidebar + humanized Auto-Type | Copy-paste from chat bubbles |
+| **Data & Telemetry** | Zero analytics; keys stay in Windows Credential Manager | Routed through vendor servers |
+
+## Where OpenCluely V2 Wins Clearly
+
+First, **you own your setup**. Every API key stays encrypted on your computer inside Windows Credential Manager. Prompts travel directly from your laptop to Google Gemini, Groq, OpenAI, Claude, or your local Ollama server without passing through a middleman backend.
+
+Second, **cost drops close to zero**. Google AI Studio and Groq both offer generous free API tiers for personal study and practice. If you turn on local Ollama paired with built-in Whisper models, your monthly AI cost is literally **$0**.
+
+<AppShot
+  src="/media/v2-settings-models.png"
+  alt="OpenCluely V2 AI Models preferences panel showing 7 BYOK routes"
+  caption="Real view of Preferences -> AI Models inside OpenCluely V2. Enable multiple providers for automatic fallback."
+/>
+
+## Separate Code Sidebar Instead of Cluttered Chat
+
+In many chat helpers, code blocks sit buried inside long paragraphs, so you scroll back and forth while reading and copying. OpenCluely V2 pulls fenced code blocks cleanly out of the chat text into a dedicated **Code Sidebar** on the right.
+
+From there, you can copy with one click or use **Auto-Type** (`Play`, `Pause`, `End`, or `Esc` anytime) to fill code naturally into your editor.
+
+<Callout type="tip" title="What about macOS and Linux?">
+OpenCluely V2 is currently built natively for Windows 10 and 11 (x64) to get the smallest installer (~6 MB) and reliable capture hiding. If you use a Mac or Linux laptop, our earlier Electron v1 release remains available on the GitHub `v1` branch.
+</Callout>
+
+## Should You Pick OpenCluely V2?
+
+If you want a subscription-backed mobile/web suite across every Apple device, a paid product may fit better. If you want a fast, transparent, zero-telemetry Windows tool that you can inspect, tweak, and run completely free with your own keys or offline AI, **OpenCluely V2** was built for you.

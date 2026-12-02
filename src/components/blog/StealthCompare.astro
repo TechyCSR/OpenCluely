@@ -1,0 +1,42 @@
+<div class="stealth-compare" data-stealth-widget>
+  <div class="sc-bar">
+    <strong style="font-size:.92rem;color:#fff">Interactive Preview: Your Screen vs. Screen Share</strong>
+    <button type="button" class="btn btn-emerald" style="min-height:36px;padding:7px 14px;font-size:.82rem" data-sc-btn>
+      Switch to Zoom / Meet View
+    </button>
+  </div>
+  <div class="sc-stage" data-sc-stage>
+    <div class="sc-overlay-box">
+      <div style="display:flex;justify-content:space-between;font-size:.76rem;color:#10b981;font-weight:700;margin-bottom:8px">
+        <span>@OpenCluely V2 · Invisible Overlay</span>
+        <span>Gemini Flash</span>
+      </div>
+      <p style="font-size:.84rem;color:#e2e8f0;margin:0 0 8px">
+        <strong>Q:</strong> Best way to balance two heaps for Running Median?
+      </p>
+      <p style="font-size:.78rem;color:#9aa5b5;margin:0">
+        Keep a max-heap on the lower half and min-heap on the upper half, rebalancing whenever sizes differ by more than 1.
+      </p>
+    </div>
+    <div class="sc-zoom-note">
+      <div>
+        <div style="font-size:1.05rem;margin-bottom:4px">Zoom / Meet / OBS Capture View</div>
+        <div style="font-size:.84rem;color:#9aa5b5;font-weight:400">Windows skips this overlay completely. Only the wallpaper or code editor behind it is visible.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script is:inline>
+  document.querySelectorAll('[data-stealth-widget]').forEach(function (w) {
+    if (w.dataset.bound) return;
+    w.dataset.bound = '1';
+    var btn = w.querySelector('[data-sc-btn]');
+    var stage = w.querySelector('[data-sc-stage]');
+    if (!btn || !stage) return;
+    btn.addEventListener('click', function () {
+      var zoomed = stage.classList.toggle('zoom-mode');
+      btn.textContent = zoomed ? 'Back to Your Monitor' : 'Switch to Zoom / Meet View';
+    });
+  });
+</script>

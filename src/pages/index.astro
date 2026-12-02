@@ -1,0 +1,784 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { getCollection } from 'astro:content';
+
+const latestPosts = (await getCollection('blog', ({ data }) => !data.draft))
+  .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf())
+  .slice(0, 3);
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'OpenCluely V2',
+    applicationCategory: 'DeveloperApplication',
+    operatingSystem: 'Windows 10+',
+    description:
+      'Free, open-source AI desktop copilot invisible to Zoom, Meet, Teams, Discord, and OBS. Features dual mic + speaker voice, screen snipping, 7 BYOK AI providers, dedicated code sidebar with auto-type, and saved chats.',
+    url: 'https://opencluely.techycsr.dev/',
+    downloadUrl: 'https://github.com/TechyCSR/OpenCluely/releases/latest',
+    softwareVersion: '2.0.1',
+    dateModified: '2026-12-02',
+    author: { '@type': 'Person', name: 'TechyCSR', url: 'https://techycsr.dev' },
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    license: 'https://opensource.org/licenses/MIT',
+    isAccessibleForFree: true,
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: 'Is OpenCluely really hidden on Zoom, Google Meet, Teams, Discord, and OBS?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Yes on Windows. OpenCluely V2 tells Windows to skip its windows during screen sharing and recording. You read it clearly on your own monitor while everyone on the call only sees what is behind it.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Is it really free?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Yes, 100% free and open source under the MIT license. Plug in your own API keys (Gemini and Groq offer generous free tiers) or run 100% offline with Ollama and Whisper.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Does voice recognition work without internet?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Yes. OpenCluely V2 includes built-in offline Whisper models inside Settings so speech transcription runs locally on your PC, alongside optional Groq Whisper, Deepgram, and Azure Speech.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'What about macOS and Linux?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'OpenCluely V2 targets Windows 10 and 11 for the strongest native speed and screen-share hiding. Our earlier Electron v1 edition for macOS and Linux remains available on the v1 branch.',
+        },
+      },
+    ],
+  },
+];
+---
+<BaseLayout
+  title="OpenCluely V2 - Free Invisible AI Desktop Copilot"
+  description="OpenCluely V2 is a free, open-source AI desktop copilot that stays invisible on Zoom, Google Meet, Microsoft Teams, Discord, and OBS. Ask by voice or screen snip, plug in your own AI keys, and drop clean code straight into your editor."
+  showLoader={true}
+  jsonLd={jsonLd}
+>
+  <!-- Hero -->
+  <section class="hero">
+    <div class="hero-inner">
+      <div class="hero-text">
+        <span class="status-tag"><span class="pulse-dot"></span> Free forever · Open source · No tracking</span>
+        <h1>Think fast.<br />Stay invisible.</h1>
+        <p class="hero-sub">
+          Your private AI desktop buddy for coding interviews, live calls, and tough bugs. Zoom, Google Meet, Teams, Discord, and OBS cannot see it. Ask out loud or snap your screen, get fast answers, and drop clean code straight into your editor.
+        </p>
+        <div class="hero-actions">
+          <a href="#download" class="btn btn-solid">
+            <svg class="ic"><use href="#i-download" /></svg>
+            Download for Windows
+          </a>
+          <a href="https://github.com/TechyCSR/OpenCluely" target="_blank" rel="noopener" class="btn btn-line">
+            <svg class="ic"><use href="#i-github" /></svg>
+            Star on GitHub
+          </a>
+        </div>
+        <ul class="trust-row">
+          <li><svg class="ic"><use href="#i-eye-off" /></svg> Hidden on calls</li>
+          <li><svg class="ic"><use href="#i-bolt" /></svg> Works offline too</li>
+          <li><svg class="ic"><use href="#i-star" /></svg> <span id="hero-stars">1.2k</span>+ stars</li>
+          <li><svg class="ic"><use href="#i-shield" /></svg> Your own AI keys</li>
+        </ul>
+      </div>
+
+      <!-- Interactive Live HUD Sandbox -->
+      <div class="hero-stage">
+        <div class="stage-controls">
+          <div class="scene-tabs" role="tablist" aria-label="Preview modes">
+            <button class="scene-tab active" type="button" data-scene="0">Code &amp; Type</button>
+            <button class="scene-tab" type="button" data-scene="1">Voice Call</button>
+            <button class="scene-tab" type="button" data-scene="2">Screen Snip</button>
+          </div>
+          <button class="stealth-toggle" id="stealth-toggle" type="button">
+            <svg class="ic"><use href="#i-eye-off" /></svg>
+            <span id="stealth-toggle-label">Preview Zoom View</span>
+          </button>
+        </div>
+
+        <div class="tilt" id="tilt">
+          <div class="cmd-bar" role="img" aria-label="OpenCluely V2 floating command bar">
+            <span class="cmd-item"><svg class="ic"><use href="#i-camera" /></svg><kbd>Ctrl Shift S</kbd></span>
+            <span class="cmd-sep"></span>
+            <span class="cmd-item recording"><svg class="ic"><use href="#i-mic" /></svg><kbd>Alt R</kbd></span>
+            <span class="cmd-sep"></span>
+            <span class="cmd-item"><svg class="ic"><use href="#i-brain" /></svg><b id="pill-mode">Coding</b></span>
+            <span class="cmd-sep"></span>
+            <span class="cmd-item"><svg class="ic"><use href="#i-eye-off" /></svg><b>Invisible</b></span>
+            <span class="cmd-sep"></span>
+            <span class="status-dot"></span>
+          </div>
+
+          <div class="answer-win">
+            <div class="stealth-curtain" aria-hidden="true">
+              <svg class="ic"><use href="#i-eye-off" /></svg>
+              <strong>Hidden from Screen Share</strong>
+              <span>When you share your screen on Zoom, Meet, Teams, Discord, or OBS, this entire window disappears for everyone else.</span>
+            </div>
+
+            <div class="answer-head">
+              <span class="answer-title">
+                <svg class="ic" viewBox="0 0 64 64"><circle cx="32" cy="32" r="17" fill="none" stroke="currentColor" stroke-width="6" /><circle cx="32" cy="32" r="6" fill="currentColor" /></svg>
+                @OpenCluely V2
+              </span>
+              <div class="chat-nav-mini">
+                <button class="mini-arrow" id="scene-prev" type="button" aria-label="Previous sample chat">&lt;</button>
+                <button class="mini-arrow" id="scene-next" type="button" aria-label="Next sample chat">&gt;</button>
+                <span class="win-pill" id="hud-provider">Gemini Flash</span>
+              </div>
+            </div>
+
+            <div class="answer-split">
+              <div class="answer-chat">
+                <p class="ask" id="hud-ask">"Build an LRU cache with fast get and put."</p>
+                <div class="voice-wave hidden" id="hud-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                <p class="muted" id="hud-reply">Use a Map because JavaScript keeps keys in order. Move any key you read to the end, and drop the oldest key when full.</p>
+                <span class="chat-chip"><svg class="ic"><use href="#i-check" /></svg> <span id="hud-chip">Chat stays saved</span></span>
+              </div>
+
+              <div class="code-pane">
+                <div class="code-pane-bar">
+                  <span id="hud-fname">lru_cache.js</span>
+                  <span class="code-actions">
+                    <button class="mini-tag" id="demo-copy" type="button">Copy</button>
+                    <button class="mini-tag type" id="demo-type" type="button">Type</button>
+                  </span>
+                </div>
+                <pre class="code"><code id="type-code"></code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-note">Try clicking the tabs, arrow buttons, Copy, Type, or "Preview Zoom View" above.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Marquee -->
+  <section class="strip" aria-label="Stays hidden on these apps">
+    <span class="strip-label">Invisible on</span>
+    <div class="marquee">
+      <div class="marquee-track">
+        <span class="logo-item"><svg class="ic"><use href="#b-zoom" /></svg> Zoom</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-meet" /></svg> Google Meet</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-teams" /></svg> Microsoft Teams</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-discord" /></svg> Discord</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-obs" /></svg> OBS</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-zoom" /></svg> Zoom</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-meet" /></svg> Google Meet</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-teams" /></svg> Microsoft Teams</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-discord" /></svg> Discord</span>
+        <span class="logo-item"><svg class="ic"><use href="#b-obs" /></svg> OBS</span>
+        <span class="logo-item" aria-hidden="true"><svg class="ic"><use href="#b-zoom" /></svg> Zoom</span>
+        <span class="logo-item" aria-hidden="true"><svg class="ic"><use href="#b-meet" /></svg> Google Meet</span>
+        <span class="logo-item" aria-hidden="true"><svg class="ic"><use href="#b-teams" /></svg> Microsoft Teams</span>
+        <span class="logo-item" aria-hidden="true"><svg class="ic"><use href="#b-discord" /></svg> Discord</span>
+        <span class="logo-item" aria-hidden="true"><svg class="ic"><use href="#b-obs" /></svg> OBS</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section id="features" class="section">
+    <div class="container">
+      <div class="sec-head reveal">
+        <span class="eyebrow">Why V2 hits different</span>
+        <h2>Small, fast, and built to stay out of sight</h2>
+        <p>We rebuilt the whole app from scratch so it feels instant, weighs around 6 MB, and works without extra runtime bloat.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card spotlight reveal">
+          <span class="card-ic"><svg class="ic"><use href="#i-eye-off" /></svg></span>
+          <h3>Invisible on screen shares</h3>
+          <p>Only you can see the overlay on your monitor. Zoom, Google Meet, Teams, Discord, and OBS recordings show a clean desktop.</p>
+        </article>
+        <article class="card spotlight reveal">
+          <span class="card-ic"><svg class="ic"><use href="#i-mic" /></svg></span>
+          <h3>Hears you + the call</h3>
+          <p>Listens to both your mic and computer speakers at once. Run voice recognition completely offline on your laptop, or use cloud keys.</p>
+        </article>
+        <article class="card spotlight reveal">
+          <span class="card-ic"><svg class="ic"><use href="#i-brain" /></svg></span>
+          <h3>7 AI options, your keys</h3>
+          <p>Connect Gemini, ChatGPT, Claude, Groq, OpenRouter, custom servers, or offline Ollama. If one provider slows down, it switches on its own.</p>
+        </article>
+        <article class="card spotlight reveal">
+          <span class="card-ic"><svg class="ic"><use href="#i-camera" /></svg></span>
+          <h3>Full screen or quick box snip</h3>
+          <p>Capture your whole screen or drag a box around just the question on any monitor. You can also drag and drop images, code, or your resume right in.</p>
+        </article>
+        <article class="card spotlight reveal">
+          <span class="card-ic"><svg class="ic"><use href="#i-code" /></svg></span>
+          <h3>Clean code sidebar + auto-type</h3>
+          <p>Code stays in its own right-side panel with zero duplicate clutter. Hit Copy, or click Type to watch it type naturally into your editor.</p>
+        </article>
+        <article class="card spotlight reveal">
+          <span class="card-ic"><svg class="ic"><use href="#i-memory" /></svg></span>
+          <h3>Saved chats you control</h3>
+          <p>Every voice prompt, screen snap, and follow-up stays inside your selected chat. Flip between sessions with arrow buttons or delete anytime.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- How it works -->
+  <section id="how" class="section">
+    <div class="container">
+      <div class="sec-head reveal">
+        <span class="eyebrow">How it works</span>
+        <h2>Three quick steps and you're set</h2>
+        <p>Open it once, add any free API key, and trigger it whenever you need backup.</p>
+      </div>
+      <div class="steps">
+        <div class="step reveal">
+          <span class="step-n">01</span>
+          <h3>Ask by voice or snap</h3>
+          <p>Tap Alt+R to listen to the call or hit Ctrl+Shift+S to snap your screen. It automatically knows when someone finishes a sentence.</p>
+        </div>
+        <div class="step reveal">
+          <span class="step-n">02</span>
+          <h3>Get a sharp answer</h3>
+          <p>Your chosen AI reads the question with your chat history and streams a clear explanation word by word without fluff.</p>
+        </div>
+        <div class="step reveal">
+          <span class="step-n">03</span>
+          <h3>Copy or auto-type it</h3>
+          <p>Code moves to the clean sidebar right away. Copy it in one click, or hit Type so it fills into your editor while you stay focused.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Interactive Shortcuts -->
+  <section id="shortcuts" class="section">
+    <div class="container">
+      <div class="sec-head reveal">
+        <span class="eyebrow">Hotkeys</span>
+        <h2>No mouse hunting needed</h2>
+        <p>Click any shortcut below to see what it does. Every shortcut works globally, even while your overlay is click-through.</p>
+      </div>
+      <div class="hotkey-grid reveal" id="hotkey-grid">
+        <button class="hotkey-card active" type="button" data-tip="Grabs your full monitor, reads text instantly, and streams the answer into your active chat."><kbd>Ctrl+Shift+S</kbd><span>Snap full screen</span></button>
+        <button class="hotkey-card" type="button" data-tip="Lets you drag a clean box over just the problem or diagram on whichever monitor your mouse is on."><kbd>Ctrl+Shift+A</kbd><span>Snip a box</span></button>
+        <button class="hotkey-card" type="button" data-tip="Turns live listening on or off for your mic and call audio. Pauses finish cleanly when you stop."><kbd>Alt+R</kbd><span>Listen / Mute</span></button>
+        <button class="hotkey-card" type="button" data-tip="Hides or brings back every OpenCluely window in an instant."><kbd>Ctrl+Shift+V</kbd><span>Hide / Show app</span></button>
+        <button class="hotkey-card" type="button" data-tip="Lets your mouse clicks pass straight through the floating box to whatever app is behind it."><kbd>Alt+A</kbd><span>Click-through mode</span></button>
+        <button class="hotkey-card" type="button" data-tip="Emergency button: immediately hides everything, stops listening/typing, and clears active clutter."><kbd>Ctrl+Alt+Q</kbd><span>Panic clear</span></button>
+        <button class="hotkey-card" type="button" data-tip="Switches the floating panel between frosted dark glass and solid opaque mode for bright screens."><kbd>Alt+S</kbd><span>Glass / Solid look</span></button>
+        <button class="hotkey-card" type="button" data-tip="Opens Preferences to tweak your AI keys, offline Whisper voice model, look, logs, and profile."><kbd>Ctrl+,</kbd><span>Open settings</span></button>
+      </div>
+      <div class="hotkey-preview reveal" id="hotkey-preview">
+        <svg class="ic"><use href="#i-bolt" /></svg>
+        <span id="hotkey-tip">Grabs your full monitor, reads text instantly, and streams the answer into your active chat.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Download -->
+  <section id="download" class="section">
+    <div class="container">
+      <div class="sec-head reveal">
+        <span class="eyebrow">Download</span>
+        <h2>Ready in under 10 seconds</h2>
+        <p>One lightweight Windows installer (~6 MB). Built cleanly from GitHub Actions with verifiable SHA-256 checksums.</p>
+      </div>
+
+      <div id="dl-recommend" class="dl-recommend hidden"></div>
+      <div id="dl-loading" class="dl-loading">
+        <span class="spinner"></span>
+        <span>Grabbing the newest release from GitHub...</span>
+      </div>
+      <div id="dl-error" class="dl-error hidden">
+        Could not reach GitHub right now.
+        <a style="color:var(--cyan);text-decoration:underline" href="https://github.com/TechyCSR/OpenCluely/releases/latest" target="_blank" rel="noopener">Open the releases page</a>
+      </div>
+      <div id="dl-version" class="dl-version hidden"></div>
+      <div id="dl-grid" class="dl-grid hidden"></div>
+      <div id="dl-foot" class="dl-foot hidden" style="margin-top:26px">
+        <a class="btn btn-line" href="https://github.com/TechyCSR/OpenCluely/releases" target="_blank" rel="noopener">See all releases</a>
+        <span class="dl-foot-note"><svg class="ic"><use href="#i-shield" /></svg> Includes SHA-256 file check</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Demo Video -->
+  <section id="demo" class="section">
+    <div class="container">
+      <div class="sec-head reveal">
+        <span class="eyebrow">In action</span>
+        <h2>See it stay hidden on Zoom</h2>
+        <p>Watch how the floating helper shows answers to you while staying invisible on the shared recording.</p>
+      </div>
+      <div class="video-frame reveal">
+        <video controls muted loop playsinline preload="none" poster="/og-image.png">
+          <source src="https://github.com/user-attachments/assets/896a7140-1e85-405d-bfbe-e05c9f3a816b" type="video/mp4" />
+          Your browser does not support the video tag.
+        </video>
+      </div>
+    </div>
+  </section>
+
+  <!-- Latest From Blog -->
+  {latestPosts.length > 0 && (
+    <section id="blog-preview" class="section">
+      <div class="container">
+        <div class="sec-head reveal">
+          <span class="eyebrow">From the Blog</span>
+          <h2>Guides, deep dives, and updates</h2>
+          <p>Read real engineering breakdowns, offline AI setups, and honest stealth guides.</p>
+        </div>
+        <div class="post-grid reveal">
+          {latestPosts.map((post) => {
+            const fmtDate = post.data.pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            return (
+              <a href={`/blog/${post.id}`} class="post-card">
+                <div class="post-cover">
+                  <img src={post.data.coverImage} alt={post.data.coverAlt} loading="lazy" />
+                </div>
+                <div class="post-body">
+                  <div class="post-meta">
+                    <span class="cat-tag">{post.data.category}</span>
+                    <span>{fmtDate}</span>
+                    <span>·</span>
+                    <span>{post.data.readTime}</span>
+                  </div>
+                  <h3>{post.data.title}</h3>
+                  <p>{post.data.description}</p>
+                  <span class="post-readmore">Read article <svg class="ic"><use href="#i-arrow" /></svg></span>
+                </div>
+              </a>
+            );
+          })}
+        </div>
+        <div style="text-align:center;margin-top:26px">
+          <a href="/blog" class="btn btn-line">Explore all blog posts</a>
+        </div>
+      </div>
+    </section>
+  )}
+
+  <!-- FAQ -->
+  <section id="faq" class="section">
+    <div class="container narrow">
+      <div class="sec-head reveal">
+        <span class="eyebrow">FAQ</span>
+        <h2>Straight answers, no fluff</h2>
+        <p>Quick answers to the questions people ask most before downloading.</p>
+      </div>
+      <div class="faq reveal">
+        <details>
+          <summary>Is it actually hidden on Zoom, Google Meet, Teams, Discord, and OBS?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>Yes on Windows. OpenCluely V2 tells Windows to skip its windows during screen sharing and recording. You read it clearly on your own monitor while everyone on the call only sees what is behind it.</p>
+        </details>
+        <details>
+          <summary>Is it really free?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>Yes, 100% free and open source under the MIT license. Plug in your own API keys (Google Gemini and Groq both offer generous free tiers) or run completely free offline with Ollama and Whisper.</p>
+        </details>
+        <details>
+          <summary>Does voice recognition work without internet?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>Yes. You can download a built-in Whisper voice model right inside Settings so speech stays on your PC. If you prefer cloud speed, Groq Whisper, Deepgram, and Azure Speech are also built in.</p>
+        </details>
+        <details>
+          <summary>What if I am on macOS or Linux?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>OpenCluely V2 targets Windows 10 and 11 for the strongest native speed and screen-share hiding. If you need macOS or Linux, our earlier v1 Electron release stays available on the <a href="https://github.com/TechyCSR/OpenCluely/tree/v1" target="_blank" rel="noopener" style="color:var(--cyan)">v1 archive branch</a>.</p>
+        </details>
+        <details>
+          <summary>Why did Windows SmartScreen show a warning on the installer?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>Windows shows "Unknown publisher" for indie open-source builds that aren't backed by an expensive yearly signing certificate yet. Every release builds transparently on GitHub Actions with a matching <code>SHA256SUMS.txt</code> checksum so you can verify the exact file before clicking More info, then Run anyway.</p>
+        </details>
+        <details>
+          <summary>Does OpenCluely send any data or analytics to anyone?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>Never. Zero analytics, zero telemetry, zero accounts. Your keys stay encrypted inside Windows Credential Manager and your chats stay saved locally on your computer.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- Build from source -->
+  <section id="install" class="section">
+    <div class="container narrow">
+      <div class="sec-head reveal">
+        <span class="eyebrow">Build it yourself</span>
+        <h2>Want to run from source?</h2>
+        <p>Everything is open source. You just need Node.js, Rust, and Visual Studio C++ Build Tools on Windows.</p>
+      </div>
+      <ol class="install-list reveal">
+        <li>
+          <span class="num">1</span>
+          <div>
+            <h3>Download the repo</h3>
+            <div class="term-wrap">
+              <button class="copy-btn" type="button" data-copy="git clone https://github.com/TechyCSR/OpenCluely.git&#10;cd OpenCluely">Copy</button>
+              <pre class="term"><code>git clone https://github.com/TechyCSR/OpenCluely.git
+cd OpenCluely</code></pre>
+            </div>
+          </div>
+        </li>
+        <li>
+          <span class="num">2</span>
+          <div>
+            <h3>Install &amp; build the app</h3>
+            <div class="term-wrap">
+              <button class="copy-btn" type="button" data-copy="npm install&#10;npx tauri build --bundles nsis">Copy</button>
+              <pre class="term"><code>npm install
+npx tauri build --bundles nsis</code></pre>
+            </div>
+            <p class="hint">Make sure Node.js 22+, Rust, and VS 2022 C++ Build Tools (with Windows SDK + LLVM libclang) are ready.</p>
+          </div>
+        </li>
+        <li>
+          <span class="num">3</span>
+          <div>
+            <h3>Pick your AI provider</h3>
+            <p class="hint">Launch the app and follow the clean onboarding screen. Add a free key from <a style="color:var(--cyan)" href="https://aistudio.google.com/" target="_blank" rel="noopener">Google AI Studio</a> or <a style="color:var(--cyan)" href="https://console.groq.com/" target="_blank" rel="noopener">Groq Console</a>, or pick local Ollama.</p>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <script is:inline>
+    (function () {
+      var REPO = 'TechyCSR/OpenCluely';
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {});
+        }
+        return Promise.resolve();
+      }
+      function el(tag, cls, text) {
+        var node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text != null) node.textContent = text;
+        return node;
+      }
+      function svgIcon(id, cls) {
+        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', cls ? 'ic ' + cls : 'ic');
+        svg.setAttribute('aria-hidden', 'true');
+        var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', '#' + id);
+        svg.appendChild(use);
+        return svg;
+      }
+      function fmtBytes(b) {
+        if (!b) return '';
+        var mb = b / (1024 * 1024);
+        return (mb >= 10 ? mb.toFixed(0) : mb.toFixed(2)) + ' MB';
+      }
+      function fmtAgo(iso) {
+        var d = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
+        if (d === 0) return 'today';
+        if (d === 1) return 'yesterday';
+        if (d < 30) return d + 'd ago';
+        var m = Math.floor(d / 30);
+        return m < 12 ? m + 'mo ago' : Math.floor(m / 12) + 'y ago';
+      }
+
+      /* Bento spotlight & hero tilt */
+      if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+        document.querySelectorAll('.spotlight').forEach(function (card) {
+          card.addEventListener('mousemove', function (e) {
+            var r = card.getBoundingClientRect();
+            card.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+            card.style.setProperty('--my', (e.clientY - r.top) + 'px');
+          });
+        });
+        var tilt = document.getElementById('tilt');
+        if (tilt && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          var stage = tilt.parentElement;
+          stage.addEventListener('mousemove', function (e) {
+            var rect = stage.getBoundingClientRect();
+            var x = (e.clientX - rect.left) / rect.width - 0.5;
+            var y = (e.clientY - rect.top) / rect.height - 0.5;
+            tilt.style.transform = 'rotateY(' + (x * 7) + 'deg) rotateX(' + (-y * 5) + 'deg)';
+          });
+          stage.addEventListener('mouseleave', function () {
+            tilt.style.transform = 'rotateY(0deg) rotateX(0deg)';
+          });
+        }
+      }
+
+      /* Interactive Hero HUD Sandbox */
+      var SCENES = [
+        {
+          pill: 'Coding',
+          provider: 'Gemini Flash',
+          ask: '"Build an LRU cache with fast get and put."',
+          reply: 'Use a Map because JavaScript keeps keys in order. Move any key you read to the end, and drop the oldest key when full.',
+          chip: 'Saved in Chat 1',
+          file: 'lru_cache.js',
+          wave: false,
+          tokens: [
+            { cls: 'tok-k', t: 'class ' }, { cls: 'tok-t', t: 'LRUCache' }, { t: ' {\n' },
+            { cls: 'tok-k', t: '  constructor' }, { t: '(cap) {\n    this.cap = cap;\n    this.map = ' }, { cls: 'tok-k', t: 'new ' }, { cls: 'tok-t', t: 'Map' }, { t: '();\n  }\n' },
+            { cls: 'tok-k', t: '  get' }, { t: '(key) {\n    ' }, { cls: 'tok-k', t: 'if ' }, { t: '(!this.map.has(key)) ' }, { cls: 'tok-k', t: 'return ' }, { cls: 'tok-n', t: '-1' }, { t: ';\n' },
+            { t: '    const v = this.map.get(key);\n    this.map.delete(key);\n    this.map.set(key, v);\n    ' }, { cls: 'tok-k', t: 'return ' }, { t: 'v;\n  }\n}' }
+          ]
+        },
+        {
+          pill: 'Voice Call',
+          provider: 'Offline Whisper',
+          ask: 'Interviewer: "Why does Java HashMap resize at 0.75?"',
+          reply: '0.75 is the sweet spot between space and collisions. Wait too long and chains get slow; resize too early and you waste RAM.',
+          chip: 'Live call audio',
+          file: 'talking_points.txt',
+          wave: true,
+          tokens: [
+            { cls: 'tok-k', t: '1. ' }, { t: 'Prevents bucket collisions.\n' },
+            { cls: 'tok-k', t: '2. ' }, { t: 'Keeps lookup close to ' }, { cls: 'tok-n', t: 'O(1)' }, { t: '.\n' },
+            { cls: 'tok-k', t: '3. ' }, { t: 'Rehashes at ' }, { cls: 'tok-n', t: '12/16' }, { t: ' slots.\n' },
+            { cls: 'tok-k', t: '4. ' }, { t: 'Doubles table capacity each resize.' }
+          ]
+        },
+        {
+          pill: 'Screen Snip',
+          provider: 'Groq Llama 3',
+          ask: 'Snip: "Two Sum - return indices summing to target."',
+          reply: 'Store seen numbers in a hash map while looping once. Check if (target - num) already exists to finish in one pass.',
+          chip: 'Snip read in 18ms',
+          file: 'two_sum.py',
+          wave: false,
+          tokens: [
+            { cls: 'tok-k', t: 'def ' }, { cls: 'tok-t', t: 'two_sum' }, { t: '(nums, target):\n  seen = {}\n  ' },
+            { cls: 'tok-k', t: 'for ' }, { t: 'i, n ' }, { cls: 'tok-k', t: 'in ' }, { cls: 'tok-t', t: 'enumerate' }, { t: '(nums):\n    need = target - n\n    ' },
+            { cls: 'tok-k', t: 'if ' }, { t: 'need ' }, { cls: 'tok-k', t: 'in ' }, { t: 'seen:\n      ' },
+            { cls: 'tok-k', t: 'return ' }, { t: '[seen[need], i]\n    seen[n] = i' }
+          ]
+        }
+      ];
+
+      var typeTarget = document.getElementById('type-code');
+      var sceneIdx = 0;
+      var typeTimer = null;
+      var caret = el('span', 'caret');
+      var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      function renderScene(index) {
+        if (!typeTarget) return;
+        sceneIdx = (index + SCENES.length) % SCENES.length;
+        var s = SCENES[sceneIdx];
+        if (typeTimer) { clearTimeout(typeTimer); typeTimer = null; }
+        document.querySelectorAll('.scene-tab').forEach(function (b) {
+          b.classList.toggle('active', Number(b.getAttribute('data-scene')) === sceneIdx);
+        });
+        document.getElementById('pill-mode').textContent = s.pill;
+        document.getElementById('hud-provider').textContent = s.provider;
+        document.getElementById('hud-ask').textContent = s.ask;
+        document.getElementById('hud-reply').textContent = s.reply;
+        document.getElementById('hud-chip').textContent = s.chip;
+        document.getElementById('hud-fname').textContent = s.file;
+        document.getElementById('hud-wave').classList.toggle('hidden', !s.wave);
+
+        typeTarget.innerHTML = '';
+        typeTarget.appendChild(caret);
+
+        if (reducedMotion) {
+          s.tokens.forEach(function (tok) {
+            typeTarget.insertBefore(tok.cls ? el('span', tok.cls, tok.t) : document.createTextNode(tok.t), caret);
+          });
+          return;
+        }
+        var flat = [];
+        s.tokens.forEach(function (tok) {
+          for (var i = 0; i < tok.t.length; i++) flat.push({ ch: tok.t[i], cls: tok.cls || '' });
+        });
+        var pos = 0;
+        function step() {
+          if (pos < flat.length) {
+            var c = flat[pos++];
+            var prev = caret.previousSibling;
+            if (prev && prev.nodeType === 1 && prev.className === c.cls && c.cls) prev.textContent += c.ch;
+            else if (c.cls) typeTarget.insertBefore(el('span', c.cls, c.ch), caret);
+            else typeTarget.insertBefore(document.createTextNode(c.ch), caret);
+            typeTimer = setTimeout(step, c.ch === '\n' ? 45 : 16);
+          }
+        }
+        step();
+      }
+
+      if (typeTarget) {
+        renderScene(0);
+        document.querySelectorAll('.scene-tab').forEach(function (btn) {
+          btn.addEventListener('click', function () { renderScene(Number(btn.getAttribute('data-scene')) || 0); });
+        });
+        document.getElementById('scene-prev').addEventListener('click', function () { renderScene(sceneIdx - 1); });
+        document.getElementById('scene-next').addEventListener('click', function () { renderScene(sceneIdx + 1); });
+        document.getElementById('demo-copy').addEventListener('click', function () {
+          var code = SCENES[sceneIdx].tokens.map(function (t) { return t.t; }).join('');
+          copyText(code).then(function () {
+            var b = document.getElementById('demo-copy');
+            b.textContent = 'Copied!';
+            b.classList.add('done');
+            setTimeout(function () { b.textContent = 'Copy'; b.classList.remove('done'); }, 1400);
+          });
+        });
+        document.getElementById('demo-type').addEventListener('click', function () {
+          var b = document.getElementById('demo-type');
+          b.textContent = 'Typing...';
+          renderScene(sceneIdx);
+          setTimeout(function () { b.textContent = 'Type'; }, 1600);
+        });
+      }
+
+      var stealthToggle = document.getElementById('stealth-toggle');
+      var stealthLabel = document.getElementById('stealth-toggle-label');
+      var heroTilt = document.getElementById('tilt');
+      if (stealthToggle && heroTilt) {
+        stealthToggle.addEventListener('click', function () {
+          var on = heroTilt.classList.toggle('hidden-on-call');
+          stealthToggle.classList.toggle('call-view', on);
+          if (stealthLabel) stealthLabel.textContent = on ? 'Back to Your View' : 'Preview Zoom View';
+        });
+      }
+
+      /* Interactive Hotkeys */
+      var hotkeyGrid = document.getElementById('hotkey-grid');
+      var hotkeyTip = document.getElementById('hotkey-tip');
+      if (hotkeyGrid && hotkeyTip) {
+        hotkeyGrid.querySelectorAll('.hotkey-card').forEach(function (card) {
+          card.addEventListener('click', function () {
+            hotkeyGrid.querySelectorAll('.hotkey-card').forEach(function (c) { c.classList.remove('active'); });
+            card.classList.add('active');
+            hotkeyTip.textContent = card.getAttribute('data-tip') || '';
+          });
+        });
+      }
+
+      /* Copy buttons */
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          copyText(btn.getAttribute('data-copy') || '').then(function () {
+            btn.textContent = 'Copied!';
+            setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+          });
+        });
+      });
+
+      /* GitHub Releases Downloader */
+      function detectOS() {
+        var ua = (navigator.userAgent || '').toLowerCase();
+        if (ua.indexOf('win') !== -1) return 'windows';
+        if (ua.indexOf('mac') !== -1) return 'macos';
+        if (ua.indexOf('linux') !== -1 || ua.indexOf('x11') !== -1) return 'linux';
+        return 'windows';
+      }
+      var PLATFORMS = [
+        { id: 'windows-nsis', label: 'Windows 10 / 11 (x64)', icon: 'i-windows', note: 'OpenCluely V2 native installer (~6 MB). Fast install, zero extra setup needed.', match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; } },
+        { id: 'checksums', label: 'SHA-256 Checksums', icon: 'i-shield', note: 'Verify your download matches the official GitHub build using PowerShell Get-FileHash.', match: function (n) { return n.indexOf('sha256') !== -1 || n.endsWith('.txt'); } }
+      ];
+      function renderRelease(rel) {
+        var verWrap = document.getElementById('dl-version');
+        var recWrap = document.getElementById('dl-recommend');
+        var grid = document.getElementById('dl-grid');
+        var foot = document.getElementById('dl-foot');
+        var loading = document.getElementById('dl-loading');
+
+        verWrap.innerHTML = '';
+        var tag = el('span', 'tag');
+        tag.appendChild(el('span', 'dot'));
+        tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.0.1') + ' '));
+        if (rel.published_at) tag.appendChild(el('span', 'when', '· released ' + fmtAgo(rel.published_at)));
+        verWrap.appendChild(tag);
+        verWrap.classList.remove('hidden');
+
+        var assets = rel.assets || [];
+        var os = detectOS();
+        var winExe = assets.find(function (a) { var n = (a.name || '').toLowerCase(); return n.endsWith('.exe') && n.indexOf('blockmap') === -1; });
+
+        recWrap.innerHTML = '';
+        if (os === 'windows' && winExe) {
+          var left = el('div', 'rec-left');
+          var recIc = el('div', 'rec-ic'); recIc.appendChild(svgIcon('i-windows')); left.appendChild(recIc);
+          var txt = el('div', 'rec-text');
+          txt.appendChild(el('span', 'rec-label', 'Recommended for your Windows PC'));
+          txt.appendChild(el('span', 'rec-title', 'OpenCluely V2 Installer (' + fmtBytes(winExe.size) + ')'));
+          txt.appendChild(el('span', 'rec-file', winExe.name));
+          left.appendChild(txt);
+          var cta = el('a', 'btn btn-solid');
+          cta.href = winExe.browser_download_url; cta.setAttribute('download', '');
+          cta.appendChild(svgIcon('i-download')); cta.appendChild(document.createTextNode(' Download V2 (.exe)'));
+          recWrap.appendChild(left); recWrap.appendChild(cta);
+          recWrap.classList.remove('hidden');
+        } else if (os !== 'windows') {
+          var leftOs = el('div', 'rec-left');
+          var icOs = el('div', 'rec-ic'); icOs.appendChild(svgIcon(os === 'macos' ? 'i-apple' : 'i-linux')); leftOs.appendChild(icOs);
+          var txtOs = el('div', 'rec-text');
+          txtOs.appendChild(el('span', 'rec-label', 'Heads up (' + (os === 'macos' ? 'macOS' : 'Linux') + ')'));
+          txtOs.appendChild(el('span', 'rec-title', 'OpenCluely V2 is built for Windows 10/11'));
+          txtOs.appendChild(el('span', 'rec-file', 'Looking for macOS or Linux? Our earlier Electron v1 build lives on the v1 branch.'));
+          leftOs.appendChild(txtOs);
+          var v1Btn = el('a', 'btn btn-line');
+          v1Btn.href = 'https://github.com/' + REPO + '/tree/v1'; v1Btn.target = '_blank'; v1Btn.rel = 'noopener noreferrer';
+          v1Btn.appendChild(svgIcon('i-github')); v1Btn.appendChild(document.createTextNode(' Open v1 Archive'));
+          recWrap.appendChild(leftOs); recWrap.appendChild(v1Btn);
+          recWrap.classList.remove('hidden');
+        }
+
+        grid.innerHTML = '';
+        PLATFORMS.forEach(function (p) {
+          var card = el('div', 'platform');
+          var head = el('div', 'platform-head'); head.appendChild(svgIcon(p.icon)); head.appendChild(el('h4', '', p.label));
+          card.appendChild(head); card.appendChild(el('p', 'pnote', p.note));
+          var links = el('div', 'dl-links');
+          var matches = assets.filter(function (a) { return p.match((a.name || '').toLowerCase()); });
+          if (!matches.length) links.appendChild(el('span', 'asset empty', 'Check GitHub Releases for latest V2 builds'));
+          else matches.forEach(function (a) {
+            var row = el('a', 'asset'); row.href = a.browser_download_url; row.setAttribute('download', '');
+            row.appendChild(svgIcon('i-download'));
+            var meta = el('span', 'meta'); meta.appendChild(el('span', 'fname', a.name));
+            if (a.size) meta.appendChild(el('span', 'fsize', fmtBytes(a.size)));
+            row.appendChild(meta); row.appendChild(svgIcon('i-arrow', 'go'));
+            links.appendChild(row);
+          });
+          card.appendChild(links); grid.appendChild(card);
+        });
+
+        var v1Card = el('div', 'platform');
+        var v1Head = el('div', 'platform-head'); v1Head.appendChild(svgIcon('i-linux')); v1Head.appendChild(el('h4', '', 'macOS & Linux (v1 Archive)'));
+        v1Card.appendChild(v1Head); v1Card.appendChild(el('p', 'pnote', 'Need the earlier Mac or Linux build? Everything from v1 stays preserved on the v1 branch.'));
+        var v1Links = el('div', 'dl-links');
+        var v1Row = el('a', 'asset'); v1Row.href = 'https://github.com/' + REPO + '/tree/v1'; v1Row.target = '_blank'; v1Row.rel = 'noopener noreferrer';
+        v1Row.appendChild(svgIcon('i-github'));
+        var v1Meta = el('span', 'meta'); v1Meta.appendChild(el('span', 'fname', 'TechyCSR/OpenCluely (branch: v1)')); v1Meta.appendChild(el('span', 'fsize', 'Older Electron edition for Mac & Linux'));
+        v1Row.appendChild(v1Meta); v1Row.appendChild(svgIcon('i-arrow', 'go')); v1Links.appendChild(v1Row); v1Card.appendChild(v1Links);
+        grid.appendChild(v1Card);
+
+        loading.classList.add('hidden'); grid.classList.remove('hidden'); foot.classList.remove('hidden');
+      }
+
+      if (window.__ocGetJSON) {
+        window.__ocGetJSON('https://api.github.com/repos/' + REPO + '/releases/latest', 'latest_rel')
+          .then(renderRelease)
+          .catch(function () {
+            return window.__ocGetJSON('https://api.github.com/repos/' + REPO + '/releases?per_page=1', 'list_rel')
+              .then(function (list) {
+                if (Array.isArray(list) && list.length) renderRelease(list[0]);
+                else throw new Error('empty');
+              });
+          })
+          .catch(function () {
+            document.getElementById('dl-loading').classList.add('hidden');
+            document.getElementById('dl-error').classList.remove('hidden');
+          });
+      }
+    })();
+  </script>
+</BaseLayout>

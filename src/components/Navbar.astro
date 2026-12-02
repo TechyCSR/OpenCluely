@@ -1,0 +1,58 @@
+---
+interface Props {
+  activePath?: string;
+}
+const { activePath = '/' } = Astro.props;
+const isBlog = activePath.startsWith('/blog');
+---
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a href="/" class="brand" aria-label="OpenCluely home">
+      <svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
+        <circle cx="32" cy="32" r="17" fill="none" stroke="currentColor" stroke-width="6" />
+        <circle cx="32" cy="32" r="6" fill="currentColor" />
+      </svg>
+      <span>OpenCluely</span>
+      <span class="brand-ver">V2</span>
+    </a>
+
+    <nav class="nav-links" aria-label="Primary">
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/#shortcuts">Shortcuts</a>
+      <a href="/#download">Download</a>
+      <a href="/blog" class={`blog-pill${isBlog ? ' active' : ''}`}>Blog</a>
+      <a href="/#faq">FAQ</a>
+    </nav>
+
+    <div class="nav-right">
+      <a class="ghost-pill" href="https://github.com/TechyCSR/OpenCluely" target="_blank" rel="noopener" aria-label="Star OpenCluely on GitHub">
+        <svg class="ic"><use href="#i-github" /></svg>
+        <svg class="ic star-ic"><use href="#i-star" /></svg>
+        <span class="pill-num" id="nav-stars">1.2k</span>
+      </a>
+      <a class="ghost-pill dl-pill-hide-xs" href="https://github.com/TechyCSR/OpenCluely/releases/latest" target="_blank" rel="noopener" aria-label="Total downloads">
+        <svg class="ic dl-ic"><use href="#i-download" /></svg>
+        <span class="pill-num" id="nav-dl">10k+</span>
+      </a>
+      <button class="menu-btn" id="menu-btn" aria-label="Toggle menu" aria-expanded="false" aria-controls="mobile-drawer">
+        <svg class="ic"><use href="#i-menu" /></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="mobile-drawer" id="mobile-drawer" aria-hidden="true">
+    <div class="mobile-drawer-inner">
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/#shortcuts">Shortcuts</a>
+      <a href="/blog">Blog &amp; Guides</a>
+      <a href="/#faq">FAQ</a>
+      <a href="https://github.com/TechyCSR/OpenCluely" target="_blank" rel="noopener">GitHub Repo</a>
+      <a href="/#download" class="mobile-drawer-cta">
+        <svg class="ic"><use href="#i-download" /></svg>
+        <span>Download V2 Free</span>
+      </a>
+    </div>
+  </div>
+</header>

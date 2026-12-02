@@ -1,0 +1,40 @@
+backend:
+  name: github
+  repo: TechyCSR/OpenCluely
+  branch: web
+
+local_backend: true
+
+media_folder: public/media/blog
+public_folder: /media/blog
+
+site_url: https://opencluely.techycsr.dev
+display_url: https://opencluely.techycsr.dev
+
+collections:
+  - name: blog
+    label: Blog Posts
+    folder: src/content/blog
+    extension: mdx
+    format: frontmatter
+    create: true
+    slug: '{{slug}}'
+    sortable_fields:
+      fields: ['pubDate', 'title', 'category']
+      default:
+        field: pubDate
+        direction: descending
+    fields:
+      - { label: 'Title', name: 'title', widget: 'string' }
+      - { label: 'SEO Description', name: 'description', widget: 'text' }
+      - { label: 'Publish Date', name: 'pubDate', widget: 'datetime' }
+      - { label: 'Updated Date', name: 'updatedDate', widget: 'datetime', required: false }
+      - { label: 'Category', name: 'category', widget: 'select', options: ['Engineering', 'Guides', 'Comparisons', 'Stealth', 'Releases'] }
+      - { label: 'Tags', name: 'tags', widget: 'list', default: ['opencluely', 'v2'] }
+      - { label: 'Quick Answer (for readers & AI citations)', name: 'quickAnswer', widget: 'text' }
+      - { label: 'Read Time', name: 'readTime', widget: 'string', default: '4 min read' }
+      - { label: 'Cover Image', name: 'coverImage', widget: 'image', default: '/media/v2-answer-code.png' }
+      - { label: 'Cover Alt Text', name: 'coverAlt', widget: 'string', default: 'OpenCluely V2 interface preview' }
+      - { label: 'Featured', name: 'featured', widget: 'boolean', default: false }
+      - { label: 'Draft', name: 'draft', widget: 'boolean', default: false }
+      - { label: 'Article Body (Markdown / MDX)', name: 'body', widget: 'markdown' }

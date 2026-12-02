@@ -1,0 +1,47 @@
+---
+title: "Stop Copying Messy Chat Replies: Inside V2's Code Sidebar and Auto-Type"
+description: "Why OpenCluely V2 moves code out of chat replies into a clean sidebar, strips comments automatically, and types smoothly into editors with Ctrl+V fallback."
+pubDate: 2026-11-28
+category: Guides
+tags: ["code-sidebar", "auto-type", "shortcuts", "productivity"]
+coverImage: /media/v2-answer-code.png
+coverAlt: "OpenCluely V2 split layout with clean explanation on left and Code Sidebar on right"
+quickAnswer: "OpenCluely V2 automatically cuts fenced code snippets out of AI chat prose into a right-hand Code Sidebar so answers stay uncluttered, strips noisy comments when desired, and lets you either copy in one click or use Play/Pause Auto-Type."
+readTime: 4 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Reading explanations and copying code out of the same scrolling chat bubble gets messy fast, especially when long markdown snippets duplicate code across your screen.
+
+In **OpenCluely V2**, we split those two jobs cleanly apart.
+
+## Clean Split View: Explanations Left, Code Right
+
+Whenever an AI response contains code blocks, V2 extracts them directly into the right-hand **Code Sidebar** and leaves a clean clickable pill in the explanation panel on the left.
+
+Look at how readable that stays in practice:
+
+<AppShot
+  src="/media/v2-answer-code.png"
+  alt="OpenCluely V2 Answer Deck showing clean steps on the left and comment-free JavaScript LRU Cache code in the right sidebar"
+  caption="Code is extracted cleanly into the right sidebar with Copy and Type buttons ready immediately."
+/>
+
+## Built-In Humanized Auto-Type (Play, Pause, End, Esc)
+
+Instead of pasting an entire 40-line solution in one suspicious burst, clicking **Type** inside the Code Sidebar simulates natural human keystrokes directly into whichever editor you focus next.
+
+* **Live Controls:** Start, pause, resume, or stop typing anytime (`Esc` aborts immediately).
+* **Indent Trimming:** Editors like VS Code and browser IDEs auto-indent new lines. V2 optionally strips leading indentation so lines do not drift diagonally across your screen.
+* **Administrator Window Fallback:** On Windows, apps running as Administrator block simulated keystrokes from normal apps for security. Instead of silently failing, V2 detects the block, resets cleanly, and copies your code straight to the clipboard so one `Ctrl+V` pastes it instantly.
+
+## Persistent Multi-Chat Sessions (`< >`)
+
+Every screen snap (`Ctrl+Shift+S`), box snip (`Ctrl+Shift+A`), voice prompt (`Alt+R`), or dragged file stays grouped inside your active chat session instead of vanishing when the window closes.
+
+Use the **`<` and `>` arrows** at the top of the Answer Window to switch between saved problems anytime, or click **`+ New Chat`** for a fresh topic.
+
+<Callout type="note" title="Quick Workflow Tip">
+Press `Ctrl+Shift+S` to solve what is on screen, read the quick summary on the left, click `Type` on the Code Sidebar, and focus your code editor. If you want clicks to pass straight through the floating HUD afterward, press `Alt+A`.
+</Callout>

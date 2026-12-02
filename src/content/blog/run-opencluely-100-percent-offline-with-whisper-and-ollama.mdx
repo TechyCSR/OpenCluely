@@ -1,0 +1,55 @@
+---
+title: "Run an Invisible AI Copilot 100% Offline Using Whisper and Ollama"
+description: "Zero API bills and zero cloud audio uploads. Here is how to pair OpenCluely V2's built-in Whisper voice models with Ollama on your Windows laptop."
+pubDate: 2026-11-29
+category: Guides
+tags: ["offline", "whisper", "ollama", "privacy", "local-ai", "guide"]
+coverImage: /media/v2-settings-audio.png
+coverAlt: "OpenCluely V2 Audio & Whisper settings showing dual capture and offline models"
+quickAnswer: "Download an offline Whisper model inside Preferences -> Audio & Whisper, enable Ollama inside Preferences -> AI Models, and OpenCluely V2 runs completely on your local machine with zero cloud keys and zero per-token costs."
+readTime: 4 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Want an AI helper that keeps every word, screenshot, and line of code on your own computer without paying a penny in API fees? You can set up **OpenCluely V2** to run completely offline in under three minutes.
+
+## Step 1: Turn On Local Voice Recognition
+
+OpenCluely V2 bundles `whisper.cpp` directly inside the installer. You never need to install Python, FFmpeg, or external command-line tools.
+
+Open **Preferences (`Ctrl+,`)** and go to **Audio & Whisper**:
+
+1. Keep **Voice Recognition Engine** set to **Offline Voice (No API Key)**.
+2. Set **Sound Input Source** to **Both (You + Speaker Audio)** so it picks up both your mic and anyone talking on your speakers or headphones.
+3. Click **Download** next to `base.en.q5_1` (~60 MB). It downloads inside the app with pause, resume, and cancel controls, then becomes ready right away.
+
+<AppShot
+  src="/media/v2-settings-audio.png"
+  alt="OpenCluely V2 Audio and Whisper offline model downloader"
+  caption="Inside Preferences -> Audio & Whisper, built-in Whisper models download directly with no extra runtimes required."
+/>
+
+## Step 2: Connect Local Ollama for Private AI Answers
+
+Next, install [Ollama](https://ollama.com/) on Windows and pull a fast coding model such as `qwen2.5-coder:7b`:
+
+```powershell
+ollama pull qwen2.5-coder:7b
+```
+
+Then inside **Preferences -> AI Models**, scroll down to **Ollama**, turn on **Active**, and click **Test**.
+
+<AppShot
+  src="/media/v2-onboarding.png"
+  alt="OpenCluely V2 clean setup screen highlighting offline audio and stealth"
+  caption="The V2 setup wizard verifies your screen-share hiding and connects your AI route in one quick flow."
+/>
+
+## Prefer Cloud Speed? Use Free Tiers Instead
+
+If your laptop does not have enough RAM for a local 7B model, you can keep **voice** 100% offline with Whisper while sending text prompts to **Google Gemini** or **Groq**. Both providers offer free personal API tiers that work smoothly for fast responses without paying monthly subscriptions.
+
+<Callout type="tip" title="Mixing Providers Safely">
+A popular hybrid setup is **Offline Whisper** for dual audio transcription + **Groq (`llama-3.3-70b-versatile`)** or **Gemini Flash** for fast answers, with Ollama enabled as a fallback route if Wi-Fi drops.
+</Callout>

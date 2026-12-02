@@ -1,0 +1,28 @@
+# OpenCluely - robots.txt
+# https://opencluely.techycsr.dev/
+
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /_astro/*.map
+
+Sitemap: https://opencluely.techycsr.dev/sitemap-index.xml
+
+# AI Search Crawlers (explicitly allowed for citations)
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /

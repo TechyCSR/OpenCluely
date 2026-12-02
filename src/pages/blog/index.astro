@@ -1,0 +1,132 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { getCollection } from 'astro:content';
+
+const allPosts = (await getCollection('blog', ({ data }) => !data.draft)).sort(
+  (a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf()
+);
+
+const categories = ['All', ...new Set(allPosts.map((p) => p.data.category))];
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Blog',
+    name: 'OpenCluely V2 Blog',
+    description: 'Guides, comparisons, release notes, and engineering stories from building OpenCluely V2.',
+    url: 'https://opencluely.techycsr.dev/blog',
+    publisher: { '@type': 'Person', name: 'TechyCSR', url: 'https://techycsr.dev' },
+  },
+];
+---
+<BaseLayout
+  title="OpenCluely Blog - Guides, Comparisons, and Engineering Notes"
+  description="Practical guides, comparisons, and engineering behind OpenCluely V2. Learn how screen share hiding, offline Whisper voice, Ollama, and Rust performance work."
+  jsonLd={jsonLd}
+>
+  <section class="blog-hero">
+    <div class="container">
+      <span class="eyebrow">OpenCluely Blog</span>
+      <h1>Real notes, guides, and deep dives</h1>
+      <p>How OpenCluely V2 works under the hood, honest comparisons, offline AI setups, and stories from shipping a 6 MB Rust desktop app.</p>
+      <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+        <a href="/rss.xml" class="btn btn-line" style="min-height:38px;padding:8px 15px;font-size:.84rem">RSS Feed</a>
+        <a href="/#download" class="btn btn-emerald" style="min-height:38px;padding:8px 15px;font-size:.84rem">Get V2 Installer</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:1rem">
+    <div class="container">
+      <div class="blog-toolbar">
+        <div class="filter-pills" id="cat-filters">
+          {categories.map((cat, idx) => (
+            <button type="button" class={`filter-pill${idx === 0 ? ' active' : ''}`} data-cat={cat}>{cat}</button>
+          ))}
+        </div>
+
+        <div class="blog-search">
+          <input type="search" id="blog-search" placeholder="Search articles (press /)" aria-label="Search blog posts" />
+        </div>
+      </div>
+
+      <div class="post-grid" id="post-grid">
+        {allPosts.map((post, i) => {
+          const fmtDate = post.data.pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+          const searchHaystack = `${post.data.title} ${post.data.description} ${post.data.category} ${post.data.tags.join(' ')}`.toLowerCase();
+          return (
+            <a
+              href={`/blog/${post.id}`}
+              class={`post-card${i === 0 ? ' featured' : ''}`}
+              data-category={post.data.category}
+              data-search={searchHaystack}
+            >
+              <div class="post-cover">
+                <img src={post.data.coverImage} alt={post.data.coverAlt} loading={i === 0 ? 'eager' : 'lazy'} />
+              </div>
+              <div class="post-body">
+                <div class="post-meta">
+                  <span class="cat-tag">{post.data.category}</span>
+                  <span>{fmtDate}</span>
+                  <span>·</span>
+                  <span>{post.data.readTime}</span>
+                </div>
+                <h3>{post.data.title}</h3>
+                <p>{post.data.description}</p>
+                <span class="post-readmore">
+                  Read article
+                  <svg class="ic"><use href="#i-arrow" /></svg>
+                </span>
+              </div>
+            </a>
+          );
+        })}
+      </div>
+
+      <p id="no-posts" class="hidden" style="text-align:center;color:var(--muted);padding:3rem 0">
+        No matching articles found. Try clearing your search filter.
+      </p>
+    </div>
+  </section>
+
+  <script is:inline>
+    (function () {
+      var pills = document.querySelectorAll('#cat-filters .filter-pill');
+      var cards = Array.prototype.slice.call(document.querySelectorAll('#post-grid .post-card'));
+      var input = document.getElementById('blog-search');
+      var empty = document.getElementById('no-posts');
+      var currentCat = 'All';
+
+      function applyFilter() {
+        var q = (input ? input.value : '').trim().toLowerCase();
+        var shown = 0;
+        cards.forEach(function (card) {
+          var catOk = currentCat === 'All' || card.getAttribute('data-category') === currentCat;
+          var qOk = !q || (card.getAttribute('data-search') || '').indexOf(q) !== -1;
+          var show = catOk && qOk;
+          card.classList.toggle('hidden', !show);
+          if (show) shown++;
+        });
+        if (empty) empty.classList.toggle('hidden', shown > 0);
+      }
+
+      pills.forEach(function (p) {
+        p.addEventListener('click', function () {
+          currentCat = p.getAttribute('data-cat') || 'All';
+          pills.forEach(function (other) { other.classList.toggle('active', other === p); });
+          applyFilter();
+        });
+      });
+
+      if (input) {
+        input.addEventListener('input', applyFilter);
+        document.addEventListener('keydown', function (e) {
+          if (e.key === '/' && document.activeElement !== input) {
+            e.preventDefault();
+            input.focus();
+          }
+        });
+      }
+    })();
+  </script>
+</BaseLayout>

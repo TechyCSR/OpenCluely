@@ -1,0 +1,50 @@
+---
+title: "How Screen-Share Hiding Works on Windows (and Honest Limits)"
+description: "A plain-English look at how OpenCluely V2 stays invisible on Zoom, Google Meet, Microsoft Teams, Discord, and OBS, plus where OS lockdown proctors behave differently."
+pubDate: 2026-11-30
+category: Stealth
+tags: ["stealth", "screen-share", "zoom", "google-meet", "proctoring"]
+coverImage: /og-image.png
+coverAlt: "OpenCluely invisible overlay staying hidden from screen sharing"
+quickAnswer: "On Windows 10 and 11, OpenCluely marks its overlay windows with Windows' built-in display capture exclusion flag so Zoom, Meet, Teams, Discord, and OBS skip drawing them. Standard browser tests cannot scan OS processes, whereas full kiosk lockdown apps like Safe Exam Browser inspect running processes."
+readTime: 5 min read
+---
+import DemoVideo from '../../components/blog/DemoVideo.astro';
+import StealthCompare from '../../components/blog/StealthCompare.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+The single most misunderstood feature in desktop copilots is screen-share invisibility. So let's skip hype and explain clearly what works, how you can test it yourself in 10 seconds, and where real technical limits exist.
+
+## What Everyone Else Sees vs. What You See
+
+Try flipping the toggle below to preview how display exclusion behaves during a live call.
+
+<StealthCompare />
+
+Behind the scenes, Windows provides an official window setting (`SetWindowDisplayAffinity` with `WDA_EXCLUDEFROMCAPTURE`, originally built for DRM video players and password overlays). When applied to OpenCluely's floating HUD windows, the Windows Desktop Window Manager literally omits those windows from screen captures, recordings, and call shares while still drawing them on your physical monitor.
+
+## Watch the Real Recording
+
+Here is an actual screen recording taken while sharing a screen in a video call. You see the overlay on your monitor, while the call recording captures only the workspace underneath.
+
+<DemoVideo />
+
+## Focus-Safe Clicking (No Accidental Tab Switches)
+
+Screen pixels are only half the story. In standard browsers like Chrome and Edge, clicking a normal app window causes the webpage to fire a `blur` focus-loss event.
+
+OpenCluely V2 marks the floating **Command Bar** and **Answer Window** as non-activating tool windows (plus optional **Click-Through mode** with `Alt+A`). Clicking buttons or scrolling answers leaves keyboard focus anchored on your editor or call, so you avoid unwanted focus changes during normal workflows.
+
+*(One honest note: if you manually click inside the text input box to type a follow-up question, or open **Preferences (`Ctrl+,`)**, Windows moves focus into OpenCluely temporarily so your keyboard can type into it.)*
+
+## Being Honest About Lockdown Browsers (SEB & Desktop Proctors)
+
+It is important to understand the difference between normal video calls and strict exam lockdown apps:
+
+- **Zoom, Google Meet, Microsoft Teams, Discord, OBS:** Capture pixels from Windows. OpenCluely's windows stay completely invisible.
+- **Standard Browser Assessments (Chrome / Edge):** Sandboxed web pages cannot inspect your computer's process list or detect external windows unless you manually steal focus or paste large blocks rapidly.
+- **Native Desktop Lockdown Apps (Safe Exam Browser, HackerEarth Smart Browser, HackerRank Desktop):** Unlike websites, these install native apps on Windows that scan running process names, check active windows, and in SEB's case switch into an isolated desktop environment. No user-space overlay should claim to be invisible to privileged OS process monitors.
+
+<Callout type="warn" title="Use Responsibly">
+OpenCluely is built for learning, practice, mock prep, and personal productivity. Always follow the rules of any platform, employer, or assessment you participate in.
+</Callout>
