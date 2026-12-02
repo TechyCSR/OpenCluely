@@ -1,29 +1,25 @@
-/* OpenCluely V2 — humans.txt
+/* OpenCluely V2 - humans.txt
    https://opencluely.techycsr.dev/humans.txt
 */
-
-# humans.txt — credits the people behind OpenCluely V2.
 
 # TEAM
 
   Developer & maintainer: TechyCSR
   Site: https://techycsr.dev
   GitHub: https://github.com/TechyCSR
-  𝕏: https://x.com/OpenCluely
+  X: https://x.com/OpenCluely
 
-# SITE
+# STACK
 
-  Standards: HTML5, CSS, vanilla JavaScript
+  Web: HTML5, CSS, vanilla JavaScript
   Desktop: Tauri v2, Rust, Svelte 5, Tailwind v4
-  Audio: Native Win32 WASAPI, Silero VAD v5, whisper.cpp
+  Voice: Win32 WASAPI, Silero VAD v5, whisper.cpp
   AI: 7 BYOK routes (Gemini, OpenAI, Anthropic, Groq, OpenRouter, Ollama, Custom)
 
 # THANKS
 
-  Open source community — for the libraries and inspiration that make this possible.
-  Early users — for the feedback that shaped V2.
+  Open source community and early testers who helped shape V2.
 
 # NO TRACKING
 
-  No analytics, no telemetry, no third-party trackers on this site.
-  This page is the one place where we politely ask you to be tracked.
+  Zero analytics, zero telemetry, zero third-party trackers on this site.

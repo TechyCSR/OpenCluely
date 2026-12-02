@@ -1,4 +1,4 @@
-# OpenCluely — robots.txt
+# OpenCluely - robots.txt
 # https://opencluely.techycsr.dev/
 #
 # All well-behaved crawlers are welcome. The site is a single-page
@@ -19,7 +19,7 @@ Sitemap: https://opencluely.techycsr.dev/sitemap.xml
 # LLM guidance
 # OpenCluely publishes /llms.txt and /llms-full.txt for AI crawlers and assistants.
 
-# AI-specific crawlers — explicit allow, since they obey robots.txt.
+# AI-specific crawlers: explicit allow, since they obey robots.txt.
 User-agent: GPTBot
 Allow: /
 
@@ -93,4 +93,4 @@ Allow: /
 User-agent: TelegramBot
 Allow: /
 
-# No disallowed paths — every public page is open.
+# No disallowed paths: every public page is open.

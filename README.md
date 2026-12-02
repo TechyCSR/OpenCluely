@@ -4,7 +4,7 @@
 
 **The invisible, 100% local-first AI desktop copilot.**
 
-Rebuilt from scratch in **Tauri v2, Rust, and Svelte 5** — an ultra-lightweight (~6 MB) stealth overlay that screen sharing cannot see, hears dual mic + speaker audio offline, reads your screen in milliseconds, extracts comment-free code into a dedicated sidebar, and human-types solutions straight into your editor.
+Rebuilt from scratch in **Tauri v2, Rust, and Svelte 5**. It stays lightweight (~6 MB), stays hidden from Zoom, Google Meet, Microsoft Teams, Discord, and OBS, hears both your mic and call audio offline, reads your screen in milliseconds, moves clean code into its own sidebar, and types solutions smoothly into your editor.
 
 <p>
   <a href="https://github.com/TechyCSR/OpenCluely/stargazers"><img src="https://img.shields.io/github/stars/TechyCSR/OpenCluely?style=for-the-badge&color=111111&labelColor=000000" alt="GitHub Stars" /></a>
@@ -14,8 +14,6 @@ Rebuilt from scratch in **Tauri v2, Rust, and Svelte 5** — an ultra-lightweigh
   <img src="https://img.shields.io/badge/License-MIT-111111?style=for-the-badge&labelColor=000000" alt="MIT License" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-111111?style=for-the-badge&labelColor=000000" alt="Platform Windows x64" />
 </p>
-
-
 
 <a href="https://opencluely.techycsr.dev"><b>Website</b></a> &nbsp;|&nbsp;
 <a href="#download"><b>Download</b></a> &nbsp;|&nbsp;
@@ -36,38 +34,38 @@ https://github.com/user-attachments/assets/896a7140-1e85-405d-bfbe-e05c9f3a816b
 
 ## What It Is
 
-**OpenCluely V2** is a private, open-source desktop AI copilot built for coding interviews, live debugging, technical discussions, and rapid problem solving. It floats quietly over your workspace while staying hidden from Zoom, Google Meet, Microsoft Teams, Discord, and OBS.
+**OpenCluely V2** is a free, private, open-source AI desktop helper built for coding interviews, live debugging, calls, and daily coding. It floats quietly above your apps while staying invisible on Zoom, Google Meet, Microsoft Teams, Discord, and OBS.
 
-No accounts, no subscriptions, and zero telemetry. Every key is saved locally in **Windows Credential Manager**, chats persist locally on your machine until you delete them, and requests go straight from your PC to the AI provider of your choice (or completely offline via Ollama + local Whisper).
+No accounts, no monthly fees, and zero telemetry. Every API key stays encrypted on your computer inside Windows Credential Manager, your chats stay saved locally until you delete them, and requests go straight from your PC to the AI provider you pick (or stay 100% offline with Ollama + Whisper).
 
 ---
 
 ## What Is New in V2
 
-Compared to the [v1 Electron runtime (`v1` branch)](https://github.com/TechyCSR/OpenCluely/tree/v1), **V2** moves the entire engine to native **Rust + Win32 + Tauri v2**:
+Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/OpenCluely/tree/v1), **V2** moves the entire app to native **Rust + Tauri v2**:
 
 | Area | OpenCluely v1 ([`v1`](https://github.com/TechyCSR/OpenCluely/tree/v1)) | **@OpenCluely V2** |
 | :--- | :--- | :--- |
-| **Desktop Runtime** | Electron + Chromium bundle | **Tauri v2 + Rust Core + Svelte 5** (~6 MB standalone `.exe`) |
-| **Screen-Share Stealth** | Basic content protection | **Win32 Capture Exclusion (`WDA_EXCLUDEFROMCAPTURE`) + Non-Focus Guard (`WS_EX_NOACTIVATE`)** |
-| **Audio & Voice** | Python Whisper CLI / Azure | **Native WASAPI Dual Capture (Mic + Speaker Loopback) + Silero VAD v5 + embedded `whisper.cpp`** |
-| **Screen Reading** | Full JPEG upload only | **Multi-Monitor Cursor-Aware Snipping + `Windows.Media.Ocr` Fast-Path + Vision Fallback** |
-| **AI Providers (BYOK)** | Gemini primary | **7 Providers With Automatic Pre-Token Failover** (Gemini, Groq, OpenRouter, OpenAI, Claude, Ollama, Custom) |
-| **Code Workflow** | Inline Markdown blocks | **Dedicated Comment-Free Code Sidebar + Humanized Auto-Type (`Play` / `Pause` / `End`) + Admin `Ctrl+V` Fallback** |
-| **Chat Memory** | In-memory single view | **Persistent Multi-Chat Sessions (`chats.json`) With `< >` Arrows & Isolated Context** |
-| **Dependencies** | Requires Node/Python runtime on setup | **Static MSVC CRT (no `MSVCP140.dll`), auto WebView2 check, bundled fallback UI font** |
+| **Desktop Runtime** | Electron + Chromium bundle | **Tauri v2 + Rust Core + Svelte 5** (~6 MB installer) |
+| **Screen-Share Stealth** | Basic content protection | **Windows Capture Hiding (`WDA_EXCLUDEFROMCAPTURE`) + Non-Focus Mode (`WS_EX_NOACTIVATE`)** |
+| **Audio & Voice** | Python Whisper CLI / Azure | **Dual Capture (Mic + Speaker Loopback) + Silero VAD v5 + built-in `whisper.cpp`** |
+| **Screen Reading** | Full JPEG upload only | **Multi-Monitor Region Snip + Instant Windows OCR + Vision Fallback** |
+| **AI Providers (BYOK)** | Gemini primary | **7 Providers With Auto Failover** (Gemini, Groq, OpenRouter, OpenAI, Claude, Ollama, Custom) |
+| **Code Workflow** | Inline Markdown blocks | **Dedicated Code Sidebar (Comment-Free) + Humanized Auto-Type (`Play` / `Pause` / `End`) + Admin `Ctrl+V` Fallback** |
+| **Chat Memory** | In-memory single view | **Saved Multi-Chat Sessions (`chats.json`) With `< >` Arrows & Isolated Context** |
+| **Dependencies** | Required Node/Python setup | **Self-contained C++ runtime, automatic WebView2 check, bundled Inter font** |
 
 ---
 
 ## Core Highlights
 
-- **100% Invisible on Screen Share & Focus-Safe** — Hides from Zoom, Teams, Meet, Discord, and OBS. Toolbar and answer buttons never steal keyboard focus, preventing browser tab-switch detection alerts.
-- **Invisible Dual Audio Input (Offline)** — Captures your microphone and computer speaker audio simultaneously using native Windows WASAPI. Embedded `whisper.cpp` GGML models (`Base`, `Small`, `Large v3 Turbo`) run locally on CPU with Pause/Resume/Cancel download controls and zero cloud voice cost. Stopping listening (`Alt+R`) flushes any trailing spoken sentence automatically.
-- **Instant Whole-Screen Snap & Multi-Monitor Region Snip** — Snap your full screen (`Ctrl+Shift+S`) or drag a region on any active monitor (`Ctrl+Shift+A`). Local Windows OCR extracts problem statements in milliseconds before falling back to vision when diagrams or images are present.
-- **Comment-Free Code Sidebar & Auto-Type** — Automatically extracts fenced code snippets out of response prose into a clean right-hand Code Sidebar (eliminating inline duplication) stripped of comments for direct pasting or humanized Auto-Type (`Play`, `Pause`, `End`/`Esc`). If targeting an Administrator window blocked by Windows UIPI, code is copied to clipboard automatically for instant `Ctrl+V`.
-- **Persistent Multi-Chat History (`< >`)** — Every Screen Snap, Region Snip, Voice Question, Dropped File, and Chat Follow-up goes strictly to the active chat session. Switch saved chats anytime with `< >` arrows, create `+ New Chat`, or delete individual chats.
-- **Drag-and-Drop Solving & Local Profile** — Drop screenshots (`.png`, `.jpg`, `.webp`) or code/text files directly onto the toolbar or answer window to solve, or drop a `.txt`/`.md` resume in Preferences to tailor behavioral answers.
-- **In-App Quick Start Guide & Diagnostics Logger** — Live filtered logs (`ALL`, `ERROR`, `WARN`, `INFO`) in **Preferences → Guide & Logs**, plus plain-English `(i)` tooltips across every setting, one-click **Reset Defaults**, and **About** tab with live GitHub repository metrics.
+- **Invisible on Screen Share & Focus-Safe:** Hides from Zoom, Teams, Meet, Discord, and OBS. Toolbar and answer buttons never steal keyboard focus, preventing unwanted tab-switch alerts in standard browsers.
+- **Offline Dual Audio Input:** Captures both your microphone and computer speaker audio together on Windows. Built-in Whisper voice models (`Base`, `Small`, `Large v3 Turbo`) run locally on CPU with Pause/Resume/Cancel download controls and zero cloud voice cost. Stopping listening (`Alt+R`) flushes any trailing spoken sentence automatically.
+- **Full Screen Snap & Multi-Monitor Region Snip:** Snap your whole monitor (`Ctrl+Shift+S`) or drag a box over just the problem on whichever monitor your cursor is on (`Ctrl+Shift+A`). Local Windows OCR extracts problem text in milliseconds before falling back to vision for diagrams.
+- **Clean Code Sidebar & Auto-Type:** Cuts code blocks out of chat replies into a clean right-hand Code Sidebar (preventing duplicate clutter) stripped of comments for quick copying or humanized Auto-Type (`Play`, `Pause`, `End`/`Esc`). If targeting an Administrator window blocked by Windows UIPI, code is copied automatically for quick `Ctrl+V`.
+- **Saved Multi-Chat History (`< >`):** Every Screen Snap, Region Snip, Voice Question, Dropped File, and Chat Follow-up goes straight to your active chat. Switch saved chats anytime with `< >` arrows, create `+ New Chat`, or delete individual chats.
+- **Drag-and-Drop Solving & Resume Profile:** Drop screenshots (`.png`, `.jpg`, `.webp`) or code/text files directly onto the toolbar or answer box to solve, or drop a `.txt`/`.md` resume in Preferences to personalize behavioral answers.
+- **In-App Guide, Logs & Polish:** Live filtered logs (`ALL`, `ERROR`, `WARN`, `INFO`) in **Preferences -> Guide & Logs**, plain-English `(i)` tooltips across every setting, one-click **Reset Defaults**, and an **About** tab with live GitHub repository metrics.
 
 ---
 
@@ -75,20 +73,20 @@ Compared to the [v1 Electron runtime (`v1` branch)](https://github.com/TechyCSR/
 
 | Platform | Installer | Status & Notes |
 | :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [OpenCluely V2 Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **NSIS Installer (~6 MB)** · Static CRT, silent WebView2 bootstrapper, clean upgrade overwrite, opens opaque Setup Wizard on first launch. |
-| **macOS & Linux** | — | Platform abstractions (`NSPanel` / `ScreenCaptureKit`) are scoped under `src-tauri/src/platform/`; pre-built V2 installers currently target Windows x64. For v1 cross-platform builds, see the [`v1` branch](https://github.com/TechyCSR/OpenCluely/tree/v1). |
+| **Windows 10 / 11 (x64)** | [OpenCluely V2 Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **NSIS Installer (~6 MB):** Self-contained runtime, silent WebView2 check, clean upgrade overwrite, and solid dark Setup Wizard on first run. |
+| **macOS & Linux** | Available in `v1` | Pre-built V2 installers currently target Windows x64. For macOS and Linux Electron builds, see the [`v1` branch](https://github.com/TechyCSR/OpenCluely/tree/v1). |
 
-> **First-Time Windows SmartScreen Notice:** Direct unsigned GitHub builds show *"Windows protected your PC → More info → Run anyway"* until signed with an Authenticode certificate.
+> **First-Time Windows SmartScreen Notice:** Direct unsigned GitHub builds show *"Windows protected your PC -> More info -> Run anyway"* until signed with an Authenticode certificate. Every release ships with `SHA256SUMS.txt` for verification.
 
 ---
 
-## How It Works (0 → 10 Workflow)
+## How It Works
 
-1. **First Launch Setup** — Setup opens the solid dark **@OpenCluely V2** Onboarding walkthrough: verify screen-share invisibility, choose your AI provider (**Google Gemini**, **Groq**, **OpenRouter**, or offline **Ollama**) and click **Test**, then pick your default offline Whisper model.
-2. **Whole Screen (`Ctrl+Shift+S`) or Region Snip (`Ctrl+Shift+A`)** — Captures your problem and opens the Answer Box immediately with a loading card, streaming explanations on the left and clean code into the **Code Sidebar** on the right.
-3. **Live Voice & Dictation (`Alt+R`)** — Listens to your mic and speaker audio simultaneously, shows live captions, and dictates directly into your active chat session.
-4. **Stay in One Chat or Switch Chats (`< >`)** — All queries stay connected in the selected chat until you click `+ New Chat` or delete the chat.
-5. **Auto-Type Into Editors** — Click **Type** inside the Code Sidebar, focus your editor, and pause, resume, or stop anytime with `Play` / `Pause` / `End` (or `Esc`).
+1. **First Launch Setup:** Opens the solid dark **@OpenCluely V2** Onboarding walkthrough. Verify screen-share invisibility, choose your AI provider (**Google Gemini**, **Groq**, **OpenRouter**, or offline **Ollama**) and click **Test**, then pick your default offline Whisper model.
+2. **Whole Screen (`Ctrl+Shift+S`) or Region Snip (`Ctrl+Shift+A`):** Captures your problem and opens the Answer Box immediately with a loading card, streaming explanations on the left and clean code into the **Code Sidebar** on the right.
+3. **Live Voice & Dictation (`Alt+R`):** Listens to your mic and speaker audio simultaneously, shows live captions, and dictates directly into your active chat session.
+4. **Stay in One Chat or Switch Chats (`< >`):** All queries stay connected in the selected chat until you click `+ New Chat` or delete it.
+5. **Auto-Type Into Editors:** Click **Type** inside the Code Sidebar, focus your editor, and pause, resume, or stop anytime with `Play` / `Pause` / `End` (or `Esc`).
 
 ---
 
@@ -158,7 +156,7 @@ OpenCluely is released under the [MIT License](LICENSE).
 
 ## Privacy & Ethics
 
-OpenCluely collects zero analytics, sends zero telemetry, and requires zero accounts. Audio capture, VAD, Whisper transcription, Windows OCR, chat storage (`chats.json`), and settings (`settings.json`) stay strictly on your local disk, and API keys are stored encrypted by **Windows Credential Manager**. Requests only leave your machine to the AI or cloud STT endpoints you explicitly enable.
+OpenCluely collects zero analytics, sends zero telemetry, and requires zero accounts. Audio capture, VAD, Whisper transcription, Windows OCR, chat storage (`chats.json`), and settings (`settings.json`) stay strictly on your local disk, and API keys stay encrypted by **Windows Credential Manager**. Requests only leave your machine to the AI or cloud STT endpoints you explicitly enable.
 
 OpenCluely is designed for learning, interview practice, and personal productivity. You are responsible for respecting the rules and policies of any platform, employer, or assessment you participate in.
 

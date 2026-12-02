@@ -9,7 +9,7 @@
     <priority>1.0</priority>
     <image:image>
       <image:loc>https://opencluely.techycsr.dev/og-image.png</image:loc>
-      <image:title>OpenCluely V2 — Invisible AI Interview Copilot</image:title>
+      <image:title>OpenCluely V2 - Invisible AI Desktop Copilot</image:title>
       <image:caption>The free, open-source AI interview copilot with a stealth overlay invisible to Zoom, Meet, Teams, Discord, and OBS screen sharing. Native Tauri v2 + Rust.</image:caption>
     </image:image>
     <xhtml:link rel="alternate" hreflang="en" href="https://opencluely.techycsr.dev/" />

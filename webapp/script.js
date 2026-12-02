@@ -1,4 +1,4 @@
-/* OpenCluely V2 — minimalist client script */
+/* OpenCluely V2 - Interactive client script */
 (function () {
   var REPO = 'TechyCSR/OpenCluely';
   var CACHE_PREFIX = 'oc_v2_cache_';
@@ -6,7 +6,7 @@
 
   /* ---------- Utilities ---------- */
   function fmtNum(n) {
-    if (n == null || isNaN(n)) return '—';
+    if (n == null || isNaN(n)) return '--';
     return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
   }
   function fmtBytes(b) {
@@ -56,6 +56,65 @@
     svg.appendChild(use);
     return svg;
   }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () {});
+    }
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (_) {}
+    document.body.removeChild(ta);
+    return Promise.resolve();
+  }
+
+  /* ---------- Cinematic Page Loader (OpenCluely letter sequence -> large white V2) ---------- */
+  var loader = document.getElementById('page-loader');
+  var loaderWord = document.getElementById('loader-word');
+  var loaderV2 = document.getElementById('loader-v2');
+  if (loader) {
+    var loaderTimers = [];
+    var dismissLoader = function () {
+      loaderTimers.forEach(clearTimeout);
+      loader.classList.add('done');
+    };
+
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      dismissLoader();
+    } else {
+      var runLoaderSequence = function () {
+        loaderTimers.push(setTimeout(function () {
+          if (loaderWord) loaderWord.classList.add('fade-out');
+        }, 900));
+        loaderTimers.push(setTimeout(function () {
+          if (loaderV2) loaderV2.classList.add('show');
+        }, 1150));
+        loaderTimers.push(setTimeout(function () {
+          if (loaderV2) loaderV2.classList.add('exit');
+        }, 1680));
+        loaderTimers.push(setTimeout(function () {
+          loader.classList.add('done');
+        }, 1880));
+      };
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', runLoaderSequence, { once: true });
+      } else {
+        runLoaderSequence();
+      }
+      loader.addEventListener('click', dismissLoader, { once: true });
+      document.addEventListener('keydown', function onKey(e) {
+        if (e.key === 'Escape') {
+          dismissLoader();
+          document.removeEventListener('keydown', onKey);
+        }
+      });
+      loaderTimers.push(setTimeout(dismissLoader, 2600));
+    }
+  }
 
   /* ---------- GitHub stars & total downloads ---------- */
   getJSON('https://api.github.com/repos/' + REPO, 'repo').then(function (r) {
@@ -74,23 +133,57 @@
     if (msg && navDl) navDl.textContent = msg;
   }).catch(function () {});
 
-  /* ---------- Mobile drawer ---------- */
+  /* ---------- Smooth Navbar (scroll state, active section, responsive drawer) ---------- */
+  var nav = document.getElementById('nav');
+  if (nav) {
+    var onScroll = function () {
+      nav.classList.toggle('scrolled', window.scrollY > 14);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
+
   var menuBtn = document.getElementById('menu-btn');
   var drawer = document.getElementById('mobile-drawer');
+  function setDrawer(open) {
+    if (!menuBtn || !drawer) return;
+    drawer.classList.toggle('open', open);
+    drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+    menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var use = menuBtn.querySelector('use');
+    if (use) use.setAttribute('href', open ? '#i-close' : '#i-menu');
+  }
   if (menuBtn && drawer) {
-    menuBtn.addEventListener('click', function () {
-      var open = drawer.classList.toggle('open');
-      menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      var use = menuBtn.querySelector('use');
-      if (use) use.setAttribute('href', open ? '#i-close' : '#i-menu');
+    menuBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      setDrawer(!drawer.classList.contains('open'));
     });
     drawer.querySelectorAll('a').forEach(function (a) {
-      a.addEventListener('click', function () {
-        drawer.classList.remove('open');
-        menuBtn.setAttribute('aria-expanded', 'false');
-        var use = menuBtn.querySelector('use');
-        if (use) use.setAttribute('href', '#i-menu');
+      a.addEventListener('click', function () { setDrawer(false); });
+    });
+    document.addEventListener('click', function (e) {
+      if (drawer.classList.contains('open') && nav && !nav.contains(e.target)) setDrawer(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && drawer.classList.contains('open')) setDrawer(false);
+    });
+  }
+
+  /* Active section highlight in navbar */
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll('.nav-links a[href^="#"]'));
+  if ('IntersectionObserver' in window && navLinks.length) {
+    var secObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        var id = '#' + entry.target.id;
+        navLinks.forEach(function (link) {
+          link.classList.toggle('active', link.getAttribute('href') === id);
+        });
       });
+    }, { rootMargin: '-40% 0px -50% 0px' });
+    navLinks.forEach(function (link) {
+      var target = document.querySelector(link.getAttribute('href'));
+      if (target) secObserver.observe(target);
     });
   }
 
@@ -101,78 +194,234 @@
       entries.forEach(function (e) {
         if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
       });
-    }, { threshold: 0.1 });
+    }, { threshold: 0.08 });
     reveals.forEach(function (r) { io.observe(r); });
   } else {
     reveals.forEach(function (r) { r.classList.add('in'); });
   }
 
-  /* ---------- 3D mouse tilt on hero mock ---------- */
+  /* ---------- Bento card cursor spotlight ---------- */
+  if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+    document.querySelectorAll('.spotlight').forEach(function (card) {
+      card.addEventListener('mousemove', function (e) {
+        var r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+        card.style.setProperty('--my', (e.clientY - r.top) + 'px');
+      });
+    });
+  }
+
+  /* ---------- Subtle 3D tilt (desktop fine pointers only) ---------- */
   var tilt = document.getElementById('tilt');
-  if (tilt && window.matchMedia && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (tilt && window.matchMedia && window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     var stage = tilt.parentElement;
     stage.addEventListener('mousemove', function (e) {
       var rect = stage.getBoundingClientRect();
       var x = (e.clientX - rect.left) / rect.width - 0.5;
       var y = (e.clientY - rect.top) / rect.height - 0.5;
-      tilt.style.transform = 'rotateY(' + (x * 9) + 'deg) rotateX(' + (-y * 7) + 'deg)';
+      tilt.style.transform = 'rotateY(' + (x * 7) + 'deg) rotateX(' + (-y * 5) + 'deg)';
     });
     stage.addEventListener('mouseleave', function () {
       tilt.style.transform = 'rotateY(0deg) rotateX(0deg)';
     });
   }
 
-  /* ---------- Looping typewriter code demo in hero ---------- */
-  var typeTarget = document.getElementById('type-code');
-  if (typeTarget) {
-    var TOKENS = [
-      { cls: 'tok-k', t: 'class ' }, { cls: 'tok-t', t: 'LRUCache' }, { t: ' {\n' },
-      { cls: 'tok-k', t: '  constructor' }, { t: '(cap) {\n' },
-      { t: '    this.cap = cap;\n' },
-      { t: '    this.map = ' }, { cls: 'tok-k', t: 'new ' }, { cls: 'tok-t', t: 'Map' }, { t: '();\n' },
-      { t: '  }\n' },
-      { cls: 'tok-k', t: '  get' }, { t: '(key) {\n' },
-      { cls: 'tok-k', t: '    if ' }, { t: '(!this.map.has(key)) ' }, { cls: 'tok-k', t: 'return ' }, { cls: 'tok-n', t: '-1' }, { t: ';\n' },
-      { t: '    const v = this.map.get(key);\n' },
-      { t: '    this.map.delete(key);\n' },
-      { t: '    this.map.set(key, v);\n' },
-      { cls: 'tok-k', t: '    return ' }, { t: 'v;\n' },
-      { t: '  }\n}' }
-    ];
-    var flat = [];
-    TOKENS.forEach(function (tok) {
-      for (var i = 0; i < tok.t.length; i++) flat.push({ ch: tok.t[i], cls: tok.cls || '' });
-    });
-    var idx = 0, caret = el('span', 'caret');
-    typeTarget.appendChild(caret);
-    function tick() {
-      if (idx < flat.length) {
-        var step = flat[idx++];
-        var prev = caret.previousSibling;
-        if (prev && prev.nodeType === 1 && prev.className === step.cls && step.cls) {
-          prev.textContent += step.ch;
-        } else if (step.cls) {
-          typeTarget.insertBefore(el('span', step.cls, step.ch), caret);
-        } else {
-          typeTarget.insertBefore(document.createTextNode(step.ch), caret);
-        }
-        setTimeout(tick, step.ch === '\n' ? 75 : 22);
-      } else {
-        setTimeout(function () {
-          while (typeTarget.firstChild && typeTarget.firstChild !== caret) typeTarget.removeChild(typeTarget.firstChild);
-          idx = 0;
-          tick();
-        }, 3200);
-      }
+  /* ---------- Interactive Hero HUD Sandbox ---------- */
+  var SCENES = [
+    {
+      pill: 'Coding',
+      provider: 'Gemini Flash',
+      ask: '"Build an LRU cache with fast get and put."',
+      reply: 'Use a Map because JavaScript keeps keys in order. Move any key you read to the end, and drop the oldest key when full.',
+      chip: 'Saved in Chat 1',
+      file: 'lru_cache.js',
+      wave: false,
+      tokens: [
+        { cls: 'tok-k', t: 'class ' }, { cls: 'tok-t', t: 'LRUCache' }, { t: ' {\n' },
+        { cls: 'tok-k', t: '  constructor' }, { t: '(cap) {\n' },
+        { t: '    this.cap = cap;\n' },
+        { t: '    this.map = ' }, { cls: 'tok-k', t: 'new ' }, { cls: 'tok-t', t: 'Map' }, { t: '();\n  }\n' },
+        { cls: 'tok-k', t: '  get' }, { t: '(key) {\n' },
+        { cls: 'tok-k', t: '    if ' }, { t: '(!this.map.has(key)) ' }, { cls: 'tok-k', t: 'return ' }, { cls: 'tok-n', t: '-1' }, { t: ';\n' },
+        { t: '    const v = this.map.get(key);\n' },
+        { t: '    this.map.delete(key);\n' },
+        { t: '    this.map.set(key, v);\n' },
+        { cls: 'tok-k', t: '    return ' }, { t: 'v;\n  }\n}' }
+      ]
+    },
+    {
+      pill: 'Voice Call',
+      provider: 'Offline Whisper',
+      ask: 'Interviewer: "Why does Java HashMap resize at 0.75?"',
+      reply: '0.75 is the sweet spot between space and collisions. Wait too long and chains get slow; resize too early and you waste RAM.',
+      chip: 'Live call audio',
+      file: 'talking_points.txt',
+      wave: true,
+      tokens: [
+        { cls: 'tok-k', t: '1. ' }, { t: 'Prevents bucket collisions.\n' },
+        { cls: 'tok-k', t: '2. ' }, { t: 'Keeps lookup close to ' }, { cls: 'tok-n', t: 'O(1)' }, { t: '.\n' },
+        { cls: 'tok-k', t: '3. ' }, { t: 'Rehashes at ' }, { cls: 'tok-n', t: '12/16' }, { t: ' slots.\n' },
+        { cls: 'tok-k', t: '4. ' }, { t: 'Doubles table capacity each resize.' }
+      ]
+    },
+    {
+      pill: 'Screen Snip',
+      provider: 'Groq Llama 3',
+      ask: 'Snip: "Two Sum - return indices summing to target."',
+      reply: 'Store seen numbers in a hash map while looping once. Check if (target - num) already exists to finish in one pass.',
+      chip: 'Snip read in 18ms',
+      file: 'two_sum.py',
+      wave: false,
+      tokens: [
+        { cls: 'tok-k', t: 'def ' }, { cls: 'tok-t', t: 'two_sum' }, { t: '(nums, target):\n' },
+        { t: '  seen = {}\n' },
+        { cls: 'tok-k', t: '  for ' }, { t: 'i, n ' }, { cls: 'tok-k', t: 'in ' }, { cls: 'tok-t', t: 'enumerate' }, { t: '(nums):\n' },
+        { t: '    need = target - n\n' },
+        { cls: 'tok-k', t: '    if ' }, { t: 'need ' }, { cls: 'tok-k', t: 'in ' }, { t: 'seen:\n' },
+        { cls: 'tok-k', t: '      return ' }, { t: '[seen[need], i]\n' },
+        { t: '    seen[n] = i' }
+      ]
     }
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      TOKENS.forEach(function (tok) {
+  ];
+
+  var typeTarget = document.getElementById('type-code');
+  var sceneIdx = 0;
+  var typeTimer = null;
+  var caret = el('span', 'caret');
+  var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function plainSceneCode(scene) {
+    return scene.tokens.map(function (tok) { return tok.t; }).join('');
+  }
+
+  function renderScene(index, instant) {
+    if (!typeTarget) return;
+    sceneIdx = (index + SCENES.length) % SCENES.length;
+    var s = SCENES[sceneIdx];
+
+    if (typeTimer) { clearTimeout(typeTimer); typeTimer = null; }
+    document.querySelectorAll('.scene-tab').forEach(function (b) {
+      b.classList.toggle('active', Number(b.getAttribute('data-scene')) === sceneIdx);
+    });
+
+    var pillMode = document.getElementById('pill-mode');
+    var hudProvider = document.getElementById('hud-provider');
+    var hudAsk = document.getElementById('hud-ask');
+    var hudReply = document.getElementById('hud-reply');
+    var hudChip = document.getElementById('hud-chip');
+    var hudFname = document.getElementById('hud-fname');
+    var hudWave = document.getElementById('hud-wave');
+
+    if (pillMode) pillMode.textContent = s.pill;
+    if (hudProvider) hudProvider.textContent = s.provider;
+    if (hudAsk) hudAsk.textContent = s.ask;
+    if (hudReply) hudReply.textContent = s.reply;
+    if (hudChip) hudChip.textContent = s.chip;
+    if (hudFname) hudFname.textContent = s.file;
+    if (hudWave) hudWave.classList.toggle('hidden', !s.wave);
+
+    typeTarget.innerHTML = '';
+    typeTarget.appendChild(caret);
+
+    if (instant || reducedMotion) {
+      s.tokens.forEach(function (tok) {
         typeTarget.insertBefore(tok.cls ? el('span', tok.cls, tok.t) : document.createTextNode(tok.t), caret);
       });
-    } else {
-      tick();
+      return;
+    }
+
+    var flat = [];
+    s.tokens.forEach(function (tok) {
+      for (var i = 0; i < tok.t.length; i++) flat.push({ ch: tok.t[i], cls: tok.cls || '' });
+    });
+    var pos = 0;
+    function step() {
+      if (pos < flat.length) {
+        var c = flat[pos++];
+        var prev = caret.previousSibling;
+        if (prev && prev.nodeType === 1 && prev.className === c.cls && c.cls) {
+          prev.textContent += c.ch;
+        } else if (c.cls) {
+          typeTarget.insertBefore(el('span', c.cls, c.ch), caret);
+        } else {
+          typeTarget.insertBefore(document.createTextNode(c.ch), caret);
+        }
+        typeTimer = setTimeout(step, c.ch === '\n' ? 45 : 16);
+      }
+    }
+    step();
+  }
+
+  if (typeTarget) {
+    renderScene(0, false);
+    document.querySelectorAll('.scene-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        renderScene(Number(btn.getAttribute('data-scene')) || 0, false);
+      });
+    });
+    var prevBtn = document.getElementById('scene-prev');
+    var nextBtn = document.getElementById('scene-next');
+    if (prevBtn) prevBtn.addEventListener('click', function () { renderScene(sceneIdx - 1, false); });
+    if (nextBtn) nextBtn.addEventListener('click', function () { renderScene(sceneIdx + 1, false); });
+
+    var demoCopy = document.getElementById('demo-copy');
+    if (demoCopy) {
+      demoCopy.addEventListener('click', function () {
+        copyText(plainSceneCode(SCENES[sceneIdx])).then(function () {
+          demoCopy.textContent = 'Copied!';
+          demoCopy.classList.add('done');
+          setTimeout(function () {
+            demoCopy.textContent = 'Copy';
+            demoCopy.classList.remove('done');
+          }, 1400);
+        });
+      });
+    }
+
+    var demoType = document.getElementById('demo-type');
+    if (demoType) {
+      demoType.addEventListener('click', function () {
+        demoType.textContent = 'Typing...';
+        renderScene(sceneIdx, false);
+        setTimeout(function () { demoType.textContent = 'Type'; }, 1600);
+      });
     }
   }
+
+  /* Interactive Stealth Check toggle ("Preview Zoom View") */
+  var stealthToggle = document.getElementById('stealth-toggle');
+  var stealthLabel = document.getElementById('stealth-toggle-label');
+  if (stealthToggle && tilt) {
+    stealthToggle.addEventListener('click', function () {
+      var on = tilt.classList.toggle('hidden-on-call');
+      stealthToggle.classList.toggle('call-view', on);
+      if (stealthLabel) stealthLabel.textContent = on ? 'Back to Your View' : 'Preview Zoom View';
+    });
+  }
+
+  /* ---------- Interactive Hotkey Explorer ---------- */
+  var hotkeyGrid = document.getElementById('hotkey-grid');
+  var hotkeyTip = document.getElementById('hotkey-tip');
+  if (hotkeyGrid && hotkeyTip) {
+    hotkeyGrid.querySelectorAll('.hotkey-card').forEach(function (card) {
+      card.addEventListener('click', function () {
+        hotkeyGrid.querySelectorAll('.hotkey-card').forEach(function (c) { c.classList.remove('active'); });
+        card.classList.add('active');
+        hotkeyTip.textContent = card.getAttribute('data-tip') || '';
+      });
+    });
+  }
+
+  /* ---------- Terminal Copy Buttons ---------- */
+  document.querySelectorAll('.copy-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var val = btn.getAttribute('data-copy') || '';
+      copyText(val).then(function () {
+        btn.textContent = 'Copied!';
+        setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+      });
+    });
+  });
 
   /* ---------- OS detection + GitHub releases ---------- */
   function detectOS() {
@@ -188,14 +437,14 @@
       id: 'windows-nsis',
       label: 'Windows 10 / 11 (x64)',
       icon: 'i-windows',
-      note: 'OpenCluely V2 native Rust + Tauri NSIS installer (~6 MiB). Zero VC++ DLL dependency & bundled WebView2 bootstrapper.',
+      note: 'OpenCluely V2 native installer (~6 MB). Fast install, zero extra setup needed.',
       match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; }
     },
     {
       id: 'checksums',
       label: 'SHA-256 Checksums',
       icon: 'i-shield',
-      note: 'Verify installer integrity in PowerShell with Get-FileHash before running.',
+      note: 'Verify your download matches the official GitHub build using PowerShell Get-FileHash.',
       match: function (n) { return n.indexOf('sha256') !== -1 || n.endsWith('.txt'); }
     }
   ];
@@ -210,7 +459,7 @@
     verWrap.innerHTML = '';
     var tag = el('span', 'tag');
     tag.appendChild(el('span', 'dot'));
-    tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.0.0') + ' '));
+    tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.0.1') + ' '));
     if (rel.published_at) tag.appendChild(el('span', 'when', '· released ' + fmtAgo(rel.published_at)));
     verWrap.appendChild(tag);
     verWrap.classList.remove('hidden');
@@ -247,16 +496,16 @@
       icOs.appendChild(svgIcon(os === 'macos' ? 'i-apple' : 'i-linux'));
       leftOs.appendChild(icOs);
       var txtOs = el('div', 'rec-text');
-      txtOs.appendChild(el('span', 'rec-label', 'Platform notice (' + (os === 'macos' ? 'macOS' : 'Linux') + ')'));
-      txtOs.appendChild(el('span', 'rec-title', 'OpenCluely V2 targets Windows 10/11'));
-      txtOs.appendChild(el('span', 'rec-file', 'Cross-platform macOS & Linux builds live in the legacy v1 archive branch.'));
+      txtOs.appendChild(el('span', 'rec-label', 'Heads up (' + (os === 'macos' ? 'macOS' : 'Linux') + ')'));
+      txtOs.appendChild(el('span', 'rec-title', 'OpenCluely V2 is built for Windows 10/11'));
+      txtOs.appendChild(el('span', 'rec-file', 'Looking for macOS or Linux? Our earlier Electron v1 build lives on the v1 branch.'));
       leftOs.appendChild(txtOs);
       var v1Btn = el('a', 'btn btn-line');
       v1Btn.href = 'https://github.com/' + REPO + '/tree/v1';
       v1Btn.target = '_blank';
       v1Btn.rel = 'noopener noreferrer';
       v1Btn.appendChild(svgIcon('i-github'));
-      v1Btn.appendChild(document.createTextNode(' View v1 Archive'));
+      v1Btn.appendChild(document.createTextNode(' Open v1 Archive'));
       recWrap.appendChild(leftOs);
       recWrap.appendChild(v1Btn);
       recWrap.classList.remove('hidden');
@@ -293,13 +542,12 @@
       grid.appendChild(card);
     });
 
-    /* Add legacy v1 archive card beside V2 cards */
     var v1Card = el('div', 'platform');
     var v1Head = el('div', 'platform-head');
     v1Head.appendChild(svgIcon('i-linux'));
-    v1Head.appendChild(el('h4', '', 'macOS & Linux (Legacy v1)'));
+    v1Head.appendChild(el('h4', '', 'macOS & Linux (v1 Archive)'));
     v1Card.appendChild(v1Head);
-    v1Card.appendChild(el('p', 'pnote', 'Looking for the earlier Electron edition for macOS or Linux? Maintained cleanly on the v1 branch.'));
+    v1Card.appendChild(el('p', 'pnote', 'Need the earlier Mac or Linux build? Everything from v1 stays preserved on the v1 branch.'));
     var v1Links = el('div', 'dl-links');
     var v1Row = el('a', 'asset');
     v1Row.href = 'https://github.com/' + REPO + '/tree/v1';
@@ -308,7 +556,7 @@
     v1Row.appendChild(svgIcon('i-github'));
     var v1Meta = el('span', 'meta');
     v1Meta.appendChild(el('span', 'fname', 'TechyCSR/OpenCluely (branch: v1)'));
-    v1Meta.appendChild(el('span', 'fsize', 'Electron v1 archive for macOS & Linux'));
+    v1Meta.appendChild(el('span', 'fsize', 'Older Electron edition for Mac & Linux'));
     v1Row.appendChild(v1Meta);
     v1Row.appendChild(svgIcon('i-arrow', 'go'));
     v1Links.appendChild(v1Row);

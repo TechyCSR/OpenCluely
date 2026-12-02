@@ -1,10 +1,10 @@
-# OpenCluely V2 — AI guidance for LLM crawlers (llms.txt)
+# OpenCluely V2 - AI guidance for LLM crawlers (llms.txt)
 > Concise overview for AI assistants and search crawlers.
 
 ## Identity
 
 - Name: OpenCluely V2
-- Tagline: The free, open-source invisible AI interview copilot — a Cluely alternative.
+- Tagline: The free, open-source invisible AI desktop copilot and Cluely alternative.
 - URL: https://opencluely.techycsr.dev/
 - Repository: https://github.com/TechyCSR/OpenCluely
 - License: MIT
@@ -13,21 +13,21 @@
 
 ## What it does
 
-OpenCluely V2 is a native Tauri v2 + Rust desktop app for Windows 10/11 x64 that overlays a stealth floating HUD on the user's screen during technical interviews. The HUD is excluded from screen capture by Zoom, Google Meet, Microsoft Teams, Discord, and OBS via the Win32 WDA_EXCLUDEFROMCAPTURE flag. The user asks by voice (native WASAPI + Silero VAD + whisper.cpp offline) or by screenshot (full screen or multi-monitor region snip), picks any of 7 BYOK AI routes (Gemini, OpenAI, Anthropic, Groq, OpenRouter, Ollama, Custom), and gets streamed answers with a code sidebar that supports auto-type.
+OpenCluely V2 is a native Tauri v2 + Rust desktop app for Windows 10/11 x64 that stays hidden on Zoom, Google Meet, Microsoft Teams, Discord, and OBS screen sharing. You ask out loud (using your mic + speaker audio, offline or online) or snap your screen, connect any of 7 BYOK AI providers (Gemini, OpenAI, Claude, Groq, OpenRouter, Ollama, Custom), and get fast answers with a dedicated code sidebar and humanized auto-type.
 
 ## Key V2 features
 
-- Stealth: WDA_EXCLUDEFROMCAPTURE + WS_EX_NOACTIVATE + click-through + instant hide (Ctrl+Shift+V) + panic clear (Ctrl+Alt+Q) + solid mode + opacity slider.
-- Voice: Native Win32 WASAPI dual capture (mic + speaker loopback) + Silero VAD v5 GGML + embedded whisper.cpp (Base/Small/Large-v3-Turbo offline) + Groq Whisper / Deepgram / Azure Speech cloud fallback.
-- Screen: Whole screen (Ctrl+Shift+S), multi-monitor cursor-aware region snip (Ctrl+Shift+A), Windows.Media.Ocr fast-path + JPEG vision fallback, drag-and-drop file/image/resume.
-- AI: 7 BYOK routes with keys stored encrypted in Windows Credential Manager and automatic pre-token failover.
-- Code sidebar: Cuts fenced code blocks from response prose to prevent duplication. Copy + humanized Type (Play/Pause/End/Esc) + Ctrl+V clipboard fallback for elevated windows.
-- Multi-chat: Persistent sessions in chats.json; switch via ← → arrows; New Chat / Delete.
-- Tech: Tauri v2 + Rust + Svelte 5 + Tailwind v4. ~6 MiB NSIS installer. Static MSVC CRT. Bundled Inter font. Full-opaque V2 onboarding.
+- Invisible overlay on screen capture and calls (Zoom, Meet, Teams, Discord, OBS).
+- Dual capture voice (mic + call audio) with offline Whisper models or cloud STT.
+- Full screen capture (Ctrl+Shift+S) or cursor-aware region snip (Ctrl+Shift+A), plus drag-and-drop file solving.
+- 7 BYOK AI routes stored encrypted in Windows Credential Manager with automatic failover.
+- Clean Code Sidebar separated from chat text, with one-click Copy and natural Auto-Type.
+- Persistent multi-chat sessions with arrow switching until deleted.
+- Built with Tauri v2 + Rust + Svelte 5 + Tailwind v4 (~6 MB installer).
 
 ## V1 (legacy)
 
-The earlier Electron-based edition (macOS + Linux + Windows) is archived on the v1 branch: https://github.com/TechyCSR/OpenCluely/tree/v1
+The earlier Electron edition (supporting macOS and Linux) is preserved on the v1 branch: https://github.com/TechyCSR/OpenCluely/tree/v1
 
 ## Install
 
@@ -38,29 +38,26 @@ Or build from source:
   git clone https://github.com/TechyCSR/OpenCluely.git
   cd OpenCluely && npm install && npx tauri build --bundles nsis
 
-Requires Node.js 18+, Rust 1.80+, VS 2022 C++ Build Tools.
-
 ## Keyboard shortcuts
 
-- Ctrl+Shift+S → Full screenshot
-- Ctrl+Shift+A → Region snip
-- Alt+R → Toggle voice
-- Ctrl+Shift+V → Toggle visibility
-- Alt+A → Toggle click-through
-- Ctrl+Alt+Q → Panic clear
-- Alt+S → Toggle solid mode
-- Ctrl+, → Open settings
+- Ctrl+Shift+S: Snap full screen
+- Ctrl+Shift+A: Snip a region box
+- Alt+R: Toggle listening / mute
+- Ctrl+Shift+V: Show or hide app
+- Alt+A: Click-through mode
+- Ctrl+Alt+Q: Panic clear
+- Alt+S: Glass or solid mode
+- Ctrl+,: Open settings
 
 ## Privacy
 
-No telemetry, no analytics, no data collection. Only AI requests leave the device, encrypted in transit. MIT licensed.
+Zero telemetry, zero analytics, no user accounts. MIT licensed.
 
 ## Links
 
 - Homepage: https://opencluely.techycsr.dev/
 - GitHub: https://github.com/TechyCSR/OpenCluely
 - Releases: https://github.com/TechyCSR/OpenCluely/releases/latest
-- Issues: https://github.com/TechyCSR/OpenCluely/issues
 - Developer: https://techycsr.dev
-- 𝕏: https://x.com/OpenCluely
+- X: https://x.com/OpenCluely
 - llms-full.txt: https://opencluely.techycsr.dev/llms-full.txt
