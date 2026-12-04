@@ -6,6 +6,50 @@ const latestPosts = (await getCollection('blog', ({ data }) => !data.draft))
   .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf())
   .slice(0, 3);
 
+const FALLBACK_RELEASE = {
+  tag_name: 'v2.0.1',
+  published_at: '2026-12-01T19:26:43Z',
+  assets: [
+    {
+      name: 'OpenCluely_2.0.1_x64-setup.exe',
+      size: 6291456,
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.1/OpenCluely_2.0.1_x64-setup.exe',
+    },
+    {
+      name: 'SHA256SUMS.txt',
+      size: 256,
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.1/SHA256SUMS.txt',
+    },
+  ],
+};
+
+async function loadInitialRelease() {
+  try {
+    const res = await fetch('https://api.github.com/repos/TechyCSR/OpenCluely/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'OpenCluely-Web' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return FALLBACK_RELEASE;
+    const raw = await res.json();
+    if (!raw || !Array.isArray(raw.assets) || !raw.assets.length) return FALLBACK_RELEASE;
+    return {
+      tag_name: raw.tag_name || FALLBACK_RELEASE.tag_name,
+      published_at: raw.published_at || FALLBACK_RELEASE.published_at,
+      assets: raw.assets.map((a: { name?: string; size?: number; browser_download_url?: string }) => ({
+        name: a.name || '',
+        size: a.size || 0,
+        browser_download_url: a.browser_download_url || '',
+      })),
+    };
+  } catch {
+    return FALLBACK_RELEASE;
+  }
+}
+
+const initialRelease = await loadInitialRelease();
+const initialVer = (initialRelease.tag_name || 'v2.0.1').replace(/^v/i, '');
+const initialDate = (initialRelease.published_at || '2026-12-01').slice(0, 10);
+
 const jsonLd = [
   {
     '@context': 'https://schema.org',
@@ -17,8 +61,8 @@ const jsonLd = [
       'Free, open-source AI desktop copilot invisible to Zoom, Meet, Teams, Discord, and OBS. Features dual mic + speaker voice, screen snipping, 7 BYOK AI providers, dedicated code sidebar with auto-type, and saved chats.',
     url: 'https://opencluely.techycsr.dev/',
     downloadUrl: 'https://github.com/TechyCSR/OpenCluely/releases/latest',
-    softwareVersion: '2.0.1',
-    dateModified: '2026-12-02',
+    softwareVersion: initialVer,
+    dateModified: initialDate,
     author: { '@type': 'Person', name: 'TechyCSR', url: 'https://techycsr.dev' },
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
     license: 'https://opensource.org/licenses/MIT',
@@ -314,6 +358,7 @@ const jsonLd = [
         <a class="btn btn-line" href="https://github.com/TechyCSR/OpenCluely/releases" target="_blank" rel="noopener">See all releases</a>
         <span class="dl-foot-note"><svg class="ic"><use href="#i-shield" /></svg> Includes SHA-256 file check</span>
       </div>
+      <script type="application/json" id="initial-release" set:html={JSON.stringify(initialRelease)}></script>
     </div>
   </section>
 
@@ -764,21 +809,50 @@ npx tauri build --bundles nsis</code></pre>
         loading.classList.add('hidden'); grid.classList.remove('hidden'); foot.classList.remove('hidden');
       }
 
-      if (window.__ocGetJSON) {
-        window.__ocGetJSON('https://api.github.com/repos/' + REPO + '/releases/latest', 'latest_rel')
-          .then(renderRelease)
-          .catch(function () {
-            return window.__ocGetJSON('https://api.github.com/repos/' + REPO + '/releases?per_page=1', 'list_rel')
-              .then(function (list) {
-                if (Array.isArray(list) && list.length) renderRelease(list[0]);
-                else throw new Error('empty');
-              });
-          })
-          .catch(function () {
+      var rendered = false;
+      var initialEl = document.getElementById('initial-release');
+      if (initialEl && initialEl.textContent) {
+        try {
+          var seedRel = JSON.parse(initialEl.textContent);
+          if (seedRel && Array.isArray(seedRel.assets) && seedRel.assets.length) {
+            renderRelease(seedRel);
+            rendered = true;
+          }
+        } catch (_) {}
+      }
+
+      function fetchJSON(url, key) {
+        if (window.__ocGetJSON) return window.__ocGetJSON(url, key);
+        return fetch(url).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        });
+      }
+
+      fetchJSON('https://api.github.com/repos/' + REPO + '/releases/latest', 'latest_rel')
+        .then(function (rel) {
+          if (rel && Array.isArray(rel.assets) && rel.assets.length) {
+            renderRelease(rel);
+            rendered = true;
+          }
+        })
+        .catch(function () {
+          return fetchJSON('https://api.github.com/repos/' + REPO + '/releases?per_page=1', 'list_rel')
+            .then(function (list) {
+              if (Array.isArray(list) && list.length) {
+                renderRelease(list[0]);
+                rendered = true;
+              } else if (!rendered) {
+                throw new Error('empty');
+              }
+            });
+        })
+        .catch(function () {
+          if (!rendered) {
             document.getElementById('dl-loading').classList.add('hidden');
             document.getElementById('dl-error').classList.remove('hidden');
-          });
-      }
+          }
+        });
     })();
   </script>
 </BaseLayout>

@@ -62,6 +62,43 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
   {jsonLd.map((block) => (
     <script type="application/ld+json" set:html={JSON.stringify(block)} />
   ))}
+  <script is:inline>
+    (function () {
+      var CACHE_PREFIX = 'oc_v2_cache_';
+      var CACHE_TTL = 10 * 60 * 1000;
+      function cacheGet(k) {
+        try {
+          var raw = localStorage.getItem(CACHE_PREFIX + k);
+          if (!raw) return null;
+          var obj = JSON.parse(raw);
+          return Date.now() - obj.t < CACHE_TTL ? obj.v : null;
+        } catch (_) { return null; }
+      }
+      function cacheSet(k, v) {
+        try { localStorage.setItem(CACHE_PREFIX + k, JSON.stringify({ t: Date.now(), v: v })); } catch (_) {}
+      }
+      window.__ocGetJSON = function (url, key) {
+        var cached = cacheGet(key);
+        if (cached) return Promise.resolve(cached);
+        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
+        return fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (d) {
+            if (timer) clearTimeout(timer);
+            cacheSet(key, d);
+            return d;
+          })
+          .catch(function (err) {
+            if (timer) clearTimeout(timer);
+            throw err;
+          });
+      };
+    })();
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main" style="position:absolute;left:-9999px;top:0;z-index:999;padding:8px 16px;background:var(--emerald);color:#000;font-weight:700;border-radius:0 0 8px 0;">Skip to content</a>
@@ -99,32 +136,11 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
   <script is:inline>
     (function () {
       var REPO = 'TechyCSR/OpenCluely';
-      var CACHE_PREFIX = 'oc_v2_cache_';
-      var CACHE_TTL = 10 * 60 * 1000;
 
       function fmtNum(n) {
         if (n == null || isNaN(n)) return '--';
         return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
       }
-      function cacheGet(k) {
-        try {
-          var raw = localStorage.getItem(CACHE_PREFIX + k);
-          if (!raw) return null;
-          var obj = JSON.parse(raw);
-          return Date.now() - obj.t < CACHE_TTL ? obj.v : null;
-        } catch (_) { return null; }
-      }
-      function cacheSet(k, v) {
-        try { localStorage.setItem(CACHE_PREFIX + k, JSON.stringify({ t: Date.now(), v: v })); } catch (_) {}
-      }
-      window.__ocGetJSON = function (url, key) {
-        var cached = cacheGet(key);
-        if (cached) return Promise.resolve(cached);
-        return fetch(url).then(function (r) {
-          if (!r.ok) throw new Error('HTTP ' + r.status);
-          return r.json();
-        }).then(function (d) { cacheSet(key, d); return d; });
-      };
 
       /* Page Loader */
       var loader = document.getElementById('page-loader');
