@@ -1,0 +1,46 @@
+---
+title: "How to Get Zero-Bot Call Captions (Mic + System Audio) Without Latency"
+description: "No awkward recording bots joining your Zoom or Google Meet. OpenCluely V2 uses native Windows WASAPI loopback, Silero VAD, and local Whisper to caption both sides privately."
+pubDate: 2026-12-03
+category: Engineering
+tags: ["wasapi-loopback", "silero-vad", "whisper-offline", "no-bot-transcription", "rust-audio"]
+coverImage: /media/v2-settings-audio.png
+coverAlt: "OpenCluely V2 Audio & Whisper settings showing Offline Voice models"
+quickAnswer: "OpenCluely V2 captures both your microphone and Windows speaker loopback directly via native WASAPI (`Mic`, `Loopback`, or `Dual` mode with separate per-channel Silero VAD turn detectors), then transcribes locally with built-in Whisper or Groq/Deepgram/Azure REST without any bot joining your call."
+readTime: 5 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Nothing makes a call weirder than *"Read.ai Bot has requested to join your meeting."*
+
+If you're searching **`live AI call transcription without bot`** or **`capture system audio loopback Windows`**, browser extensions are also unreliable — they break every time Chrome tabs switch or Meet updates its DOM.
+
+OpenCluely V2 skips the browser completely and captures directly at the **Windows WASAPI hardware/loopback layer** in Rust.
+
+## 1. Three Clean Audio Modes (`Mic`, `Loopback`, `Dual`)
+
+Click the mode pill right on your HUD bar (even mid-recording — OpenCluely restarts capture cleanly when toggled):
+
+- **`MIC`:** Dictate follow-ups out loud into your chat input box cleanly.
+- **`SYS` (`Loopback`):** Captures only what comes out of your speakers/headphones (interviewer, teammate, lecture video).
+- **`DUAL`:** Listens to both channels simultaneously using **independent per-channel `SileroVadGgml` + `TurnDetector` pipelines**, so your voice and speaker audio never mash into one scrambled transcript even when two people talk at once.
+
+## 2. Live Captions + One-Click "Answer"
+
+Real speech isn't clean chat prompts — OpenCluely V2 streams finalized lines right into the Answer Deck's cyan voice ticker tagged **`You`** or **`Speaker`**. See a complex question drop? Click **`Answer`** next to the speaker line to solve it in the active chat thread immediately.
+
+## 3. Offline Whisper vs Cloud Speed
+
+<AppShot
+  src="/media/v2-settings-audio.png"
+  alt="OpenCluely V2 Audio & Whisper setup panel"
+  caption="Download built-in Whisper GGML models inside Settings (with Pause/Resume/Cancel controls), or switch to Groq Whisper / Deepgram / Azure Speech."
+/>
+
+- **Offline Voice (`whisper-rs` + `Silero VAD`):** Zero internet required. `base` (~60 MB) runs super fast on everyday laptops; `small.q5_0` (~190 MB) nails technical terms cleanly. (Portable CI flags `GGML_SSE42`/`AVX2` without crashing older non-AVX512 CPUs!)
+- **Groq Whisper / Deepgram / Azure Speech:** Swap in Settings anytime if you want near-instant cloud accuracy with zero local CPU load.
+
+<Callout type="note" title="Pre-flight checks built right in">
+Forgot to download the Whisper model or didn't set your Groq/Deepgram/Azure key + region yet? The Mic button disables cleanly with the exact missing requirement and a one-click jump to **Settings -> Audio & Whisper** — never silent failure.
+</Callout>

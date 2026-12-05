@@ -1,0 +1,49 @@
+---
+title: "Why Buying 'AI Credits' Is Lowkey Cooked (Use Free Gemini + Groq BYOK Keys Instead)"
+description: "Commercial AI copilots mark up raw LLM tokens by 10x. Here's how to plug free Google Gemini and Groq keys into OpenCluely V2 with instant 7-route failover."
+pubDate: 2026-12-03
+category: Guides
+tags: ["byok-ai", "free-gemini-key", "groq-api", "openrouter", "opencluely"]
+coverImage: /media/v2-settings-models.png
+coverAlt: "OpenCluely V2 Preferences AI Models BYOK settings"
+quickAnswer: "SaaS AI overlays charge $20–$99/mo for the exact same Gemini, GPT, Claude, or Llama responses you can hit directly for free or pennies using BYOK keys. OpenCluely V2 stores your keys in Windows Credential Manager and auto-fails over across 7 providers."
+readTime: 4 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Quick math nobody talks about: running 100 average coding questions through **Gemini Flash** or **Groq Llama** costs either **$0.00 on their free developer tiers** or maybe **$0.05** in raw API tokens.
+
+Charging $49/month for "300 AI Credits" is a wild markup. Look at why **BYOK (Bring Your Own Key)** inside **OpenCluely V2** clears SaaS billing completely.
+
+## 1. Two Free Keys You Can Grab in 60 Seconds
+
+- **Google Gemini (`aistudio.google.com`):** Fast multimodal vision + code reasoning with a generous free tier. Ideal primary route for Screen Snap & Snip.
+- **Groq (`console.groq.com`):** Insane tokens-per-second speed for Llama models — plus **Groq Whisper** doubles as ultra-fast cloud speech-to-text if your laptop fans spin up on local Whisper.
+
+## 2. Store Once, Never Lose Rate Limits (7-Route Failover)
+
+In **Settings -> AI Models**, you can toggle any combination of:
+1. **Google Gemini**
+2. **Groq**
+3. **OpenRouter** (unlocks 100+ frontier models under one key)
+4. **OpenAI** (`GPT-4o` / `o3-mini` / `GPT-5`)
+5. **Anthropic Claude** (`Claude Sonnet`)
+6. **Ollama** (100% local offline)
+7. **Custom OpenAI-Compatible** (vLLM, LM Studio, Together, Fireworks, etc.)
+
+If you check `Gemini` + `Groq` + `Ollama` and Gemini ever throws a temporary `429` rate-limit or network hiccup before streaming starts, OpenCluely V2 silently fails over to your next stored key or active local endpoint without making you re-snap your screen.
+
+<AppShot
+  src="/media/v2-settings-models.png"
+  alt="OpenCluely V2 multi-provider key storage and test UI"
+  caption="Hit Test next to any key to verify live connectivity cleanly before your call or study session starts."
+/>
+
+## 3. Keys Never Touch Plaintext Configs
+
+Unlike quick Python scripts that leave `OPENAI_API_KEY=sk-...` sitting inside a plaintext `.env` on Desktop, OpenCluely V2 saves secrets inside native **Windows Credential Manager**, and the in-app ring logger redacts tokens automatically before printing logs.
+
+<Callout type="tip" title="Zero silent failures">
+Wait — ever set a Gemini key and had an app still complain? In `v2.0.2`, if ANY valid cloud key or active local Ollama/Custom endpoint is configured, OpenCluely V2 stays unlocked globally across Snap, Snip, Chat, and Voice Follow-ups — plus every key-gated button tells you upfront if setup is missing with a one-click `Set in Settings` shortcut.
+</Callout>

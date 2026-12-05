@@ -1,0 +1,47 @@
+---
+title: "Speedrunning Screen Snips, Non-Activating HUDs & Panic Shortcuts on Windows 11"
+description: "Why non-activating overlays (WS_EX_NOACTIVATE), instant region snips (Ctrl+Shift+A), and Panic Clear shortcuts change your daily coding workflow."
+pubDate: 2026-12-03
+category: Guides
+tags: ["windows-11-copilot", "non-activating-overlay", "screen-snip-ocr", "panic-shortcut", "productivity"]
+coverImage: /media/v2-pill.png
+coverAlt: "OpenCluely V2 compact pill HUD with shortcuts"
+quickAnswer: "OpenCluely V2 pairs non-activating Win32 overlays (`WS_EX_NOACTIVATE`), cursor-aware multi-monitor region snips (`Ctrl+Shift+A`), click-through glass mode (`Alt+A`), follow-up focus (`Ctrl+Shift+C`), and one-key Panic Clear (`Ctrl+Alt+Q`) so your IDE cursor never gets hijacked."
+readTime: 4 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Have you ever used a "quick helper" overlay that steals window focus the second you click it — knocking your cursor out of VS Code, closing menus, or interrupting a full-screen call? That UX is genuinely mid.
+
+Here is the power-user keyboard + HUD setup inside **OpenCluely V2** so everything stays buttery smooth.
+
+## The Essential Shortcuts Cheat Sheet
+
+| Shortcut | Action | Why It Slaps |
+| :--- | :--- | :--- |
+| **`Ctrl+Shift+S`** | Full Screen Snap | Instant capture + local Windows OCR -> streaming answer |
+| **`Ctrl+Shift+A`** | Cursor-Aware Region Snip | Opens crosshair on whichever monitor your mouse sits on; grabs just the prompt/bug |
+| **`Alt+R`** | Toggle Mic / Loopback | Starts or drains live captions cleanly |
+| **`Ctrl+Shift+C`** | Open & Focus Follow-up | Jumps cursor straight into the follow-up chat input when you actually want to type |
+| **`Alt+A`** | Click-Through Toggle | Click right *through* the HUD onto code or slides behind it |
+| **`Alt+S`** | Glass / Solid Mode | Toggle transparent obsidian HUD vs high-contrast opaque mode |
+| **`Ctrl+Shift+V`** | Show / Hide HUD | Instant toggle on/off without losing your chat history |
+| **`Ctrl+Alt+Q`** | Panic Clear | Kills audio, wipes chats, cancels typing, aborts active solves, and hides everything |
+
+## Why `WS_EX_NOACTIVATE` Matters
+
+In Windows, clicking a normal window triggers `WM_MOUSEACTIVATE` and drags OS focus away from whatever you were doing. OpenCluely V2 subclasses its overlay HWNDs at the Win32 layer:
+
+- Clicking `Snap`, `Snip`, `< >` chat arrows, `Copy`, or dragging the pill returns `MA_NOACTIVATE`, leaving Chrome, Zoom, or your terminal focused.
+- Only when you click the follow-up input (or hit `Ctrl+Shift+C`) does OpenCluely temporarily unlock focus — and the moment you blur or close the deck, `WS_EX_NOACTIVATE` locks right back on.
+
+<AppShot
+  src="/media/v2-pill.png"
+  alt="OpenCluely V2 Command Pill HUD controls"
+  caption="Every high-frequency control lives in a slim non-activating top bar: Snap, Snip, Mic, Mode, Language, Answer Deck, Click-Through, and Settings."
+/>
+
+<Callout type="tip" title="Got a monitor on the left with negative X coordinates?">
+Snipping across mixed-DPI multi-monitor setups (`150%` laptop + `100%` external monitor) works seamlessly — `v2.0.2` handles per-monitor scale conversion and overhanging region trims natively without shifting boxes.
+</Callout>

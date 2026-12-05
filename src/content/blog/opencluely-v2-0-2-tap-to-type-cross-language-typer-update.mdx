@@ -1,0 +1,57 @@
+---
+title: "OpenCluely v2.0.2 Release: Experimental Tap-to-Type, Cross-Language Indentation & Snappier First Snap"
+description: "What shipped in OpenCluely v2.0.2: exact Python/Monaco/LeetCode indentation preservation, experimental Tap-to-Type keystroke mode, customizable 5s live countdown, and instant first-screenshot rendering."
+pubDate: 2026-12-05
+category: Releases
+tags: ["opencluely-v2.0.2", "tap-to-type", "auto-typer", "release-notes", "windows"]
+coverImage: /media/v2-answer-code.png
+coverAlt: "OpenCluely v2.0.2 Code Sidebar with Tap checkbox and live status controls"
+quickAnswer: "OpenCluely v2.0.2 fixes Python/Monaco Auto-Type indentation drift & trailing bracket bugs across all languages, adds customizable pre-type countdowns (default 5s), ships experimental Tap-to-Type mode (type 1 snippet char per key press), eliminates the blank first-screenshot cold-start delay, and hardens Panic Clear & multi-monitor DPI scaling."
+readTime: 4 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Yo — **`v2.0.2`** is live on GitHub Releases and it fixes every rough edge power users caught while testing `v2.0.1` in real editors.
+
+## 1. Exact Multi-Language Auto-Type (Monaco / LeetCode / VS Code Fix)
+
+In `v2.0.1`, stripping leading whitespace meant Python dedents drifted into broken scopes and Monaco `autoClosingBrackets` sometimes left an extra `)` dangling at the bottom.
+
+In `v2.0.2`:
+- Every line keeps its **exact indentation tree** via atomic `Newline { indent }` tokenization.
+- On every newline, `Match Code Editor Auto-Indent` resets editor auto-indent safely to column `0` (`Shift+Home` -> `Space` -> `Backspace`), then injects the snippet's true spaces/tabs cleanly across **Python, C++, Java, Go, Rust, and JS/TS**.
+- Delimiter pairs (`()[]{}"'`) fire real virtual-key + Shift chords (`VkKeyScanW`) so IDEs trigger native `autoClosingOvertype`.
+- Added a customizable **Auto-Type Countdown** (`0s`–`15s`, default **`5s`**) with a live **`Starting in 5s`** badge and instant **Play (Start Now)** / **Stop** controls.
+
+## 2. Experimental: Tap-to-Type Mode (`WH_KEYBOARD_LL`)
+
+Inside **Settings -> Skills & Profile** (right below `Match Code Editor Auto-Indent`, off by default), you can toggle **Tap-to-Type Mode** `[Experimental]`.
+
+When enabled, each snippet in the Code Sidebar shows a **`Tap`** checkbox:
+1. Tick **Tap** on any snippet (scoped to that exact snippet tab!).
+2. Click into your editor.
+3. **Every normal key you tap** (`A–Z`, `0–9`, `Space`, punctuation) gets intercepted cleanly via Windows' low-level keyboard hook and outputs the next exact character or indented newline from your snippet — while `Ctrl`/`Alt`/`Win` shortcuts still pass through normally and `Esc` or unticking stops immediately.
+
+<AppShot
+  src="/media/v2-answer-code.png"
+  alt="OpenCluely v2.0.2 Code Sidebar with Copy, Type, and Tap controls"
+  caption="Copy, Type (with customizable countdown), or experimental Tap-to-Type right from the Code Sidebar."
+/>
+
+## 3. Instant First Screenshot (Zero Cold-Start Blank Screen)
+
+Notice how on `v2.0.1` launching the app fresh and hitting **Snap** for the very first time sometimes showed an empty box briefly before snapping everything in at once?
+
+Fixed cleanly:
+- Rust now commits the loading/OCR card to chat storage and emits `hud:chats-updated` **before** waking the hidden `answer` WebView2 window.
+- Frontend attaches event listeners before bootstrapping and merges state automatically via `visibilitychange` + missed-init recovery so Question + live streaming appear on the very first pixel.
+
+## 4. Plus a Huge Wave of Reliability Fixes
+- **Readiness gating + UI clarity:** Missing API keys or undownloaded Whisper models surface clear explanations + **Set in Settings** buttons everywhere (and any valid cloud/local LLM key unlocks AI smoothly).
+- **Hardened Panic Wipe (`Ctrl+Alt+Q`):** Aborts in-flight capture/OCR/streaming tasks mid-flight so wiped sessions never pop back open.
+- **Audio & Snipper polish:** Dual-mode splits Mic & Loopback VAD cleanly so overlapping speech doesn't mix; `resolve_physical_rect_with_origin` trims overhanging negative multi-monitor drags instead of shifting coordinates; mixed-DPI Answer Deck sizing stays crisp.
+
+<Callout type="tip" title="Grab the new installer">
+Update straight from [GitHub Releases (`v2.0.2`)](https://github.com/TechyCSR/OpenCluely/releases/latest) — verify with `SHA256SUMS.txt` and you're good to go.
+</Callout>
