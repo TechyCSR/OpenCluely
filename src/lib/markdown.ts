@@ -130,7 +130,7 @@ export function renderAssistantMarkdown(
 
   let html = parser.parse(text) as string;
   placeholders.forEach((renderedMath, idx) => {
-    html = html.replaceAll(`${MATH_TOKEN_PREFIX}${idx}_END`, renderedMath);
+    html = html.replaceAll(`${MATH_TOKEN_PREFIX}${idx}_END`, () => renderedMath);
   });
 
   return { html, codeBlocks };

@@ -72,6 +72,8 @@ export const defaultSettings: AppSettings = {
   ],
   typerWpm: 88,
   typerTrimIndent: true,
+  typerDelaySecs: 5,
+  typerTapEnabled: false,
   onboardingCompleted: false,
 };
 
@@ -97,6 +99,9 @@ export function createHudClient() {
     },
     async setPillPopover(expanded: boolean): Promise<void> {
       return invoke('set_pill_popover', { expanded });
+    },
+    async setPillBanner(open: boolean): Promise<void> {
+      return invoke('set_pill_banner', { open });
     },
     async openAnswerDeck(): Promise<void> {
       return invoke('open_answer_deck');
@@ -241,6 +246,9 @@ export function createHudClient() {
     async cancelAutoType(): Promise<void> {
       return invoke('cancel_auto_type');
     },
+    async startTapType(text: string): Promise<void> {
+      return invoke('start_tap_type', { text });
+    },
     async quitApp(): Promise<void> {
       return invoke('quit_app');
     },
@@ -289,11 +297,20 @@ export function createHudClient() {
     onVisibilityChanged(cb: (snap: HudVisibilitySnapshot) => void) {
       return listen<HudVisibilitySnapshot>('hud:visibility-changed', (e) => cb(e.payload));
     },
+    onWhisperModelsUpdated(cb: (models: WhisperModelSpec[]) => void) {
+      return listen<WhisperModelSpec[]>('hud:whisper-models-updated', (e) => cb(e.payload));
+    },
+    onFeatureError(cb: (message: string) => void) {
+      return listen<string>('hud:feature-error', (e) => cb(e.payload));
+    },
     onHistoryCleared(cb: () => void) {
       return listen('hud:history-cleared', () => cb());
     },
     onChatsUpdated(cb: (payload: ChatStorePayload) => void) {
       return listen<ChatStorePayload>('hud:chats-updated', (e) => cb(e.payload));
+    },
+    onFocusFollowup(cb: () => void) {
+      return listen('hud:focus-followup', () => cb());
     },
     onOnboardingReset(cb: () => void) {
       return listen('hud:onboarding-reset', () => cb());

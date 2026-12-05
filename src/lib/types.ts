@@ -170,9 +170,10 @@ export interface AnswerInitPayload {
 }
 
 export interface TyperStatusPayload {
-  state: 'idle' | 'typing' | 'paused' | 'done' | 'cancelled';
+  state: 'idle' | 'countdown' | 'typing' | 'paused' | 'tap' | 'done' | 'cancelled';
   typedChars: number;
   totalChars: number;
+  remainingSecs?: number | null;
 }
 
 export interface AppSettings {
@@ -191,5 +192,7 @@ export interface AppSettings {
   routes: ProviderRoute[];
   typerWpm: number;
   typerTrimIndent: boolean;
+  typerDelaySecs: number;
+  typerTapEnabled: boolean;
   onboardingCompleted: boolean;
 }

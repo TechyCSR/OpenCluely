@@ -43,4 +43,13 @@ describe('renderAssistantMarkdown', () => {
     expect(res.html).not.toContain('def solve');
     expect(res.html).not.toContain('<pre');
   });
+
+  it('does not corrupt surrounding HTML when LaTeX contains replacement pattern tokens like $& or $1', () => {
+    const md = 'Before $\\text{val} = \\$& + \\$1$ After';
+    const res = renderAssistantMarkdown(md);
+    expect(res.html).toContain('Before');
+    expect(res.html).toContain('After');
+    expect(res.html).not.toContain('OPENCLUELY_MATH_TOKEN_');
+    expect(res.html.match(/Before/g)?.length).toBe(1);
+  });
 });
