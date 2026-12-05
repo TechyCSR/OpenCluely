@@ -53,6 +53,10 @@ pub struct ProviderRoute {
     pub enabled: bool,
 }
 
+fn default_typer_delay_secs() -> u8 {
+    5
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -71,6 +75,10 @@ pub struct AppSettings {
     pub routes: Vec<ProviderRoute>,
     pub typer_wpm: u16,
     pub typer_trim_indent: bool,
+    #[serde(default = "default_typer_delay_secs")]
+    pub typer_delay_secs: u8,
+    #[serde(default)]
+    pub typer_tap_enabled: bool,
     pub onboarding_completed: bool,
 }
 
@@ -135,6 +143,8 @@ impl Default for AppSettings {
             ],
             typer_wpm: 88,
             typer_trim_indent: true,
+            typer_delay_secs: default_typer_delay_secs(),
+            typer_tap_enabled: false,
             onboarding_completed: false,
         }
     }
@@ -143,6 +153,7 @@ impl Default for AppSettings {
 /// Ensures missing default provider presets are present and never boots locked in click-through mode.
 pub fn normalize_loaded_settings(mut settings: AppSettings) -> AppSettings {
     settings.stealth.click_through = false;
+    settings.typer_delay_secs = settings.typer_delay_secs.min(15);
     for preset in AppSettings::default().routes {
         if !settings
             .routes

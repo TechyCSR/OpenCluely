@@ -8,7 +8,7 @@ pub mod stt;
 pub mod window_coordinator;
 
 use ai::providers::verify_provider_api_key;
-use ai::router::StreamDelta;
+use ai::router::{StreamDelta, ai_routes_readiness_error};
 use config::chats::{ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, save_chats};
 use config::secrets;
 use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
@@ -20,7 +20,7 @@ use skills::loader::save_custom_skill;
 use skills::profile::{CandidateProfile, load_profile, save_profile};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use stt::vad::SILERO_VAD_MODEL_URL;
 use stt::whisper::{
@@ -44,8 +44,18 @@ pub struct AppState {
     pub coordinator: WindowCoordinator,
     pub pipeline: Arc<PipelineRuntime>,
     pub download_control: DownloadControl,
+    pub active_download: AtomicBool,
+    pub panic_generation: AtomicU64,
     #[cfg(target_os = "windows")]
     pub typer: WindowsKeyTyper,
+}
+
+struct ActiveFlagGuard<'a>(&'a AtomicBool);
+
+impl Drop for ActiveFlagGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +90,7 @@ fn key_presence_map() -> HashMap<String, bool> {
         "custom",
         "deepgram",
         "azure_speech",
+        "azure_region",
     ] {
         map.insert(
             provider.to_string(),
@@ -295,18 +306,23 @@ fn toggle_hud_visibility(
     state.coordinator.toggle_all_visibility(&app, &stealth)
 }
 
-#[tauri::command]
-fn panic_wipe_hud(app: AppHandle, state: State<AppState>) -> Result<HudVisibilitySnapshot, String> {
+fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibilitySnapshot, String> {
+    state.panic_generation.fetch_add(1, Ordering::SeqCst);
     let _ = state.pipeline.stop_listening();
     state.pipeline.clear_history();
     if let Ok(mut chats) = state.chats.lock() {
         chats.reset_all_sessions();
-        let _ = save_chats(&app, &chats);
+        let _ = save_chats(app, &chats);
         let _ = app.emit("hud:chats-updated", &*chats);
     }
     #[cfg(target_os = "windows")]
     state.typer.cancel();
-    state.coordinator.panic_wipe(&app)
+    state.coordinator.panic_wipe(app)
+}
+
+#[tauri::command]
+fn panic_wipe_hud(app: AppHandle, state: State<AppState>) -> Result<HudVisibilitySnapshot, String> {
+    execute_panic_wipe(&app, &state)
 }
 
 #[tauri::command]
@@ -333,6 +349,11 @@ fn set_pill_popover(app: AppHandle, state: State<AppState>, expanded: bool) -> R
 }
 
 #[tauri::command]
+fn set_pill_banner(app: AppHandle, state: State<AppState>, open: bool) -> Result<(), String> {
+    state.coordinator.set_pill_banner(&app, open)
+}
+
+#[tauri::command]
 fn open_answer_deck(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let gap = state.settings.lock().map(|s| s.window_gap_px).unwrap_or(10);
     state.coordinator.open_answer_deck(&app, gap)
@@ -345,12 +366,11 @@ fn close_answer_deck(app: AppHandle, state: State<AppState>) -> Result<(), Strin
 
 #[tauri::command]
 fn open_snipper(app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    let stealth = state
-        .settings
-        .lock()
-        .map(|s| s.stealth.clone())
-        .unwrap_or_default();
-    state.coordinator.open_snipper(&app, &stealth)
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+        return Err(err);
+    }
+    state.coordinator.open_snipper(&app, &settings.stealth)
 }
 
 #[tauri::command]
@@ -572,9 +592,6 @@ fn emit_loading_answer_card(
     source: &str,
     preview_prompt: &str,
 ) {
-    let _ = state
-        .coordinator
-        .open_answer_deck(app, settings.window_gap_px);
     if let Ok(mut chats) = state.chats.lock() {
         chats.upsert_entry_init(
             session_id,
@@ -593,7 +610,11 @@ fn emit_loading_answer_card(
                 created_at: now_ms(),
             },
         );
+        let _ = app.emit("hud:chats-updated", &*chats);
     }
+    let _ = state
+        .coordinator
+        .open_answer_deck(app, settings.window_gap_px);
     let payload = serde_json::json!({
         "sessionId": session_id,
         "requestId": request_id,
@@ -658,16 +679,13 @@ async fn dispatch_answer_prompt(
     state: &State<'_, AppState>,
     req: StreamDispatchRequest,
 ) -> Result<(), String> {
+    let start_panic_gen = state.panic_generation.load(Ordering::Acquire);
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let profile = state
         .profile
         .lock()
         .map_err(|_| "profile lock poisoned".to_string())?
         .clone();
-
-    state
-        .coordinator
-        .open_answer_deck(app, settings.window_gap_px)?;
 
     let history_for_session = if let Ok(mut chats) = state.chats.lock() {
         let hist = chats.history_messages_for(&req.session_id);
@@ -688,10 +706,18 @@ async fn dispatch_answer_prompt(
                 created_at: now_ms(),
             },
         );
+        let _ = app.emit("hud:chats-updated", &*chats);
         hist
     } else {
         state.pipeline.snapshot_history()
     };
+
+    if state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
+        return Err("Cancelled by panic wipe".to_string());
+    }
+    state
+        .coordinator
+        .open_answer_deck(app, settings.window_gap_px)?;
 
     let mut init_payload = serde_json::json!({
         "sessionId": req.session_id,
@@ -725,6 +751,14 @@ async fn dispatch_answer_prompt(
                 history_override: Some(history_for_session),
             },
             |delta| {
+                if app
+                    .state::<AppState>()
+                    .panic_generation
+                    .load(Ordering::Acquire)
+                    != start_panic_gen
+                {
+                    return;
+                }
                 if delta.provider.is_some() {
                     last_provider = delta.provider.clone();
                 }
@@ -748,6 +782,10 @@ async fn dispatch_answer_prompt(
             },
         )
         .await;
+
+    if state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
+        return Err("Cancelled by panic wipe".to_string());
+    }
 
     let (final_content, final_error) = match &stream_res {
         Ok(answer) => (Some(answer.clone()), None),
@@ -786,6 +824,9 @@ async fn capture_and_solve(
         .lock()
         .map_err(|_| "settings lock poisoned".to_string())?
         .clone();
+    if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+        return Err(err);
+    }
     let (scale, origin_override) = if rect.is_some() {
         app.get_webview_window("snipper")
             .map(|w| {
@@ -808,6 +849,7 @@ async fn capture_and_solve(
         (s, None)
     };
 
+    let panic_gen = state.panic_generation.load(Ordering::Acquire);
     let target_session_id = state
         .chats
         .lock()
@@ -846,6 +888,10 @@ async fn capture_and_solve(
     .await
     .map_err(|e| format!("capture worker panicked: {e}"))
     .and_then(|r| r);
+
+    if state.panic_generation.load(Ordering::Acquire) != panic_gen {
+        return Err("Cancelled by panic wipe".to_string());
+    }
 
     let (summary, base_prompt, jpeg) = match capture_res {
         Ok(val) => val,
@@ -897,6 +943,10 @@ async fn ask_ai_prompt(
     prompt: String,
     source: Option<String>,
 ) -> Result<(), String> {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+        return Err(err);
+    }
     let target_session_id = state
         .chats
         .lock()
@@ -926,6 +976,10 @@ async fn solve_dropped_file(
     path: String,
 ) -> Result<(), String> {
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+        return Err(err);
+    }
+    let panic_gen = state.panic_generation.load(Ordering::Acquire);
     let target_session_id = state
         .chats
         .lock()
@@ -948,6 +1002,10 @@ async fn solve_dropped_file(
     .await
     .map_err(|e| format!("drop worker panicked: {e}"))
     .and_then(|r| r);
+
+    if state.panic_generation.load(Ordering::Acquire) != panic_gen {
+        return Err("Cancelled by panic wipe".to_string());
+    }
 
     let prepared = match prepared {
         Ok(p) => p,
@@ -986,10 +1044,20 @@ fn list_whisper_models(state: State<AppState>) -> Vec<WhisperModelSpec> {
 
 #[tauri::command]
 async fn download_whisper_model(
+    app: AppHandle,
     state: State<'_, AppState>,
     model_id: WhisperModelId,
     on_progress: Channel<ModelDownloadProgress>,
 ) -> Result<String, String> {
+    if state
+        .active_download
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Another Whisper model download is already in progress.".to_string());
+    }
+    let _download_guard = ActiveFlagGuard(&state.active_download);
+
     let vad_dest = state.pipeline.models_dir.join("ggml-silero-v5.1.2.bin");
     if !vad_dest.is_file() {
         let _ = download_file_atomic(
@@ -1015,6 +1083,10 @@ async fn download_whisper_model(
         )
         .await?;
     info!(?model_id, path = %path.display(), "whisper model download complete");
+    let _ = app.emit(
+        "hud:whisper-models-updated",
+        state.pipeline.whisper.list_models(),
+    );
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -1142,6 +1214,7 @@ struct TyperStateEvent {
     state: &'static str,
     typed_chars: usize,
     total_chars: usize,
+    remaining_secs: Option<u8>,
 }
 
 #[tauri::command]
@@ -1150,29 +1223,82 @@ async fn auto_type_text(
     state: State<'_, AppState>,
     text: String,
 ) -> Result<(), String> {
-    let (wpm, trim_indent) = state
+    let (wpm, trim_indent, delay_secs) = state
         .settings
         .lock()
-        .map(|s| (s.typer_wpm, s.typer_trim_indent))
-        .unwrap_or((88, true));
+        .map(|s| (s.typer_wpm, s.typer_trim_indent, s.typer_delay_secs.min(15)))
+        .unwrap_or((88, true, 5));
 
     #[cfg(target_os = "windows")]
     {
-        use tauri_plugin_clipboard_manager::ClipboardExt;
+        use platform::windows::typer::build_typer_steps;
+
+        let total_chars = build_typer_steps(&text).len();
+        if total_chars == 0 {
+            return Err("Code snippet is empty — nothing to auto-type.".to_string());
+        }
+        if state.typer.is_active() {
+            return Err("Auto-typer is already active.".to_string());
+        }
+
         let typer = state.typer.clone();
         let app_handle = app.clone();
         let text_for_fallback = text.clone();
-        // Dispatch after short delay so cursor stays cleanly in foreground editor.
-        tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+        let expected_gen = typer.reset();
+
+        if delay_secs > 0 {
+            let mut aborted = false;
+            for rem in (1..=delay_secs).rev() {
+                let _ = app.emit(
+                    "hud:typer-state",
+                    TyperStateEvent {
+                        state: "countdown",
+                        typed_chars: 0,
+                        total_chars,
+                        remaining_secs: Some(rem),
+                    },
+                );
+                for _ in 0..20 {
+                    if typer.current_generation() != expected_gen || typer.is_aborted() {
+                        aborted = true;
+                        break;
+                    }
+                    if typer.should_skip_countdown() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                if aborted || typer.should_skip_countdown() {
+                    break;
+                }
+            }
+            if aborted || typer.current_generation() != expected_gen || typer.is_aborted() {
+                typer.finish_if_gen(expected_gen);
+                if typer.current_generation() == expected_gen {
+                    let _ = app.emit(
+                        "hud:typer-state",
+                        TyperStateEvent {
+                            state: "cancelled",
+                            typed_chars: 0,
+                            total_chars,
+                            remaining_secs: None,
+                        },
+                    );
+                }
+                return Err("Auto-typing stopped".to_string());
+            }
+        }
+
         let res = tokio::task::spawn_blocking(move || {
             let mut last_state = "";
             let mut last_emit_chars = 0usize;
-            typer.type_text_with_progress(
+            typer.type_armed_with_gen(
                 &text,
                 &TyperOptions {
                     wpm,
                     trim_auto_indent: trim_indent,
                 },
+                expected_gen,
                 |state_str, typed_chars, total_chars| {
                     // Emit on every state transition and periodically during typing to keep UI snappy.
                     if state_str != last_state
@@ -1187,6 +1313,7 @@ async fn auto_type_text(
                                 state: state_str,
                                 typed_chars,
                                 total_chars,
+                                remaining_secs: None,
                             },
                         );
                     }
@@ -1197,22 +1324,81 @@ async fn auto_type_text(
         .map_err(|e| format!("typer task error: {e}"))?;
 
         if let Err(err) = res {
-            if err.contains("Administrator") {
-                let _ = app.clipboard().write_text(text_for_fallback);
-                return Err(
-                    "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard — press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
-                        .to_string(),
-                );
-            }
-            return Err(err);
+            return handle_typer_result(&app, err, &text_for_fallback);
         }
         Ok(())
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (app, text, wpm, trim_indent);
+        let _ = (app, text, wpm, trim_indent, delay_secs);
         Err("Auto-typer implemented for Windows in Milestone 1".to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn handle_typer_result(app: &AppHandle, err: String, fallback_text: &str) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    if err.contains("Administrator") {
+        let _ = app.clipboard().write_text(fallback_text);
+        return Err(
+            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard — press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
+                .to_string(),
+        );
+    }
+    Err(err)
+}
+
+#[tauri::command]
+async fn start_tap_type(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<(), String> {
+    let trim_indent = state
+        .settings
+        .lock()
+        .map(|s| s.typer_trim_indent)
+        .unwrap_or(true);
+
+    #[cfg(target_os = "windows")]
+    {
+        use platform::windows::typer::build_typer_steps;
+        if build_typer_steps(&text).is_empty() {
+            return Err("Code snippet is empty — nothing to tap-type.".to_string());
+        }
+        if state.typer.is_active() {
+            state.typer.cancel();
+        }
+        let typer = state.typer.clone();
+        let app_handle = app.clone();
+        let text_for_fallback = text.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            typer.run_tap_session(&text, trim_indent, |state_str, typed_chars, total_chars| {
+                let _ = app_handle.emit(
+                    "hud:typer-state",
+                    TyperStateEvent {
+                        state: state_str,
+                        typed_chars,
+                        total_chars,
+                        remaining_secs: None,
+                    },
+                );
+            })
+        })
+        .await
+        .map_err(|e| format!("tap-typer task error: {e}"))?;
+
+        if let Err(err) = res {
+            return handle_typer_result(&app, err, &text_for_fallback);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, text, trim_indent);
+        Err("Tap-to-Type implemented for Windows only".to_string())
     }
 }
 
@@ -1228,6 +1414,7 @@ fn pause_auto_type(app: AppHandle, state: State<AppState>) {
                     state: "paused",
                     typed_chars: 0,
                     total_chars: 0,
+                    remaining_secs: None,
                 },
             );
         }
@@ -1240,14 +1427,17 @@ fn pause_auto_type(app: AppHandle, state: State<AppState>) {
 fn resume_auto_type(app: AppHandle, state: State<AppState>) {
     #[cfg(target_os = "windows")]
     {
+        let was_paused = state.typer.is_paused();
+        state.typer.skip_countdown();
         state.typer.resume();
-        if state.typer.is_active() {
+        if was_paused && state.typer.is_active() {
             let _ = app.emit(
                 "hud:typer-state",
                 TyperStateEvent {
                     state: "typing",
                     typed_chars: 0,
                     total_chars: 0,
+                    remaining_secs: None,
                 },
             );
         }
@@ -1267,6 +1457,7 @@ fn cancel_auto_type(app: AppHandle, state: State<AppState>) {
                 state: "cancelled",
                 typed_chars: 0,
                 total_chars: 0,
+                remaining_secs: None,
             },
         );
     }
@@ -1312,16 +1503,7 @@ fn register_global_shortcuts(app: &AppHandle) {
                         .toggle_all_visibility(app_handle, &stealth);
                 }
                 "panic" => {
-                    let _ = state.pipeline.stop_listening();
-                    state.pipeline.clear_history();
-                    if let Ok(mut chats) = state.chats.lock() {
-                        chats.reset_all_sessions();
-                        let _ = save_chats(app_handle, &chats);
-                        let _ = app_handle.emit("hud:chats-updated", &*chats);
-                    }
-                    #[cfg(target_os = "windows")]
-                    state.typer.cancel();
-                    let _ = state.coordinator.panic_wipe(app_handle);
+                    let _ = execute_panic_wipe(app_handle, &state);
                 }
                 "click_through" => {
                     if let Ok(mut settings) = state.settings.lock() {
@@ -1339,13 +1521,15 @@ fn register_global_shortcuts(app: &AppHandle) {
                     let _ = app_handle.emit("hud:shortcut-snap", ());
                 }
                 "snip" => {
-                    let stealth = state
-                        .settings
-                        .lock()
-                        .map(|s| s.stealth.clone())
-                        .unwrap_or_default();
-                    let _ = state.coordinator.open_snipper(app_handle, &stealth);
-                    let _ = app_handle.emit("hud:shortcut-snip", ());
+                    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+                    if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+                        let _ = app_handle.emit_to("pill", "hud:feature-error", &err);
+                    } else {
+                        let _ = state
+                            .coordinator
+                            .open_snipper(app_handle, &settings.stealth);
+                        let _ = app_handle.emit("hud:shortcut-snip", ());
+                    }
                 }
                 "mic_toggle" => {
                     let _ = app_handle.emit("hud:shortcut-mic", ());
@@ -1412,6 +1596,8 @@ pub fn run() {
                 coordinator,
                 pipeline,
                 download_control: DownloadControl::default(),
+                active_download: AtomicBool::new(false),
+                panic_generation: AtomicU64::new(0),
                 #[cfg(target_os = "windows")]
                 typer: WindowsKeyTyper::default(),
             });
@@ -1456,6 +1642,7 @@ pub fn run() {
             panic_wipe_hud,
             toggle_click_through,
             set_pill_popover,
+            set_pill_banner,
             open_answer_deck,
             close_answer_deck,
             open_snipper,
@@ -1489,6 +1676,7 @@ pub fn run() {
             save_candidate_profile,
             save_skill_prompt,
             auto_type_text,
+            start_tap_type,
             pause_auto_type,
             resume_auto_type,
             cancel_auto_type,
