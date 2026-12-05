@@ -1,46 +1,46 @@
 ---
-title: "How to Get Zero-Bot Call Captions (Mic + System Audio) Without Latency"
-description: "No awkward recording bots joining your Zoom or Google Meet. OpenCluely V2 uses native Windows WASAPI loopback, Silero VAD, and local Whisper to caption both sides privately."
+title: "Live Call Captions Without Any Awkward Recording Bots Joining Your Meeting"
+description: "Tired of 'Meeting Bot joined the call'? OpenCluely V2 listens to your mic and speaker audio quietly on Windows and turns speech into fast live captions."
 pubDate: 2026-12-03
 category: Engineering
-tags: ["wasapi-loopback", "silero-vad", "whisper-offline", "no-bot-transcription", "rust-audio"]
+tags: ["no-bot-transcription", "live-captions", "whisper-offline", "system-audio", "opencluely"]
 coverImage: /media/v2-settings-audio.png
-coverAlt: "OpenCluely V2 Audio & Whisper settings showing Offline Voice models"
-quickAnswer: "OpenCluely V2 captures both your microphone and Windows speaker loopback directly via native WASAPI (`Mic`, `Loopback`, or `Dual` mode with separate per-channel Silero VAD turn detectors), then transcribes locally with built-in Whisper or Groq/Deepgram/Azure REST without any bot joining your call."
-readTime: 5 min read
+coverAlt: "OpenCluely V2 Audio and Whisper offline voice setup"
+quickAnswer: "OpenCluely V2 captures both your microphone and your speaker audio directly on Windows — with zero meeting bots joining your Zoom or Google Meet. Pick Mic, Speaker, or Dual mode, run built-in offline voice models for free, or switch to Groq/Deepgram/Azure anytime."
+readTime: 4 min read
 ---
 import AppShot from '../../components/blog/AppShot.astro';
 import Callout from '../../components/blog/Callout.astro';
 
-Nothing makes a call weirder than *"Read.ai Bot has requested to join your meeting."*
+Nothing makes a call weirder than *"AI Notetaker Bot is waiting in the lobby."*
 
-If you're searching **`live AI call transcription without bot`** or **`capture system audio loopback Windows`**, browser extensions are also unreliable — they break every time Chrome tabs switch or Meet updates its DOM.
+And browser extensions that try to read Zoom/Meet captions break constantly whenever sites update.
 
-OpenCluely V2 skips the browser completely and captures directly at the **Windows WASAPI hardware/loopback layer** in Rust.
+**OpenCluely V2** skips browser hacks completely and grabs sound cleanly straight from Windows — your mic, your speakers, or both at once.
 
-## 1. Three Clean Audio Modes (`Mic`, `Loopback`, `Dual`)
+## 1. Switch Audio Modes With One Click
 
-Click the mode pill right on your HUD bar (even mid-recording — OpenCluely restarts capture cleanly when toggled):
+Look at the top bar next to the Mic button (you can even flip modes while already listening):
 
-- **`MIC`:** Dictate follow-ups out loud into your chat input box cleanly.
-- **`SYS` (`Loopback`):** Captures only what comes out of your speakers/headphones (interviewer, teammate, lecture video).
-- **`DUAL`:** Listens to both channels simultaneously using **independent per-channel `SileroVadGgml` + `TurnDetector` pipelines**, so your voice and speaker audio never mash into one scrambled transcript even when two people talk at once.
+- **`MIC`:** Dictate follow-up questions with your own voice cleanly into the chat box.
+- **`SYS` (Speaker):** Listens only to whoever is speaking through your headphones/speakers (calls, lectures, tutorials).
+- **`DUAL`:** Listens to **both** sides separately at the same time — so even if two people talk over each other, sentences stay cleanly tagged **`You`** and **`Speaker`** instead of turning into gibberish.
 
-## 2. Live Captions + One-Click "Answer"
+## 2. One-Click "Answer" on Any Spoken Question
 
-Real speech isn't clean chat prompts — OpenCluely V2 streams finalized lines right into the Answer Deck's cyan voice ticker tagged **`You`** or **`Speaker`**. See a complex question drop? Click **`Answer`** next to the speaker line to solve it in the active chat thread immediately.
+Live speech appears in a clean ticker bar inside your Answer window. The moment someone asks a tough question, click **`Answer`** right next to their text and OpenCluely sends it straight into your active chat thread with full context.
 
-## 3. Offline Whisper vs Cloud Speed
+## 3. Free Offline Voice OR Ultra-Fast Cloud Voice
 
 <AppShot
   src="/media/v2-settings-audio.png"
-  alt="OpenCluely V2 Audio & Whisper setup panel"
-  caption="Download built-in Whisper GGML models inside Settings (with Pause/Resume/Cancel controls), or switch to Groq Whisper / Deepgram / Azure Speech."
+  alt="OpenCluely V2 Audio & Whisper settings"
+  caption="Download free offline Whisper models directly inside Settings (with Pause & Cancel anytime), or use Groq Whisper / Deepgram / Azure Speech."
 />
 
-- **Offline Voice (`whisper-rs` + `Silero VAD`):** Zero internet required. `base` (~60 MB) runs super fast on everyday laptops; `small.q5_0` (~190 MB) nails technical terms cleanly. (Portable CI flags `GGML_SSE42`/`AVX2` without crashing older non-AVX512 CPUs!)
-- **Groq Whisper / Deepgram / Azure Speech:** Swap in Settings anytime if you want near-instant cloud accuracy with zero local CPU load.
+- **Offline Voice (Built-in Whisper):** Runs right on your CPU with no internet needed. `base` (~60 MB) feels super snappy on normal laptops; `small.q5_0` (~190 MB) handles technical terms better.
+- **Groq Whisper / Deepgram / Azure:** Flip to a cloud speech engine anytime if you want near-instant captions without heating up your laptop.
 
-<Callout type="note" title="Pre-flight checks built right in">
-Forgot to download the Whisper model or didn't set your Groq/Deepgram/Azure key + region yet? The Mic button disables cleanly with the exact missing requirement and a one-click jump to **Settings -> Audio & Whisper** — never silent failure.
+<Callout type="note" title="Clear errors instead of guessing">
+Forgot to download the offline voice model or missing your Groq/Deepgram/Azure key + region? The Mic button clearly stops and shows an exact **Set in Settings** message instead of pretending to record.
 </Callout>

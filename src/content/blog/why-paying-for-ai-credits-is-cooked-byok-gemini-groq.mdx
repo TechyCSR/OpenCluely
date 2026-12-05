@@ -1,49 +1,49 @@
 ---
-title: "Why Buying 'AI Credits' Is Lowkey Cooked (Use Free Gemini + Groq BYOK Keys Instead)"
-description: "Commercial AI copilots mark up raw LLM tokens by 10x. Here's how to plug free Google Gemini and Groq keys into OpenCluely V2 with instant 7-route failover."
+title: "Why Paying for 'AI Credits' Is a Scam (Use Free Gemini & Groq Keys Instead)"
+description: "Stop paying $49/month for basic AI credits. Here is how to use free Google Gemini and Groq keys inside OpenCluely V2 with automatic backup."
 pubDate: 2026-12-03
 category: Guides
 tags: ["byok-ai", "free-gemini-key", "groq-api", "openrouter", "opencluely"]
 coverImage: /media/v2-settings-models.png
-coverAlt: "OpenCluely V2 Preferences AI Models BYOK settings"
-quickAnswer: "SaaS AI overlays charge $20–$99/mo for the exact same Gemini, GPT, Claude, or Llama responses you can hit directly for free or pennies using BYOK keys. OpenCluely V2 stores your keys in Windows Credential Manager and auto-fails over across 7 providers."
+coverAlt: "OpenCluely V2 AI models setup panel"
+quickAnswer: "Paid AI apps charge $20–$99/mo for the exact same AI models you can use yourself for free or pennies. Add a free Google Gemini or Groq key inside OpenCluely V2 (locked safely in Windows) and turn on automatic backup across 7 providers."
 readTime: 4 min read
 ---
 import AppShot from '../../components/blog/AppShot.astro';
 import Callout from '../../components/blog/Callout.astro';
 
-Quick math nobody talks about: running 100 average coding questions through **Gemini Flash** or **Groq Llama** costs either **$0.00 on their free developer tiers** or maybe **$0.05** in raw API tokens.
+Quick reality check: asking 100 normal coding questions through **Gemini Flash** or **Groq** costs either **$0.00 on their free tier** or literally **a few pennies**.
 
-Charging $49/month for "300 AI Credits" is a wild markup. Look at why **BYOK (Bring Your Own Key)** inside **OpenCluely V2** clears SaaS billing completely.
+So paying $49 a month just to buy "300 AI credits" makes zero sense. Bringing your own key inside **OpenCluely V2** skips the middleman tax completely.
 
-## 1. Two Free Keys You Can Grab in 60 Seconds
+## 1. Two Free Keys You Can Set Up in 1 Minute
 
-- **Google Gemini (`aistudio.google.com`):** Fast multimodal vision + code reasoning with a generous free tier. Ideal primary route for Screen Snap & Snip.
-- **Groq (`console.groq.com`):** Insane tokens-per-second speed for Llama models — plus **Groq Whisper** doubles as ultra-fast cloud speech-to-text if your laptop fans spin up on local Whisper.
+- **Google Gemini (`aistudio.google.com`):** Free API tier, understands both text and screenshots super well, great daily driver.
+- **Groq (`console.groq.com`):** Ridiculously fast answers + doubles as a super fast cloud voice option if your laptop gets warm running offline voice.
 
-## 2. Store Once, Never Lose Rate Limits (7-Route Failover)
+## 2. Plug In Multiple Providers as Backup
 
-In **Settings -> AI Models**, you can toggle any combination of:
+Inside **Settings -> AI Models**, you can connect up to 7 AI options:
 1. **Google Gemini**
 2. **Groq**
-3. **OpenRouter** (unlocks 100+ frontier models under one key)
-4. **OpenAI** (`GPT-4o` / `o3-mini` / `GPT-5`)
-5. **Anthropic Claude** (`Claude Sonnet`)
-6. **Ollama** (100% local offline)
-7. **Custom OpenAI-Compatible** (vLLM, LM Studio, Together, Fireworks, etc.)
+3. **OpenRouter** (one key gives access to almost every popular model)
+4. **OpenAI** (ChatGPT models)
+5. **Anthropic** (Claude models)
+6. **Ollama** (100% free & offline on your own PC)
+7. **Custom Endpoint** (LM Studio, self-hosted servers, etc.)
 
-If you check `Gemini` + `Groq` + `Ollama` and Gemini ever throws a temporary `429` rate-limit or network hiccup before streaming starts, OpenCluely V2 silently fails over to your next stored key or active local endpoint without making you re-snap your screen.
+If your main provider hits a daily free limit or slows down mid-question, OpenCluely V2 automatically jumps to your next enabled key or local Ollama model so you never lose your flow.
 
 <AppShot
   src="/media/v2-settings-models.png"
-  alt="OpenCluely V2 multi-provider key storage and test UI"
-  caption="Hit Test next to any key to verify live connectivity cleanly before your call or study session starts."
+  alt="OpenCluely V2 AI model providers and key test buttons"
+  caption="Paste your key and click Test right inside Settings to make sure it connects before you need it."
 />
 
-## 3. Keys Never Touch Plaintext Configs
+## 3. Your Keys Never Leave Your PC
 
-Unlike quick Python scripts that leave `OPENAI_API_KEY=sk-...` sitting inside a plaintext `.env` on Desktop, OpenCluely V2 saves secrets inside native **Windows Credential Manager**, and the in-app ring logger redacts tokens automatically before printing logs.
+Unlike shady websites or random scripts that save API keys in plain text files, OpenCluely V2 locks your keys inside **Windows' built-in encrypted credential storage** and masks secrets in app logs. Prompts go straight from your laptop to the AI provider you chose — nothing passes through us.
 
-<Callout type="tip" title="Zero silent failures">
-Wait — ever set a Gemini key and had an app still complain? In `v2.0.2`, if ANY valid cloud key or active local Ollama/Custom endpoint is configured, OpenCluely V2 stays unlocked globally across Snap, Snip, Chat, and Voice Follow-ups — plus every key-gated button tells you upfront if setup is missing with a one-click `Set in Settings` shortcut.
+<Callout type="tip" title="Zero confusing setup walls">
+Save any working key (Gemini, Groq, OpenAI, Claude, OpenRouter, or active Ollama) and Snap, Snip, Chat, and Voice Follow-ups unlock automatically — and if something isn't configured yet, the app clearly tells you what's missing with a one-click jump to Settings.
 </Callout>

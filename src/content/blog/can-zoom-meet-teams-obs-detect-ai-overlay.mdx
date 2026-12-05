@@ -1,50 +1,48 @@
 ---
-title: "Can Zoom, Meet, Teams, or OBS See Your AI Overlay? The Honest Truth"
-description: "Stop believing cap on TikTok. Here's how Windows WDA_EXCLUDEFROMCAPTURE actually hides OpenCluely V2 from Zoom, Google Meet, Microsoft Teams, Discord, and OBS — plus where the real limits are."
+title: "Can Zoom, Meet, Teams, or OBS See Your AI Overlay? The Real Answer"
+description: "No cap — here is what Zoom, Google Meet, Microsoft Teams, Discord, and OBS can actually see during a screen share, and where hiding has real limits."
 pubDate: 2026-12-04
 category: Stealth
-tags: ["can-zoom-detect-ai", "undetectable-screen-share", "setwindowdisplayaffinity", "zoom-overlay", "obs-invisible"]
+tags: ["can-zoom-detect-ai", "undetectable-screen-share", "zoom-overlay", "obs-invisible", "stealth"]
 coverImage: /media/v2-pill.png
-coverAlt: "OpenCluely V2 stealth overlay bar hidden from screen capture"
-quickAnswer: "When OpenCluely V2 enables WDA_EXCLUDEFROMCAPTURE, Desktop Window Manager omits the HUD pixels from full-screen and window captures in Zoom, Google Meet, Microsoft Teams, Discord, and OBS. It does not claim to bypass hardware cameras or dedicated kernel anti-cheat proctors."
-readTime: 5 min read
+coverAlt: "OpenCluely V2 floating bar hidden from screen capture"
+quickAnswer: "OpenCluely V2 uses a built-in Windows privacy flag so Zoom, Google Meet, Microsoft Teams, Discord, and OBS skip the app completely when sharing your screen. Just keep in mind: nothing can hide from an actual phone/room camera or strict company-locked computers."
+readTime: 4 min read
 ---
 import StealthCompare from '../../components/blog/StealthCompare.astro';
 import Callout from '../../components/blog/Callout.astro';
 
-Every week someone asks **`can interviewers see AI overlays on screen share`** or **`can Zoom detect Cluely`** because sketchy landing pages promise *"100% undetectable quantum cloak"* and never explain the actual Windows API underneath.
+Everyone asks **`can Zoom see my AI window`** or **`can interviewers see overlays on screen share`** because random websites hype up fake "magic cloak" claims without telling you how it really works.
 
-No cap — here is what actually happens inside Windows when you share your screen.
+Here is the real, simple truth with zero fluff.
 
-## How Hiding Actually Works on Windows 10 & 11
+## How Windows Actually Hides It
 
-Every OpenCluely V2 overlay window calls Windows' native `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` before showing up on screen.
+Windows 10 and 11 have a built-in privacy switch for desktop windows. When a window turns that switch on, Windows tells your screen recorder: *"Show this window on the user's monitor, but leave it completely invisible in screen shares and screenshots."*
 
-That flag tells the **Windows Desktop Window Manager (DWM)** compositor: *"Render these pixels to the user's physical display adapter, but strip this window out of every software capture pipeline."*
-
-Because Zoom, Google Meet, Microsoft Teams, Discord, Snipping Tool, and OBS Studio all capture through Windows desktop duplication (`DXGI`) or graphics capture APIs, your overlay simply doesn't exist in the outgoing video frame.
+Because **Zoom, Google Meet, Microsoft Teams, Discord, Windows Snipping Tool, and OBS** all grab pixels through Windows screen capture, OpenCluely V2 simply isn't there on the shared video. Only your desktop, slides, or code editor behind it shows up.
 
 <StealthCompare />
 
-## Even Better: Stealth That Actually Sticks
+## Extra Details That Keep Things Smooth
 
-Display affinity alone isn't enough if clicking your overlay steals focus or lights up `Alt+Tab`:
+Hiding pixels is only half of it — other tiny giveaways ruin apps way more often:
 
-1. **Hidden from `Alt+Tab` & Taskbar (`WS_EX_TOOLWINDOW`):** Never pops up an awkward preview thumbnail when you switch apps.
-2. **Non-Activating Windows (`WS_EX_NOACTIVATE`):** Clicking Snap, scrolling answers, or dragging the pill never pulls cursor focus out of Chrome, Zoom, or VS Code.
-3. **Click-Through Mode (`Alt+A`):** Sends mouse clicks straight through the HUD to the window behind it.
-4. **Live Readiness Check:** Right inside Onboarding and Settings, OpenCluely tells you honestly if your display driver applied capture exclusion cleanly (`Hidden from screen share · Glass view`) or flagged a driver limitation.
+- **Doesn't show up in `Alt+Tab` or Taskbar:** Switching windows won't accidentally flash an awkward preview thumbnail.
+- **Never steals your mouse focus:** Clicking buttons on the OpenCluely bar or scrolling through answers won't unfocus Chrome, VS Code, or your call window.
+- **Click-Through mode (`Alt+A`):** Lets mouse clicks pass straight through the floating answer box to whatever window sits behind it.
+- **Built-in status badge:** During setup and in Settings, OpenCluely tells you straight up if your graphics driver supports capture hiding cleanly.
 
-## Real Limits Nobody Should Lie About
+## What It Cannot Hide From (Honest Limits)
 
-Any tool claiming to bypass **everything** is lying. Be smart about these real boundaries:
+Don't trust anyone claiming a tool beats *everything* on Earth:
 
-- **Physical cameras:** A webcam pointed at your monitor obviously sees your physical pixels.
-- **Locked enterprise laptops / strict kernel anti-cheat:** Kernel proctors or locked corporate EDR policies can inspect running `.exe` processes regardless of DWM capture flags.
-- **Mirroring / external HDMI capture cards:** Hardware capture dongles record the raw display signal *after* DWM renders it to your monitor!
+- **A camera pointed at your screen:** Obviously, hardware cameras see whatever is physically lit up on your monitor.
+- **Strict locked-down exam browsers or company PCs:** Special exam proctoring tools or IT-monitored work laptops can check running apps directly in the background.
+- **External HDMI capture cards:** Capture hardware plugs into your cable after Windows draws the display.
 
-<Callout type="warn" title="Respect platform rules">
-Screen-share exclusion is awesome for clean OBS tutorials, private debugging notes during pair sessions, accessibility, and solo prep. Always respect your employer, school, and platform guidelines.
+<Callout type="warn" title="Use it smartly">
+Screen hiding is great for clean OBS demos, pair debugging without visual clutter, live accessibility captions, and solo prep. Always respect your school, company, and platform rules.
 </Callout>
 
-Want to test it yourself? Share your screen in a private Discord voice channel or OBS preview and hit `Ctrl+Shift+S` — watch OpenCluely vanish from the preview completely.
+Want proof before relying on it? Open OBS Studio or jump on a test Discord call, share your entire monitor, and press `Ctrl+Shift+S` — you'll see OpenCluely completely vanish from the capture preview.
