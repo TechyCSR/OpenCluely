@@ -3,7 +3,7 @@ use crate::platform;
 use crate::platform::traits::{StealthConfig, StealthStatus};
 use serde::Serialize;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(target_os = "windows")]
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -20,10 +20,12 @@ use crate::platform::windows::stealth::{
 pub const ALL_OVERLAY_LABELS: [&str; 5] = ["pill", "answer", "snipper", "settings", "onboarding"];
 pub const PILL_WIDTH_LOGICAL: i32 = 560;
 pub const PILL_HEIGHT_COLLAPSED: i32 = 48;
+pub const PILL_HEIGHT_BANNER: i32 = 88;
 pub const PILL_HEIGHT_POPOVER: i32 = 236;
 pub const TOP_MARGIN_LOGICAL: i32 = 14;
 
 static POPOVER_WATCH_GEN: AtomicU64 = AtomicU64::new(0);
+static PILL_BANNER_OPEN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +48,8 @@ struct CoordinatorState {
     focus_unlocked: bool,
     settings_centered: bool,
     pill_origin: Option<(i32, i32)>,
+    pill_popover_open: bool,
+    pill_banner_open: bool,
 }
 
 impl Default for CoordinatorState {
@@ -59,6 +63,8 @@ impl Default for CoordinatorState {
             focus_unlocked: false,
             settings_centered: false,
             pill_origin: None,
+            pill_popover_open: false,
+            pill_banner_open: false,
         }
     }
 }
@@ -239,8 +245,16 @@ impl WindowCoordinator {
 
         if !next_visible {
             set_focus_unlock_flag(false);
+            PILL_BANNER_OPEN.store(false, Ordering::Release);
+            if let Ok(mut guard) = self.state.lock() {
+                guard.pill_popover_open = false;
+                guard.pill_banner_open = false;
+            }
             if let Some(pill) = app.get_webview_window("pill") {
                 let _ = self.position_pill_top_center(&pill, PILL_HEIGHT_COLLAPSED, has_origin);
+            }
+            if let Some(answer) = app.get_webview_window("answer") {
+                set_focusable_flag(&answer, false);
             }
             for label in ALL_OVERLAY_LABELS {
                 if let Some(win) = app.get_webview_window(label) {
@@ -281,8 +295,17 @@ impl WindowCoordinator {
             guard.snipper_open = false;
             guard.onboarding_open = false;
             guard.focus_unlocked = false;
+            guard.pill_popover_open = false;
+            guard.pill_banner_open = false;
         }
         set_focus_unlock_flag(false);
+        PILL_BANNER_OPEN.store(false, Ordering::Release);
+        if let Some(pill) = app.get_webview_window("pill") {
+            let _ = self.sync_pill_height(&pill);
+        }
+        if let Some(answer) = app.get_webview_window("answer") {
+            set_focusable_flag(&answer, false);
+        }
 
         for label in ALL_OVERLAY_LABELS {
             if let Some(win) = app.get_webview_window(label)
@@ -298,20 +321,47 @@ impl WindowCoordinator {
         Ok(snap)
     }
 
+    fn sync_pill_height(&self, pill: &WebviewWindow) -> Result<(), String> {
+        let (target_h, has_origin) = self
+            .state
+            .lock()
+            .map(|g| {
+                let h = if g.pill_popover_open {
+                    PILL_HEIGHT_POPOVER
+                } else if g.pill_banner_open {
+                    PILL_HEIGHT_BANNER
+                } else {
+                    PILL_HEIGHT_COLLAPSED
+                };
+                (h, g.pill_origin.is_some())
+            })
+            .unwrap_or((PILL_HEIGHT_COLLAPSED, false));
+        let (x, y) = self.position_pill_top_center(pill, target_h, has_origin)?;
+        if let Ok(mut guard) = self.state.lock() {
+            guard.pill_origin = Some((x, y));
+        }
+        Ok(())
+    }
+
+    pub fn set_pill_banner(&self, app: &AppHandle, open: bool) -> Result<(), String> {
+        let pill = app
+            .get_webview_window("pill")
+            .ok_or_else(|| "pill window unavailable".to_string())?;
+        PILL_BANNER_OPEN.store(open, Ordering::Release);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.pill_banner_open = open;
+        }
+        self.sync_pill_height(&pill)
+    }
+
     pub fn set_pill_popover(&self, app: &AppHandle, expanded: bool) -> Result<(), String> {
         let pill = app
             .get_webview_window("pill")
             .ok_or_else(|| "pill window unavailable".to_string())?;
-        let target_h = if expanded {
-            PILL_HEIGHT_POPOVER
-        } else {
-            PILL_HEIGHT_COLLAPSED
-        };
-        let has_origin = self.state.lock().ok().and_then(|g| g.pill_origin).is_some();
-        let (x, y) = self.position_pill_top_center(&pill, target_h, has_origin)?;
         if let Ok(mut guard) = self.state.lock() {
-            guard.pill_origin = Some((x, y));
+            guard.pill_popover_open = expanded;
         }
+        self.sync_pill_height(&pill)?;
 
         let watch_gen = POPOVER_WATCH_GEN
             .fetch_add(1, Ordering::SeqCst)
@@ -338,25 +388,43 @@ impl WindowCoordinator {
             .ok_or_else(|| "answer window unavailable".to_string())?;
 
         let scale = pill.scale_factor().unwrap_or(1.0);
+        let answer_scale = answer.scale_factor().unwrap_or(scale);
         let pill_pos = pill.outer_position().map_err(|e| e.to_string())?;
         let pill_w_physical = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
         let gap_physical = (f64::from(gap_px) * scale).round() as i32;
-        let collapsed_h_physical = (f64::from(PILL_HEIGHT_COLLAPSED) * scale).round() as i32;
+        let banner_open = self
+            .state
+            .lock()
+            .map(|g| g.pill_banner_open)
+            .unwrap_or(false);
+        let pill_logical_h = if banner_open {
+            PILL_HEIGHT_BANNER
+        } else {
+            PILL_HEIGHT_COLLAPSED
+        };
+        let pill_h_physical = (f64::from(pill_logical_h) * scale).round() as i32;
         let default_w = (760.0 * scale).round() as i32;
         let default_h = (480.0 * scale).round() as i32;
-        let min_w = (520.0 * scale).round() as i32;
-        let min_h = (280.0 * scale).round() as i32;
 
-        // Preserve user resize when opening again; fall back to default 760x480 otherwise.
+        // Convert prior physical size to logical via answer's own DPI before applying Pill's monitor DPI.
         let (width_physical, answer_h_physical) = match answer.outer_size() {
-            Ok(sz) if sz.width as i32 >= min_w && sz.height as i32 >= min_h => {
-                (sz.width as i32, sz.height as i32)
+            Ok(sz) => {
+                let logical_w = f64::from(sz.width) / answer_scale.max(0.5);
+                let logical_h = f64::from(sz.height) / answer_scale.max(0.5);
+                if logical_w >= 520.0 && logical_h >= 280.0 {
+                    (
+                        (logical_w * scale).round() as i32,
+                        (logical_h * scale).round() as i32,
+                    )
+                } else {
+                    (default_w, default_h)
+                }
             }
             _ => (default_w, default_h),
         };
 
         let mut target_x = pill_pos.x - (width_physical - pill_w_physical) / 2;
-        let mut target_y = pill_pos.y + collapsed_h_physical + gap_physical;
+        let mut target_y = pill_pos.y + pill_h_physical + gap_physical;
         if let Ok(Some(mon)) = pill.current_monitor() {
             let mon_pos = mon.position();
             let mon_w = mon.size().width as i32;
@@ -371,6 +439,8 @@ impl WindowCoordinator {
             target_y = target_y.clamp(mon_pos.y, max_y);
         }
 
+        let focus_allowed = self.state.lock().map(|g| g.focus_unlocked).unwrap_or(false);
+        set_focusable_flag(&answer, focus_allowed);
         set_rect_no_activate(
             &answer,
             target_x,
@@ -382,9 +452,7 @@ impl WindowCoordinator {
 
         if let Ok(mut guard) = self.state.lock() {
             guard.answer_open = true;
-            if self.is_window_actually_visible(app, "pill") {
-                guard.hud_visible = true;
-            }
+            guard.hud_visible = true;
         }
         self.emit_visibility(app);
         Ok(())
@@ -392,6 +460,7 @@ impl WindowCoordinator {
 
     pub fn close_answer_deck(&self, app: &AppHandle) -> Result<(), String> {
         if let Some(answer) = app.get_webview_window("answer") {
+            set_focusable_flag(&answer, false);
             hide_instant(&answer)?;
         }
         if let Ok(mut guard) = self.state.lock() {
@@ -493,10 +562,10 @@ impl WindowCoordinator {
                 show_no_activate(&win, true)?;
             }
         } else {
-            hide_instant(&win)?;
-            if label == "snipper" {
+            if matches!(label, "snipper" | "answer") {
                 set_focusable_flag(&win, false);
             }
+            hide_instant(&win)?;
         }
         if let Ok(mut guard) = self.state.lock() {
             match label {
@@ -505,6 +574,9 @@ impl WindowCoordinator {
                 "snipper" => guard.snipper_open = visible,
                 "onboarding" => guard.onboarding_open = visible,
                 _ => {}
+            }
+            if visible {
+                guard.hud_visible = true;
             }
             guard.focus_unlocked = guard.settings_open
                 || guard.onboarding_open
@@ -734,7 +806,12 @@ async fn watch_popover_outside_interaction(
             if let Some(pill_win) = app_clone.get_webview_window("pill") {
                 let scale = pill_win.scale_factor().unwrap_or(1.0);
                 let w = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
-                let h = (f64::from(PILL_HEIGHT_COLLAPSED) * scale).round() as i32;
+                let logical_h = if PILL_BANNER_OPEN.load(Ordering::Acquire) {
+                    PILL_HEIGHT_BANNER
+                } else {
+                    PILL_HEIGHT_COLLAPSED
+                };
+                let h = (f64::from(logical_h) * scale).round() as i32;
                 if let Ok(pos) = pill_win.outer_position() {
                     let _ = set_rect_no_activate(&pill_win, pos.x, pos.y, w, h);
                 }

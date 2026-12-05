@@ -120,7 +120,14 @@ impl ChatStore {
 
         if let Some(session) = self.sessions.iter_mut().find(|s| s.id == target_id) {
             session.updated_at = now_ms();
-            if session.entries.is_empty() && !entry.prompt.trim().is_empty() {
+            let prompt_trimmed = entry.prompt.trim();
+            let is_loading_placeholder = prompt_trimmed.starts_with("Capturing ")
+                || prompt_trimmed.starts_with("Reading dropped file");
+            let has_default_title = session.title.starts_with("Chat ") || session.title == "Chat";
+            if !prompt_trimmed.is_empty()
+                && !is_loading_placeholder
+                && (session.entries.is_empty() || has_default_title)
+            {
                 session.title = derive_title(&entry.prompt, &session.title);
             }
             if let Some(existing) = session.entries.iter_mut().find(|e| e.id == entry.id) {
@@ -326,6 +333,24 @@ mod tests {
             &second_id,
             StoredAnswerEntry {
                 id: "req-2".into(),
+                prompt: "Capturing screen and analyzing...".into(),
+                source: "snip".into(),
+                skill_id: "general".into(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: None,
+                content: String::new(),
+                streaming: true,
+                error: None,
+                created_at: 20,
+            },
+        );
+        assert_eq!(store.sessions[1].title, "Chat 2");
+        store.upsert_entry_init(
+            &second_id,
+            StoredAnswerEntry {
+                id: "req-2".into(),
                 prompt: "Explain React hydration".into(),
                 source: "snip".into(),
                 skill_id: "general".into(),
@@ -339,6 +364,7 @@ mod tests {
                 created_at: 20,
             },
         );
+        assert_eq!(store.sessions[1].title, "Explain React hydration");
         store.finalize_entry(
             &second_id,
             "req-2",
