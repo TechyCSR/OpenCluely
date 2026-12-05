@@ -1,24 +1,156 @@
 use crate::platform::traits::{KeyTyper, TyperOptions};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread;
 use std::time::Duration;
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_ESCAPE,
+    VK_HOME, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VK_TAB, VkKeyScanW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, DispatchMessageW, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+    PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-/// Prepares source code for IDE typing, optionally trimming leading spaces after newlines to let IDEs auto-indent.
-pub fn prepare_typer_text(raw: &str, trim_auto_indent: bool) -> String {
-    let normalized = raw.replace("\r\n", "\n");
-    if !trim_auto_indent {
-        return normalized;
+/// Normalizes CRLF line endings while preserving every line's exact leading indentation.
+pub fn prepare_typer_text(raw: &str, _trim_auto_indent: bool) -> String {
+    raw.replace("\r\n", "\n")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TyperStep {
+    Char(char),
+    Newline { indent: String },
+}
+
+/// Tokenizes code into characters and atomic `Newline { indent }` steps so indentation stays exact across all languages.
+pub fn build_typer_steps(raw: &str) -> Vec<TyperStep> {
+    let normalized = prepare_typer_text(raw, false);
+    let mut lines = normalized.split('\n');
+    let mut steps = Vec::new();
+
+    if let Some(first) = lines.next() {
+        for ch in first.chars() {
+            steps.push(TyperStep::Char(ch));
+        }
     }
-    normalized
-        .lines()
-        .map(str::trim_start)
-        .collect::<Vec<_>>()
-        .join("\n")
+
+    for line in lines {
+        let indent_end = line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len());
+        let indent = line[..indent_end].to_string();
+        steps.push(TyperStep::Newline { indent });
+        for ch in line[indent_end..].chars() {
+            steps.push(TyperStep::Char(ch));
+        }
+    }
+
+    steps
+}
+
+// Lock-free global state for the active Windows low-level keyboard hook (`WH_KEYBOARD_LL`).
+static TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TAP_HOOK_TID: AtomicU32 = AtomicU32::new(0);
+static TAP_SWALLOWED_VKS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static TAP_SIGNAL_TX: RwLock<Option<mpsc::SyncSender<()>>> = RwLock::new(None);
+static TAP_CANCEL_REF: RwLock<Option<Arc<AtomicBool>>> = RwLock::new(None);
+static TAP_SESSION_LOCK: Mutex<()> = Mutex::new(());
+
+fn mark_vk_swallowed(vk: u32, swallowed: bool) {
+    if vk >= 256 {
+        return;
+    }
+    let idx = (vk / 64) as usize;
+    let bit = 1u64 << (vk % 64);
+    if swallowed {
+        TAP_SWALLOWED_VKS[idx].fetch_or(bit, Ordering::SeqCst);
+    } else {
+        TAP_SWALLOWED_VKS[idx].fetch_and(!bit, Ordering::SeqCst);
+    }
+}
+
+fn take_vk_swallowed(vk: u32) -> bool {
+    if vk >= 256 {
+        return false;
+    }
+    let idx = (vk / 64) as usize;
+    let bit = 1u64 << (vk % 64);
+    (TAP_SWALLOWED_VKS[idx].fetch_and(!bit, Ordering::SeqCst) & bit) != 0
+}
+
+fn clear_swallowed_vks() {
+    for word in &TAP_SWALLOWED_VKS {
+        word.store(0, Ordering::SeqCst);
+    }
+}
+
+fn is_modifier_chord_held() -> bool {
+    unsafe {
+        GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0
+            || GetAsyncKeyState(i32::from(VK_MENU.0)) < 0
+            || GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0
+            || GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0
+    }
+}
+
+fn is_tap_printable_vk(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x20        // Space
+        | 0x30..=0x39 // 0-9
+        | 0x41..=0x5A // A-Z
+        | 0x60..=0x6F // Numpad digits & operators
+        | 0xBA..=0xDF // OEM punctuation
+    )
+}
+
+unsafe extern "system" fn low_level_keyboard_proc(
+    n_code: i32,
+    w_param: WPARAM,
+    l_param: LPARAM,
+) -> LRESULT {
+    if n_code >= 0 && TAP_ACTIVE.load(Ordering::Acquire) {
+        let info = unsafe { &*(l_param.0 as *const KBDLLHOOKSTRUCT) };
+        let is_injected = (info.flags.0 & LLKHF_INJECTED.0) != 0;
+        if !is_injected {
+            let msg = w_param.0 as u32;
+            let vk = info.vkCode;
+            if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+                if vk == u32::from(VK_ESCAPE.0) {
+                    TAP_ACTIVE.store(false, Ordering::SeqCst);
+                    if let Ok(guard) = TAP_CANCEL_REF.try_read()
+                        && let Some(flag) = guard.as_ref()
+                    {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                    if let Ok(guard) = TAP_SIGNAL_TX.try_read()
+                        && let Some(tx) = guard.as_ref()
+                    {
+                        let _ = tx.try_send(());
+                    }
+                    let tid = TAP_HOOK_TID.load(Ordering::Acquire);
+                    if tid != 0 {
+                        let _ = unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)) };
+                    }
+                } else if !is_modifier_chord_held() && is_tap_printable_vk(vk) {
+                    mark_vk_swallowed(vk, true);
+                    if let Ok(guard) = TAP_SIGNAL_TX.try_read()
+                        && let Some(tx) = guard.as_ref()
+                    {
+                        let _ = tx.try_send(());
+                    }
+                    return LRESULT(1);
+                }
+            } else if (msg == WM_KEYUP || msg == WM_SYSKEYUP) && take_vk_swallowed(vk) {
+                return LRESULT(1);
+            }
+        }
+    }
+    unsafe { CallNextHookEx(Some(HHOOK::default()), n_code, w_param, l_param) }
 }
 
 #[derive(Clone, Default)]
@@ -26,13 +158,47 @@ pub struct WindowsKeyTyper {
     cancel_flag: Arc<AtomicBool>,
     paused_flag: Arc<AtomicBool>,
     active_flag: Arc<AtomicBool>,
+    skip_countdown_flag: Arc<AtomicBool>,
+    session_gen: Arc<AtomicU64>,
 }
 
 impl WindowsKeyTyper {
-    pub fn reset(&self) {
+    pub fn reset(&self) -> u64 {
+        let generation = self
+            .session_gen
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
         self.cancel_flag.store(false, Ordering::SeqCst);
         self.paused_flag.store(false, Ordering::SeqCst);
+        self.skip_countdown_flag.store(false, Ordering::SeqCst);
         self.active_flag.store(true, Ordering::SeqCst);
+        generation
+    }
+
+    pub fn current_generation(&self) -> u64 {
+        self.session_gen.load(Ordering::Acquire)
+    }
+
+    pub fn finish(&self) {
+        self.active_flag.store(false, Ordering::SeqCst);
+        self.paused_flag.store(false, Ordering::SeqCst);
+        self.skip_countdown_flag.store(false, Ordering::SeqCst);
+    }
+
+    pub fn finish_if_gen(&self, expected_gen: u64) {
+        if self.session_gen.load(Ordering::Acquire) == expected_gen {
+            self.finish();
+        }
+    }
+
+    pub fn skip_countdown(&self) {
+        if self.active_flag.load(Ordering::Acquire) {
+            self.skip_countdown_flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub fn should_skip_countdown(&self) -> bool {
+        self.skip_countdown_flag.load(Ordering::Acquire)
     }
 
     pub fn pause(&self) {
@@ -53,7 +219,7 @@ impl WindowsKeyTyper {
         self.active_flag.load(Ordering::Acquire)
     }
 
-    fn is_aborted(&self) -> bool {
+    pub fn is_aborted(&self) -> bool {
         if self.cancel_flag.load(Ordering::Acquire) {
             return true;
         }
@@ -64,84 +230,193 @@ impl WindowsKeyTyper {
         esc_down
     }
 
-    fn send_unicode_unit(unit: u16) -> Result<(), String> {
-        let down = INPUT {
+    fn key_input(
+        vk: VIRTUAL_KEY,
+        scan: u16,
+        flags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS,
+    ) -> INPUT {
+        INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0),
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE,
+                    wVk: vk,
+                    wScan: scan,
+                    dwFlags: flags,
                     time: 0,
                     dwExtraInfo: 0,
                 },
             },
-        };
-        let up = INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(0),
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        };
-        let sent = unsafe { SendInput(&[down, up], std::mem::size_of::<INPUT>() as i32) };
-        if sent != 2 {
-            return Err("SendInput failed for unicode character".to_string());
+        }
+    }
+
+    fn send_inputs(inputs: &[INPUT], label: &str) -> Result<(), String> {
+        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
+            return Err(format!("SendInput failed for {label}"));
         }
         Ok(())
     }
 
-    fn send_enter() -> Result<(), String> {
-        let down = INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_RETURN,
-                    wScan: 0,
-                    dwFlags: Default::default(),
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
+    fn send_vk(vk: VIRTUAL_KEY, extended: bool) -> Result<(), String> {
+        let base_flags = if extended {
+            KEYEVENTF_EXTENDEDKEY
+        } else {
+            Default::default()
         };
-        let up = INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_RETURN,
-                    wScan: 0,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        };
-        let sent = unsafe { SendInput(&[down, up], std::mem::size_of::<INPUT>() as i32) };
-        if sent != 2 {
-            return Err("SendInput failed for Enter key".to_string());
+        Self::send_inputs(
+            &[
+                Self::key_input(vk, 0, base_flags),
+                Self::key_input(vk, 0, base_flags | KEYEVENTF_KEYUP),
+            ],
+            "virtual key",
+        )
+    }
+
+    fn send_shift_home() -> Result<(), String> {
+        Self::send_inputs(
+            &[
+                Self::key_input(VK_LSHIFT, 0, Default::default()),
+                Self::key_input(VK_HOME, 0, KEYEVENTF_EXTENDEDKEY),
+                Self::key_input(VK_HOME, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+                Self::key_input(VK_LSHIFT, 0, KEYEVENTF_KEYUP),
+            ],
+            "Shift+Home",
+        )
+    }
+
+    fn send_unicode_unit(unit: u16) -> Result<(), String> {
+        Self::send_inputs(
+            &[
+                Self::key_input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE),
+                Self::key_input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+            ],
+            "unicode character",
+        )
+    }
+
+    fn release_physical_shift() {
+        let mut release = Vec::with_capacity(2);
+        if unsafe { GetAsyncKeyState(i32::from(VK_LSHIFT.0)) } < 0 {
+            release.push(Self::key_input(VK_LSHIFT, 0, KEYEVENTF_KEYUP));
+        }
+        if unsafe { GetAsyncKeyState(i32::from(VK_RSHIFT.0)) } < 0 {
+            release.push(Self::key_input(VK_RSHIFT, 0, KEYEVENTF_KEYUP));
+        }
+        if !release.is_empty() {
+            let _ = unsafe { SendInput(&release, std::mem::size_of::<INPUT>() as i32) };
+        }
+    }
+
+    fn send_char(ch: char) -> Result<(), String> {
+        if ch == '\t' {
+            Self::release_physical_shift();
+            return Self::send_vk(VK_TAB, false);
+        }
+        // Use real VK+Shift for delimiter pairs so Monaco/VS Code autoClosingOvertype triggers natively.
+        if matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'') {
+            let shift_physically_held = unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) } < 0;
+            if !shift_physically_held {
+                let mapped = unsafe { VkKeyScanW(ch as u16) };
+                if mapped != -1 {
+                    let vk_code = (mapped & 0xff) as u16;
+                    let shift_state = (mapped >> 8) & 0xff;
+                    if (shift_state & 0x06) == 0 && vk_code != 0 {
+                        let need_shift = (shift_state & 0x01) != 0;
+                        let vk = VIRTUAL_KEY(vk_code);
+                        if need_shift {
+                            return Self::send_inputs(
+                                &[
+                                    Self::key_input(VK_LSHIFT, 0, Default::default()),
+                                    Self::key_input(vk, 0, Default::default()),
+                                    Self::key_input(vk, 0, KEYEVENTF_KEYUP),
+                                    Self::key_input(VK_LSHIFT, 0, KEYEVENTF_KEYUP),
+                                ],
+                                "delimiter chord",
+                            );
+                        }
+                        return Self::send_vk(vk, false);
+                    }
+                }
+            }
+        }
+
+        let mut utf16 = [0u16; 2];
+        for &unit in ch.encode_utf16(&mut utf16).iter() {
+            Self::send_unicode_unit(unit)?;
         }
         Ok(())
     }
+
+    fn execute_step(step: &TyperStep, trim_auto_indent: bool) -> Result<(), String> {
+        match step {
+            TyperStep::Char(ch) => Self::send_char(*ch),
+            TyperStep::Newline { indent } => {
+                // Clear held physical Shift so Enter/Tab never turns into Shift+Enter or Shift+Tab dedent.
+                Self::release_physical_shift();
+                Self::send_vk(VK_RETURN, false)?;
+                if trim_auto_indent {
+                    // Wait briefly for editor auto-indent, reset to column 0 safely without deleting \n, then re-emit exact indent.
+                    thread::sleep(Duration::from_millis(12));
+                    Self::send_shift_home()?;
+                    thread::sleep(Duration::from_millis(5));
+                    Self::send_vk(VK_SPACE, false)?;
+                    thread::sleep(Duration::from_millis(4));
+                    Self::send_vk(VK_BACK, false)?;
+                    thread::sleep(Duration::from_millis(5));
+                }
+                for ch in indent.chars() {
+                    if ch == '\t' {
+                        Self::release_physical_shift();
+                        Self::send_vk(VK_TAB, false)?;
+                    } else {
+                        Self::send_unicode_unit(ch as u16)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
     pub fn type_text_with_progress<F>(
         &self,
         text: &str,
         options: &TyperOptions,
+        on_progress: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&'static str, usize, usize),
+    {
+        let expected_gen = self.reset();
+        self.type_armed_with_gen(text, options, expected_gen, on_progress)
+    }
+
+    pub fn type_armed_with_progress<F>(
+        &self,
+        text: &str,
+        options: &TyperOptions,
+        on_progress: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&'static str, usize, usize),
+    {
+        let expected_gen = self.current_generation();
+        self.type_armed_with_gen(text, options, expected_gen, on_progress)
+    }
+
+    pub fn type_armed_with_gen<F>(
+        &self,
+        text: &str,
+        options: &TyperOptions,
+        expected_gen: u64,
         mut on_progress: F,
     ) -> Result<(), String>
     where
         F: FnMut(&'static str, usize, usize),
     {
-        self.reset();
-        let prepared = prepare_typer_text(text, options.trim_auto_indent);
-        let total = prepared.chars().count();
+        let steps = build_typer_steps(text);
+        let total = steps.len();
         if total == 0 {
-            self.active_flag.store(false, Ordering::SeqCst);
-            self.paused_flag.store(false, Ordering::SeqCst);
+            self.finish_if_gen(expected_gen);
             return Err("Code snippet is empty — nothing to auto-type.".to_string());
         }
         let wpm = options.wpm.clamp(30, 220) as u64;
@@ -150,21 +425,23 @@ impl WindowsKeyTyper {
 
         on_progress("typing", 0, total);
 
-        for (idx, ch) in prepared.chars().enumerate() {
-            if self.is_aborted() {
-                self.active_flag.store(false, Ordering::SeqCst);
-                self.paused_flag.store(false, Ordering::SeqCst);
-                on_progress("cancelled", idx, total);
+        for (idx, step) in steps.iter().enumerate() {
+            if self.current_generation() != expected_gen || self.is_aborted() {
+                self.finish_if_gen(expected_gen);
+                if self.current_generation() == expected_gen {
+                    on_progress("cancelled", idx, total);
+                }
                 return Err("Auto-typing stopped".to_string());
             }
 
             if self.paused_flag.load(Ordering::Acquire) {
                 on_progress("paused", idx, total);
                 while self.paused_flag.load(Ordering::Acquire) {
-                    if self.is_aborted() {
-                        self.active_flag.store(false, Ordering::SeqCst);
-                        self.paused_flag.store(false, Ordering::SeqCst);
-                        on_progress("cancelled", idx, total);
+                    if self.current_generation() != expected_gen || self.is_aborted() {
+                        self.finish_if_gen(expected_gen);
+                        if self.current_generation() == expected_gen {
+                            on_progress("cancelled", idx, total);
+                        }
                         return Err("Auto-typing stopped".to_string());
                     }
                     thread::sleep(Duration::from_millis(40));
@@ -172,44 +449,172 @@ impl WindowsKeyTyper {
                 on_progress("typing", idx, total);
             }
 
-            let step_res = if ch == '\n' {
-                Self::send_enter()
-            } else {
-                let mut utf16 = [0u16; 2];
-                let mut err = Ok(());
-                for &unit in ch.encode_utf16(&mut utf16).iter() {
-                    if let Err(e) = Self::send_unicode_unit(unit) {
-                        err = Err(e);
-                        break;
-                    }
+            if let Err(_e) = Self::execute_step(step, options.trim_auto_indent) {
+                self.finish_if_gen(expected_gen);
+                if self.current_generation() == expected_gen {
+                    on_progress("cancelled", idx, total);
                 }
-                err
-            };
-            if let Err(_e) = step_res {
-                self.active_flag.store(false, Ordering::SeqCst);
-                self.paused_flag.store(false, Ordering::SeqCst);
-                on_progress("cancelled", idx, total);
                 return Err(
                     "Auto-type blocked by focused window (such as an Administrator window) or lost cursor focus. Click inside your editor and try again."
                         .to_string(),
                 );
             }
             on_progress("typing", idx + 1, total);
-            if ch == '\n' {
-                thread::sleep(Duration::from_millis(base_delay_ms * 2));
-                continue;
-            }
 
-            // Deterministic pseudo-jitter avoids fixed robotic cadence without RNG syscall churn.
-            let jitter = ((idx as u64 * 17 + u64::from(ch as u32)) % 25) as i64 - 10;
-            let delay = (base_delay_ms as i64 + jitter).max(6) as u64;
-            thread::sleep(Duration::from_millis(delay));
+            match step {
+                TyperStep::Newline { .. } => {
+                    thread::sleep(Duration::from_millis(base_delay_ms * 2));
+                }
+                TyperStep::Char(ch) => {
+                    // Deterministic pseudo-jitter avoids fixed robotic cadence without RNG syscall churn.
+                    let jitter = ((idx as u64 * 17 + u64::from(*ch as u32)) % 25) as i64 - 10;
+                    let delay = (base_delay_ms as i64 + jitter).max(6) as u64;
+                    thread::sleep(Duration::from_millis(delay));
+                }
+            }
         }
 
-        self.active_flag.store(false, Ordering::SeqCst);
-        self.paused_flag.store(false, Ordering::SeqCst);
+        self.finish_if_gen(expected_gen);
         on_progress("done", total, total);
         Ok(())
+    }
+
+    /// Arms Tap-to-Type mode: intercepts printable keys and injects the next snippet character/indent per tap.
+    pub fn run_tap_session<F>(
+        &self,
+        text: &str,
+        trim_auto_indent: bool,
+        mut on_progress: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&'static str, usize, usize),
+    {
+        let steps = build_typer_steps(text);
+        let total = steps.len();
+        if total == 0 {
+            return Err("Code snippet is empty — nothing to tap-type.".to_string());
+        }
+
+        let _session_guard = TAP_SESSION_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let expected_gen = self.reset();
+        clear_swallowed_vks();
+
+        let (sig_tx, sig_rx) = mpsc::sync_channel::<()>(128);
+        if let Ok(mut guard) = TAP_SIGNAL_TX.write() {
+            *guard = Some(sig_tx);
+        }
+        if let Ok(mut guard) = TAP_CANCEL_REF.write() {
+            *guard = Some(Arc::clone(&self.cancel_flag));
+        }
+
+        let (hook_ready_tx, hook_ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        let hook_thread = thread::spawn(move || {
+            let tid = unsafe { GetCurrentThreadId() };
+            TAP_HOOK_TID.store(tid, Ordering::Release);
+
+            let hook = unsafe {
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), None, 0)
+            };
+            let hook_handle = match hook {
+                Ok(h) => {
+                    TAP_ACTIVE.store(true, Ordering::SeqCst);
+                    let _ = hook_ready_tx.send(Ok(()));
+                    h
+                }
+                Err(err) => {
+                    let _ =
+                        hook_ready_tx.send(Err(format!("Failed installing keyboard hook: {err}")));
+                    return;
+                }
+            };
+
+            let mut msg = MSG::default();
+            while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+                unsafe {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+
+            TAP_ACTIVE.store(false, Ordering::SeqCst);
+            TAP_HOOK_TID.store(0, Ordering::Release);
+            let _ = unsafe { UnhookWindowsHookEx(hook_handle) };
+        });
+
+        match hook_ready_rx.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                self.finish_if_gen(expected_gen);
+                return Err(err);
+            }
+            Err(_) => {
+                self.finish_if_gen(expected_gen);
+                return Err("Tap-to-Type hook initialization interrupted".to_string());
+            }
+        }
+
+        on_progress("tap", 0, total);
+        let mut cursor = 0usize;
+        let mut outcome: Result<(), String> = Ok(());
+
+        while cursor < total {
+            if self.current_generation() != expected_gen
+                || self.cancel_flag.load(Ordering::Acquire)
+                || !TAP_ACTIVE.load(Ordering::Acquire)
+            {
+                outcome = Err("Tap-to-Type stopped".to_string());
+                break;
+            }
+
+            match sig_rx.recv_timeout(Duration::from_millis(80)) {
+                Ok(()) => {
+                    if self.current_generation() != expected_gen
+                        || self.cancel_flag.load(Ordering::Acquire)
+                    {
+                        outcome = Err("Tap-to-Type stopped".to_string());
+                        break;
+                    }
+                    if let Err(_e) = Self::execute_step(&steps[cursor], trim_auto_indent) {
+                        outcome = Err(
+                            "Tap-to-Type blocked by focused window (such as an Administrator window). Click into your editor and try again."
+                                .to_string(),
+                        );
+                        break;
+                    }
+                    cursor += 1;
+                    on_progress("tap", cursor, total);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    outcome = Err("Tap-to-Type stopped".to_string());
+                    break;
+                }
+            }
+        }
+
+        TAP_ACTIVE.store(false, Ordering::SeqCst);
+        let tid = TAP_HOOK_TID.load(Ordering::Acquire);
+        if tid != 0 {
+            let _ = unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        }
+        let _ = hook_thread.join();
+        clear_swallowed_vks();
+        if let Ok(mut guard) = TAP_SIGNAL_TX.write() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = TAP_CANCEL_REF.write() {
+            *guard = None;
+        }
+        self.finish_if_gen(expected_gen);
+
+        if outcome.is_ok() {
+            on_progress("done", total, total);
+        } else if self.current_generation() == expected_gen {
+            on_progress("cancelled", cursor, total);
+        }
+        outcome
     }
 }
 
@@ -221,7 +626,18 @@ impl KeyTyper for WindowsKeyTyper {
     fn cancel(&self) {
         self.cancel_flag.store(true, Ordering::SeqCst);
         self.paused_flag.store(false, Ordering::SeqCst);
+        self.skip_countdown_flag.store(false, Ordering::SeqCst);
         self.active_flag.store(false, Ordering::SeqCst);
+        TAP_ACTIVE.store(false, Ordering::SeqCst);
+        let tid = TAP_HOOK_TID.load(Ordering::Acquire);
+        if tid != 0 {
+            let _ = unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        }
+        if let Ok(guard) = TAP_SIGNAL_TX.try_read()
+            && let Some(tx) = guard.as_ref()
+        {
+            let _ = tx.try_send(());
+        }
     }
 }
 
@@ -230,10 +646,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prepare_typer_text_trims_indentation_only_when_requested() {
-        let code = "fn solve() {\n    return;\n}";
-        assert_eq!(prepare_typer_text(code, true), "fn solve() {\nreturn;\n}");
-        assert_eq!(prepare_typer_text(code, false), code);
+    fn build_typer_steps_preserves_python_indentation_and_dedents() {
+        let python = "class Solution:\n    def f(self):\n        if a:\n            return 1\n        return 0";
+        let steps = build_typer_steps(python);
+        let newlines: Vec<String> = steps
+            .iter()
+            .filter_map(|s| match s {
+                TyperStep::Newline { indent } => Some(indent.clone()),
+                TyperStep::Char(_) => None,
+            })
+            .collect();
+        assert_eq!(
+            newlines,
+            vec!["    ", "        ", "            ", "        "]
+        );
+    }
+
+    #[test]
+    fn prepare_typer_text_normalizes_crlf_without_stripping_indent() {
+        let code = "fn solve() {\r\n    return;\r\n}";
+        assert_eq!(
+            prepare_typer_text(code, true),
+            "fn solve() {\n    return;\n}"
+        );
+        assert_eq!(
+            prepare_typer_text(code, false),
+            "fn solve() {\n    return;\n}"
+        );
     }
 
     #[test]
@@ -249,8 +688,12 @@ mod tests {
         typer.resume();
         assert!(!typer.is_paused());
 
+        typer.skip_countdown();
+        assert!(typer.should_skip_countdown());
+
         typer.cancel();
         assert!(!typer.is_active());
         assert!(!typer.is_paused());
+        assert!(!typer.should_skip_countdown());
     }
 }
