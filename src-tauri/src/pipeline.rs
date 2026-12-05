@@ -12,6 +12,7 @@ use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, V
 use crate::stt::whisper::{WhisperEngine, model_metadata};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
@@ -27,6 +28,8 @@ use crate::platform::windows::{
 const MAX_HISTORY_MESSAGES: usize = 30;
 const MAX_DROPPED_TEXT_BYTES: u64 = 512 * 1024;
 const MAX_DROPPED_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+static NEXT_TRANSCRIPT_TURN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DroppedFileKind {
@@ -210,9 +213,15 @@ impl PipelineRuntime {
                     "Deepgram STT needs a Deepgram key in Settings -> Audio & Whisper.".to_string(),
                 );
             }
-            SttEngineMode::AzureRest if secrets::load_api_key("azure_speech").is_none() => {
+            SttEngineMode::AzureRest
+                if secrets::load_api_key("azure_speech").is_none()
+                    || secrets::load_api_key("azure_region")
+                        .as_deref()
+                        .map(str::trim)
+                        .is_none_or(str::is_empty) =>
+            {
                 return Err(
-                    "Azure Speech STT needs an Azure Speech key in Settings -> Audio & Whisper."
+                    "Azure Speech STT needs both an Azure Speech key and region in Settings -> Audio & Whisper."
                         .to_string(),
                 );
             }
@@ -237,14 +246,19 @@ impl PipelineRuntime {
             let http = self.http_client.clone();
             let silero_path = self.models_dir.join("ggml-silero-v5.1.2.bin");
             let task = tauri::async_runtime::spawn(async move {
-                let mut scorer: Box<dyn VadScorer> = match SileroVadGgml::try_load(&silero_path) {
-                    Ok(vad) => Box::new(vad),
-                    Err(_) => Box::new(AdaptiveRmsVad::default()),
+                let load_scorer = || -> Box<dyn VadScorer> {
+                    match SileroVadGgml::try_load(&silero_path) {
+                        Ok(vad) => Box::new(vad),
+                        Err(_) => Box::new(AdaptiveRmsVad::default()),
+                    }
                 };
-                let mut detector = TurnDetector::new(16_000, settings.vad_silence_ms);
+                // Keep independent VAD and TurnDetector state per channel so Dual mode never mixes sources.
+                let mut mic_scorer = load_scorer();
+                let mut loop_scorer = load_scorer();
+                let mut mic_detector = TurnDetector::new(16_000, settings.vad_silence_ms);
+                let mut loop_detector = TurnDetector::new(16_000, settings.vad_silence_ms);
                 let mut mic_buf = Vec::<f32>::with_capacity(1024);
                 let mut loop_buf = Vec::<f32>::with_capacity(1024);
-                let mut turn_counter: u64 = 0;
                 let mut last_err_emit = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(10))
                     .unwrap_or_else(std::time::Instant::now);
@@ -253,9 +267,9 @@ impl PipelineRuntime {
                     tokio::select! {
                         maybe_chunk = rx.recv() => {
                             let Some(chunk) = maybe_chunk else { break; };
-                            let buf = match chunk.source {
-                                AudioSourceKind::Microphone => &mut mic_buf,
-                                AudioSourceKind::Loopback => &mut loop_buf,
+                            let (buf, scorer, detector) = match chunk.source {
+                                AudioSourceKind::Microphone => (&mut mic_buf, &mut mic_scorer, &mut mic_detector),
+                                AudioSourceKind::Loopback => (&mut loop_buf, &mut loop_scorer, &mut loop_detector),
                             };
                             buf.extend_from_slice(&chunk.samples);
 
@@ -265,12 +279,13 @@ impl PipelineRuntime {
                                 match detector.push_frame(chunk.source, &frame, prob) {
                                     TurnAction::None => {}
                                     TurnAction::EmitPartial { source, samples } => {
+                                        let turn_seq = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
                                         match transcribe_turn(&whisper, &http, &settings, samples).await {
                                             Ok(text) if !text.is_empty() => {
                                                 let _ = app.emit(
                                                     "hud:transcript-line",
                                                     TranscriptEventPayload {
-                                                        id: format!("live-{turn_counter}"),
+                                                        id: format!("live-{turn_seq}"),
                                                         speaker: speaker_label(source),
                                                         text,
                                                         is_final: false,
@@ -285,13 +300,13 @@ impl PipelineRuntime {
                                         }
                                     }
                                     TurnAction::FinalizeTurn { source, samples } => {
-                                        turn_counter += 1;
+                                        let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
                                         match transcribe_turn(&whisper, &http, &settings, samples).await {
                                             Ok(text) if !text.is_empty() => {
                                                 let _ = app.emit(
                                                     "hud:transcript-line",
                                                     TranscriptEventPayload {
-                                                        id: format!("turn-{turn_counter}"),
+                                                        id: format!("turn-{turn_seq}"),
                                                         speaker: speaker_label(source),
                                                         text,
                                                         is_final: true,
@@ -327,11 +342,11 @@ impl PipelineRuntime {
                             }
                         }
                         _ = &mut stop_rx => {
-                            // Drain any remaining queued chunks without blocking, then flush active utterance.
+                            // Drain any remaining queued chunks without blocking, then flush active utterances.
                             while let Ok(chunk) = rx.try_recv() {
-                                let buf = match chunk.source {
-                                    AudioSourceKind::Microphone => &mut mic_buf,
-                                    AudioSourceKind::Loopback => &mut loop_buf,
+                                let (buf, scorer, detector) = match chunk.source {
+                                    AudioSourceKind::Microphone => (&mut mic_buf, &mut mic_scorer, &mut mic_detector),
+                                    AudioSourceKind::Loopback => (&mut loop_buf, &mut loop_scorer, &mut loop_detector),
                                 };
                                 buf.extend_from_slice(&chunk.samples);
                                 while buf.len() >= 512 {
@@ -345,24 +360,26 @@ impl PipelineRuntime {
                     }
                 }
 
-                // Flush trailing buffered speech immediately when stopping manually (Alt+R).
-                if let TurnAction::FinalizeTurn { source, samples } = detector.drain() {
-                    turn_counter += 1;
-                    match transcribe_turn(&whisper, &http, &settings, samples).await {
-                        Ok(text) if !text.is_empty() => {
-                            let _ = app.emit(
-                                "hud:transcript-line",
-                                TranscriptEventPayload {
-                                    id: format!("turn-{turn_counter}"),
-                                    speaker: speaker_label(source),
-                                    text,
-                                    is_final: true,
-                                    timestamp: now_ms(),
-                                },
-                            );
+                // Flush trailing buffered speech immediately on both channels when stopping.
+                for detector in [&mut mic_detector, &mut loop_detector] {
+                    if let TurnAction::FinalizeTurn { source, samples } = detector.drain() {
+                        let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
+                        match transcribe_turn(&whisper, &http, &settings, samples).await {
+                            Ok(text) if !text.is_empty() => {
+                                let _ = app.emit(
+                                    "hud:transcript-line",
+                                    TranscriptEventPayload {
+                                        id: format!("turn-{turn_seq}"),
+                                        speaker: speaker_label(source),
+                                        text,
+                                        is_final: true,
+                                        timestamp: now_ms(),
+                                    },
+                                );
+                            }
+                            Err(err) => warn!(error = %err, "drain transcription warning"),
+                            _ => {}
                         }
-                        Err(err) => warn!(error = %err, "drain transcription warning"),
-                        _ => {}
                     }
                 }
             });

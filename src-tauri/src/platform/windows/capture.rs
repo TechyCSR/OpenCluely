@@ -40,8 +40,10 @@ pub fn resolve_physical_rect_with_origin(
 
     let clamped_x = phys_x.clamp(desktop.x, max_right.saturating_sub(1));
     let clamped_y = phys_y.clamp(desktop.y, max_bottom.saturating_sub(1));
-    let clamped_w = phys_w.min(max_right - clamped_x).max(1) as u32;
-    let clamped_h = phys_h.min(max_bottom - clamped_y).max(1) as u32;
+    let trimmed_w = phys_w.saturating_sub(clamped_x.saturating_sub(phys_x));
+    let trimmed_h = phys_h.saturating_sub(clamped_y.saturating_sub(phys_y));
+    let clamped_w = trimmed_w.min(max_right - clamped_x).max(1) as u32;
+    let clamped_h = trimmed_h.min(max_bottom - clamped_y).max(1) as u32;
 
     CaptureRect {
         x: clamped_x,
@@ -293,6 +295,33 @@ mod tests {
                 y: 50,
                 width: 400,
                 height: 300,
+            }
+        );
+
+        // Overhanging left/top selection trims cropped pixels rather than shifting the rectangle right/down.
+        let clipped = resolve_physical_rect_with_origin(
+            Some(CaptureRect {
+                x: -150,
+                y: -20,
+                width: 250,
+                height: 120,
+            }),
+            CaptureRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            Some((0, 0)),
+            1.0,
+        );
+        assert_eq!(
+            clipped,
+            CaptureRect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
             }
         );
     }
