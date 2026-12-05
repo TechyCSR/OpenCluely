@@ -282,7 +282,7 @@ pub async fn verify_provider_api_key(
     api_key: &str,
 ) -> Result<String, String> {
     let key = api_key.trim();
-    if key.is_empty() && provider != LlmProviderId::Ollama {
+    if key.is_empty() && !matches!(provider, LlmProviderId::Ollama | LlmProviderId::Custom) {
         return Err("No API key stored for this provider".to_string());
     }
 
@@ -333,8 +333,8 @@ pub async fn verify_provider_api_key(
         LlmProviderId::Custom => {
             let base = base_url
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("https://api.openai.com/v1")
+                .filter(|s| !s.is_empty() && *s != "https://api.example.com/v1")
+                .ok_or_else(|| "Set a valid Custom Base URL before testing".to_string())?
                 .trim_end_matches('/');
             let mut req = client.get(format!("{base}/models"));
             if !key.is_empty() {
