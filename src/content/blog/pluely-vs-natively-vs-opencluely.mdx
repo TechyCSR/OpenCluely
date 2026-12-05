@@ -1,0 +1,64 @@
+---
+title: "OpenCluely vs Pluely vs Natively: Which Open-Source Tauri Copilot Actually Slaps?"
+description: "An honest builder comparison of OpenCluely V2, Pluely, Natively, and Cheating Daddy — architecture, Windows stealth, voice pipelines, and coding ergonomics."
+pubDate: 2026-12-05
+category: Comparisons
+tags: ["pluely-alternative", "natively-alternative", "tauri-ai", "opencluely", "open-source"]
+coverImage: /media/v2-answer-code.png
+coverAlt: "OpenCluely V2 split workspace with extracted code sidebar"
+quickAnswer: "Pluely, Natively, and OpenCluely V2 all fight paid SaaS bloat using open desktop overlays. Pluely shines for cross-OS simplicity and Natively leans into RAG/meeting notes, while OpenCluely V2 focuses relentlessly on Windows-native speed: dual WASAPI audio + Silero VAD, Windows OCR fast-path, encrypted Credential Manager storage, and a cross-language Code Sidebar."
+readTime: 6 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Respect where respect is due: open-source devs carried this entire category on their backs. Projects like **Pluely**, **Natively**, and **Cheating Daddy** proved you don't need VC hype or a $99/mo paywall to run a fast screen-aware AI overlay.
+
+People on GitHub frequently compare **Pluely vs OpenCluely** or ask which open-source repo to clone for Windows. Let's break down what each project actually optimizes for.
+
+## The Open-Source Lineup
+
+### Pluely
+Built with **Tauri**, super lightweight, and clean across macOS, Windows, and Linux. It popularized fast audio capture, area snips, and BYOK multi-LLM workflows without a bloated Electron runtime. Big W for minimal cross-platform UX.
+
+### Natively (`natively-cluely-ai-assistant`)
+Great if you want local **RAG / document grounding** and meeting-focused workflows across Mac and Windows with custom model routing.
+
+### Cheating Daddy
+One of the OGs using Electron/GPL-3.0 wired straight to Gemini live keys — iconic in the open-source scene, though heavier on RAM than native Rust apps.
+
+### OpenCluely V2 (Why We Rebuilt From Scratch)
+Instead of wrapping cross-platform compromises or staying on heavy Electron (`v1` still lives on our `v1` branch for Mac/Linux users), **OpenCluely V2** went **all-in on Windows 10/11 + Rust + Tauri v2 + Svelte 5**.
+
+When you target one OS seriously, you unlock stuff cross-platform abstractions usually smooth over:
+
+1. **Zero-focus-steal Win32 windowing (`WS_EX_NOACTIVATE`):** Not just display affinity (`WDA_EXCLUDEFROMCAPTURE`) — clicking and dragging the Command Pill or Answer Deck doesn't steal keyboard focus away from your IDE or video call unless you click into the follow-up input box.
+2. **Instant `Windows.Media.Ocr` fast-path:** Reads screen code natively on Windows in ~100–250ms before choosing whether a vision payload is even needed.
+3. **True WASAPI Dual Audio + Silero VAD:** Captures **Mic**, **System Loopback** (the other speaker's voice), or **Dual** (independent Mic & Loopback turn detectors!) paired with local `whisper-rs` or Groq Whisper.
+4. **Windows Credential Manager Vault:** API keys never sit in unencrypted dotfiles — OpenCluely locks them into native Windows Credential Storage.
+5. **Code Sidebar + Indentation-Safe Auto-Type:** Keeps answers readable while extracting every fenced snippet cleanly, plus natural Auto-Type (with customizable countdown) and experimental **Tap-to-Type**.
+
+<AppShot
+  src="/media/v2-answer-code.png"
+  alt="OpenCluely V2 Answer Deck showing split chat and Code Sidebar"
+  caption="Multi-session chats on the left, clean comment-free code with Copy / Type / Tap controls on the right."
+/>
+
+## Quick Comparison Matrix
+
+| What You Care About | OpenCluely V2 | Pluely | Natively |
+| :--- | :--- | :--- | :--- |
+| **Stack** | **Tauri v2 + Rust + Svelte 5** | Tauri + Rust | Desktop wrapper |
+| **macOS / Linux Support** | Use `v1` branch (`V2` is Windows-native) | Cross-platform | Mac & Windows |
+| **Windows Native OCR Fast Path** | **Yes (`Windows.Media.Ocr`)** | Vision / capture | OCR + RAG |
+| **Dual WASAPI VAD Splitting** | **Yes (Mic & Loopback isolated)** | Live STT | Dual audio |
+| **Auto-Type + Tap-to-Type** | **Built in (customizable countdown)** | Copy / paste | Copy / paste |
+| **Bundle Size** | **~6 MB NSIS installer** | ~10 MB | Larger bundle |
+
+<Callout type="tip" title="Already tried Pluely or Natively?">
+Because OpenCluely V2 runs locally with zero account setup, testing it takes under 30 seconds — install the 6 MB binary, drop your existing Gemini/Groq/Ollama config in Onboarding, and compare latency head-to-head.
+</Callout>
+
+## The Takeaway
+
+Open-source competition pushes everyone to ship faster. If you're on macOS or Linux, **Pluely**, **Natively**, or **OpenCluely v1** are clutch. If you're on **Windows 10/11**, **OpenCluely V2** gives you native Rust stealth, dual WASAPI audio, Windows OCR speed, and editor-safe Auto-Typing straight out of the box.

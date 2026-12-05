@@ -1,0 +1,63 @@
+---
+title: "Best Free & Open-Source Cluely Alternatives in 2026 (No $150/mo Gatekeeping)"
+description: "Paying $20-$150/mo just to ask AI questions on your own laptop is lowkey cooked. Here are the best free, open-source, and BYOK Cluely alternatives that actually work."
+pubDate: 2026-12-05
+category: Comparisons
+tags: ["free-cluely-alternative", "open-source-ai", "byok", "opencluely", "desktop-copilot"]
+coverImage: /og-image.png
+coverAlt: "OpenCluely V2 free open-source desktop AI copilot overview"
+quickAnswer: "If you want an invisible desktop AI overlay without monthly SaaS bills, OpenCluely V2 is a ~6 MB MIT-licensed Windows app using native WDA_EXCLUDEFROMCAPTURE, offline Whisper + Ollama, and 7 BYOK routes (including free Gemini & Groq tiers) with zero telemetry."
+readTime: 5 min read
+featured: true
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Look, let's be so for real right now. Charging **$20 to $150/month** just to put a floating chat window on top of your screen that talks to an LLM API costing fractions of a cent is peak SaaS tax.
+
+Everyone started searching **`free Cluely alternative`** the second they realized basic features like screen-share hiding or extra session limits got paywalled behind enterprise pricing — plus, nobody wants their screen snips and call transcripts bouncing through random third-party startup servers.
+
+Here is the no-BS rundown of the best alternatives in 2026 and why **OpenCluely V2** clears the board if you're on Windows.
+
+## Why People Are Ditching Paid Copilots
+
+Three reasons keep popping up on Reddit, Dev.to, and GitHub issues:
+
+1. **Crazy monthly subscriptions:** Paying every month for credits you barely touch when Google AI Studio and Groq literally hand out generous free developer keys.
+2. **Gatekept stealth:** Locking native OS screen-capture hiding (`SetWindowDisplayAffinity`) behind pro tiers is wild when it's a built-in Windows API.
+3. **Closed-source trust issues:** You have zero idea what closed apps log in the background while your mic and screen capture permissions are wide open.
+
+## Top Cluely Alternatives Compared
+
+| App | License / Price | Screen-Share Hiding | Voice & Offline Mode | AI Key Control |
+| :--- | :--- | :--- | :--- | :--- |
+| **OpenCluely V2** | **MIT Open Source ($0)** | **Included (`WDA_EXCLUDEFROMCAPTURE`)** | **Yes (Local Whisper + 3 cloud)** | **7 BYOK providers + Ollama** |
+| **Pluely** | Open Source ($0) | Yes (native Tauri) | Yes | Multi-provider BYOK |
+| **Parakeet AI** | Credit packs / Paid | Desktop app mode | Cloud audio | Vendor-managed |
+| **Final Round AI** | Heavy monthly sub | Tier-dependent | Cloud + Mock interviews | Vendor-managed |
+| **Cluely** | Freemium / Paid tiers | Higher tier plans | Cloud audio | Vendor servers |
+
+## Why OpenCluely V2 Hits Different
+
+Built from scratch in **Rust + Tauri v2 + Svelte 5** (down from bulky Electron apps to an installer around **6 MB**), OpenCluely V2 gives you every feature people actually install these tools for — completely unlocked:
+
+- **Direct OS invisibility:** Stays invisible on Zoom, Google Meet, Microsoft Teams, Discord, and OBS without paying a dime extra.
+- **Doesn't steal window focus:** Built with Windows non-activating window flags (`WS_EX_NOACTIVATE`), so clicking the pill never messes up cursor focus in your editor or browser.
+- **Fast local OCR before Vision:** Full screen capture (`Ctrl+Shift+S`) or cursor-aware region snip (`Ctrl+Shift+A`) runs `Windows.Media.Ocr` first so answers start streaming immediately instead of lagging on giant image uploads.
+- **Code Sidebar + Tap-to-Type / Auto-Type:** Extracts code blocks cleanly away from chat clutter, with one-click copy, countdown Auto-Type, and an experimental **Tap-to-Type** mode that types one character of your snippet per physical key press.
+
+<AppShot
+  src="/media/v2-pill.png"
+  alt="OpenCluely V2 floating command pill HUD"
+  caption="The tiny non-activating Command Pill sits cleanly at the top of your monitor with quick Snap, Snip, Mic, Language, and Mode toggles."
+/>
+
+<Callout type="tip" title="Zero-dollar setup stack">
+Pair OpenCluely V2 with a free Gemini API key or Groq key (stored encrypted inside **Windows Credential Manager**, never in plain JSON files) — or download Whisper `base`/`small` + local **Ollama** inside Settings and unplug your Wi-Fi completely.
+</Callout>
+
+## Should You Still Use Paid Suites?
+
+If you need cross-platform Apple continuity (iOS + macOS cloud sync) or automated post-call CRM notes for a sales team, hosted tools like Final Round AI or Highlight AI make sense. Please always follow your school, company, and platform rules wherever you use desktop tools.
+
+But if you want raw speed, full privacy, and zero monthly L's on Windows 10/11, grab [OpenCluely V2 free on GitHub](https://github.com/TechyCSR/OpenCluely/releases/latest).

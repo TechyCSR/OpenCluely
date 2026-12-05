@@ -1,0 +1,57 @@
+---
+title: "Cluely vs Parakeet AI vs OpenCluely: Subscriptions vs Credits vs Free Forever"
+description: "Comparing Cluely, Parakeet AI, and OpenCluely V2 honestly — credit anxiety, pricing, latency, coding workflows, and why BYOK wins in 2026."
+pubDate: 2026-12-05
+category: Comparisons
+tags: ["parakeet-ai-alternative", "cluely-vs-parakeet", "opencluely", "byok", "coding-copilot"]
+coverImage: /media/v2-settings-models.png
+coverAlt: "OpenCluely V2 AI models panel showing Gemini, Groq, OpenRouter, OpenAI, Anthropic, Ollama, and Custom routes"
+quickAnswer: "Parakeet AI charges per interview credit pack and Cluely pushes monthly subscriptions. OpenCluely V2 removes vendor billing completely: bring your own free Gemini/Groq API key or run local Ollama + Whisper for $0 with multi-provider automatic failover."
+readTime: 5 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+If you type **`Cluely vs Parakeet AI`** into Google right now, you get 40 SEO listicles clearly written by the exact apps trying to sell you credits.
+
+Let's cut through the noise and compare **Cluely**, **Parakeet AI**, and **OpenCluely V2** based on what actually hurts your wallet and workflow.
+
+## 1. The Pricing Trap: Subscriptions vs Credits vs $0
+
+- **Cluely:** Classic SaaS ladder. You start on a constrained tier and quickly hit walls when you want full screen-share invisibility or unlimited usage.
+- **Parakeet AI:** Pitched itself as the anti-subscription alternative using **credit packs**. Sounds chill until you're halfway through a technical prep session watching your credits drain in real time like an arcade machine.
+- **OpenCluely V2:** **Zero subscriptions. Zero credit anxiety.** You bring your own API key (Gemini, Groq, OpenRouter, OpenAI, Anthropic) or run local Ollama + local Whisper. Even if one key hits a rate limit, OpenCluely's **7-route failover** automatically cascades to your next active provider.
+
+<AppShot
+  src="/media/v2-settings-models.png"
+  alt="OpenCluely V2 7 AI providers with live verification"
+  caption="Set once in Settings -> AI Models: Gemini, Groq, OpenRouter, OpenAI, Anthropic, Ollama, or Custom endpoints — with live Verify buttons and instant failover."
+/>
+
+## 2. Speed & Coding Workflows
+
+Parakeet AI handles both conversational and coding prep well, while Cluely feels more optimized around live conversation prompts and sales objections.
+
+OpenCluely V2 went all-in on **low-latency dev workflows** on Windows:
+
+- **Instant local OCR (`Windows.Media.Ocr`):** Reads code off your screen or a selected region (`Ctrl+Shift+A`) locally in milliseconds so you don't pay vision-token taxes every single snap.
+- **Dual Mic + System Audio (`WASAPI` + Silero VAD):** Listens to both your mic and speaker loopback locally without injecting an awkward "Notetaker Bot" into Zoom or Teams.
+- **Separated Code Sidebar:** Code stays out of the prose thread, clean and ready to **Copy**, **Auto-Type** (with customizable countdown & Pause/Resume/`Esc`), or **Tap-to-Type** cleanly with exact cross-language indentation.
+
+## 3. Side-by-Side Breakdown
+
+| Feature | Cluely | Parakeet AI | OpenCluely V2 |
+| :--- | :--- | :--- | :--- |
+| **Pricing Model** | Monthly SaaS | Credit packs | **100% Free MIT + BYOK / Local** |
+| **API Keys Encrypted Locally?** | No (vendor cloud) | No (vendor cloud) | **Yes (Windows Credential Manager)** |
+| **Offline Mode (No Internet)** | No | No | **Yes (Whisper + Ollama)** |
+| **Code Extraction & Auto-Type** | Basic overlay | Code hints | **Split Code Sidebar + Auto-Type + Tap** |
+| **Multi-Session Chat History** | Vendor cloud | Session logs | **Local multi-chat tabs + Panic Wipe** |
+
+<Callout type="note" title="Quick escape hatch built in">
+Need everything wiped off your desktop in half a second? `Ctrl+Alt+Q` inside OpenCluely V2 runs **Panic Clear** — stopping voice capture, wiping active chats, cancelling auto-typing, and hiding every overlay window at once.
+</Callout>
+
+## Verdict
+
+If you already paid for Parakeet credits and like their hosted UX, keep vibing. If you'd rather stop renting basic desktop software every time you practice system design or live debug code, switch to **OpenCluely V2** and keep your keys on your own machine.

@@ -1,0 +1,57 @@
+---
+title: "Desktop AI Agents in 2026: Highlight AI vs Screenpipe vs OpenCluely"
+description: "Comparing screen-aware desktop AI apps on Windows: Highlight AI's cloud workspace, Screenpipe's 24/7 local memory MCP, and OpenCluely V2's stealth live copilot."
+pubDate: 2026-12-04
+category: Comparisons
+tags: ["desktop-ai-agent", "screenpipe-vs-opencluely", "highlight-ai", "screen-aware-ai", "windows-ai"]
+coverImage: /media/v2-onboarding.png
+coverAlt: "OpenCluely V2 desktop onboarding setup screen"
+quickAnswer: "Highlight AI is an all-day cloud workspace hub, Screenpipe is a 24/7 local SQLite/MCP memory recorder for developers, and OpenCluely V2 is an on-demand stealth desktop HUD built for instant screen snips, live dual-audio calls, and zero background recording bloat."
+readTime: 5 min read
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+The meta shifted completely in 2026: nobody wants to copy-paste screenshots into a browser tab of ChatGPT anymore. **Screen-aware desktop AI agents** live directly on top of your OS, read what's on your monitor, and respond instantly.
+
+If you've been researching **`Highlight AI`**, **`Screenpipe`**, and **`OpenCluely`**, they look similar at a glance — **until you check how they actually treat your RAM, disk, and privacy**.
+
+## 1. Highlight AI — The All-Day Workspace Companion
+
+Highlight AI wants to be your unified workday dashboard — floating panel, calendar integration, Slack/Notion/GitHub context, and meeting recaps.
+- **Vibe:** Great for PMs and heavy SaaS workflows who want one cloud-connected workspace summarizing their day.
+- **Tradeoff:** Heavier cloud account sync and built for persistent productivity suites rather than ultra-light invisible overlays or offline BYOK flexibility.
+
+## 2. Screenpipe — The 24/7 Local Memory Layer
+
+Screenpipe is awesome open-source infra: it continuously captures your screen and audio locally into SQLite and exposes an **MCP server** so agents can query *"what error did I see in VS Code at 2 PM?"*.
+- **Vibe:** S-tier for tinkering engineers building custom local agent pipelines.
+- **Tradeoff:** Continuous recording means managing background storage/indexing constantly, plus it's a developer memory backend — not a clean instant Q&A HUD with Auto-Type or call-invisible display affinity.
+
+## 3. OpenCluely V2 — Instant, On-Demand, Stealthy & Light
+
+OpenCluely V2 takes the opposite philosophy: **zero 24/7 background recording, zero telemetry, ~6 MB install, triggered ONLY when you press Snap (`Ctrl+Shift+S`), Snip (`Ctrl+Shift+A`), Mic (`Alt+R`), or turn on Auto-Watch.**
+
+<AppShot
+  src="/media/v2-onboarding.png"
+  alt="OpenCluely V2 quick onboarding wizard"
+  caption="Zero-account onboarding: verify screen-share invisibility, plug in Gemini/Groq/Ollama, and launch straight into your HUD."
+/>
+
+| Criteria | OpenCluely V2 | Highlight AI | Screenpipe |
+| :--- | :--- | :--- | :--- |
+| **Trigger Style** | **On-demand HUD + optional Auto-Watch** | Always-on workspace companion | Continuous 24/7 background capture |
+| **Account / Login** | **None** | Account required | Local CLI / App |
+| **Screen-Share Invisible** | **Built-in (`WDA_EXCLUDEFROMCAPTURE`)** | Partial / floating app | Backend capture tool |
+| **Offline LLM + Voice** | **Built-in (Whisper + Ollama)** | Hybrid / Cloud features | Bring local LLM / MCP |
+| **Best Use Case** | **Live calls, fast coding snips, private Q&A** | All-day SaaS meeting follow-ups | Querying 24/7 personal history |
+
+<Callout type="tip" title="Why lightweight wins on laptops">
+Because OpenCluely V2 doesn't index frames to disk 24/7 unless you actively trigger a Snap, Snip, or Mic session, idle CPU stays near zero and your SSD never fills up with forgotten screenshots.
+</Callout>
+
+## Which One Should You Install?
+
+- Want an all-day team hub across Notion & Slack? Check **Highlight AI**.
+- Want a local 24/7 SQLite timeline for custom MCP agents? Check **Screenpipe**.
+- Want a **zero-bloat, invisible-on-calls Windows copilot** you summon in 0.2 seconds with your own free AI keys or offline Ollama? **OpenCluely V2** is unbeatable.
