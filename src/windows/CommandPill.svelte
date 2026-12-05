@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import {
+    AlertCircle,
     Camera,
     Crop,
     EyeOff,
@@ -11,10 +12,12 @@
     MousePointerClick,
     Settings,
     Shield,
+    X,
   } from 'lucide-svelte';
   import DropdownMenu from '../components/DropdownMenu.svelte';
   import { BUILTIN_SKILLS, CODING_LANGUAGES, findSkill } from '../lib/catalog';
   import { handleDragRegionMouseDown } from '../lib/drag';
+  import { errorNeedsSettingsAction } from '../lib/readiness';
   import type { AppSettings, AudioSourceMode, StealthStatus } from '../lib/types';
 
   interface Props {
@@ -22,6 +25,8 @@
     stealth: StealthStatus;
     listening: boolean;
     answerOpen: boolean;
+    voiceBlockedReason?: string | null;
+    aiBlockedReason?: string | null;
     fileDragActive?: boolean;
     dropFeedback?: string | null;
     collapsePopoversTick?: number;
@@ -36,6 +41,7 @@
     onOpenSettings: () => void;
     onHideAll: () => void;
     onPopoverStateChange: (open: boolean) => void;
+    onDismissFeedback?: () => void;
   }
 
   let {
@@ -43,6 +49,8 @@
     stealth,
     listening,
     answerOpen,
+    voiceBlockedReason = null,
+    aiBlockedReason = null,
     fileDragActive = false,
     dropFeedback = null,
     collapsePopoversTick = 0,
@@ -57,6 +65,7 @@
     onOpenSettings,
     onHideAll,
     onPopoverStateChange,
+    onDismissFeedback = () => {},
   }: Props = $props();
 
   let skillMenuOpen = $state(false);
@@ -159,25 +168,31 @@
     <div class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
+        aria-disabled={Boolean(aiBlockedReason)}
         onclick={() => {
           collapseAllMenus();
           onSnap();
         }}
-        class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium hover:bg-white/10 text-slate-100 transition-colors cursor-pointer"
-        title="Snap screen & solve (Ctrl+Shift+S)"
+        class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors {aiBlockedReason
+          ? 'opacity-50 text-rose-300/90 hover:bg-rose-500/15 cursor-not-allowed'
+          : 'hover:bg-white/10 text-slate-100 cursor-pointer'}"
+        title={aiBlockedReason ?? 'Snap screen & solve (Ctrl+Shift+S)'}
       >
-        <Camera class="w-3.5 h-3.5 text-emerald-300" />
+        <Camera class="w-3.5 h-3.5 {aiBlockedReason ? 'text-rose-400' : 'text-emerald-300'}" />
         <span>Snap</span>
       </button>
 
       <button
         type="button"
+        aria-disabled={Boolean(aiBlockedReason)}
         onclick={() => {
           collapseAllMenus();
           onSnip();
         }}
-        class="inline-flex items-center justify-center rounded-lg p-1.5 hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
-        title="Select region snip (Ctrl+Shift+A)"
+        class="inline-flex items-center justify-center rounded-lg p-1.5 transition-colors {aiBlockedReason
+          ? 'opacity-50 text-rose-300/90 hover:bg-rose-500/15 cursor-not-allowed'
+          : 'hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer'}"
+        title={aiBlockedReason ?? 'Select region snip (Ctrl+Shift+A)'}
       >
         <Crop class="w-3.5 h-3.5" />
       </button>
@@ -189,18 +204,26 @@
     <div class="flex items-center gap-0.5 shrink-0">
       <button
         type="button"
+        aria-disabled={Boolean(!listening && voiceBlockedReason)}
         onclick={() => {
           collapseAllMenus();
           onToggleMic();
         }}
-        class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer {listening
-          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
-          : 'hover:bg-white/10 text-slate-300'}"
-        title="Toggle real-time speech listening (Alt+R)"
+        class="relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors {listening
+          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30 cursor-pointer'
+          : voiceBlockedReason
+            ? 'opacity-55 bg-rose-500/10 text-rose-300 border border-rose-400/25 hover:bg-rose-500/20 cursor-not-allowed'
+            : 'hover:bg-white/10 text-slate-300 cursor-pointer'}"
+        title={!listening && voiceBlockedReason
+          ? voiceBlockedReason
+          : 'Toggle real-time speech listening (Alt+R)'}
       >
         {#if listening}
           <Mic class="w-3.5 h-3.5 text-cyan-300 led-pulse" />
           <span class="text-[10px] font-mono">LIVE</span>
+        {:else if voiceBlockedReason}
+          <MicOff class="w-3.5 h-3.5 text-rose-300" />
+          <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span>
         {:else}
           <MicOff class="w-3.5 h-3.5 text-slate-400" />
         {/if}
@@ -322,8 +345,32 @@
     </div>
   </div>
   {#if dropFeedback && !skillMenuOpen && !langMenuOpen}
-    <div class="mx-auto mt-0.5 max-w-[520px] truncate rounded-md border border-amber-400/30 bg-[#0b0d12]/95 px-2.5 py-0.5 text-[10px] text-amber-200 shadow-lg">
-      {dropFeedback}
+    <div
+      role="alert"
+      class="mx-auto mt-1 max-w-[548px] flex items-center gap-1.5 rounded-lg border border-rose-400/35 bg-[#0b0d12]/95 px-2.5 py-1 text-[10px] text-rose-200 shadow-lg"
+    >
+      <AlertCircle class="w-3 h-3 text-rose-300 shrink-0" />
+      <span class="truncate" title={dropFeedback}>{dropFeedback}</span>
+      {#if errorNeedsSettingsAction(dropFeedback)}
+        <button
+          type="button"
+          onclick={() => {
+            onDismissFeedback();
+            onOpenSettings();
+          }}
+          class="shrink-0 rounded bg-white/15 hover:bg-white/25 px-1.5 py-0.5 text-[9px] font-medium text-white cursor-pointer"
+        >
+          Set in Settings
+        </button>
+      {/if}
+      <button
+        type="button"
+        onclick={onDismissFeedback}
+        class="shrink-0 rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+        title="Dismiss error"
+      >
+        <X class="w-3 h-3" />
+      </button>
     </div>
   {/if}
 </div>

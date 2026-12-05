@@ -726,4 +726,294 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     unmount(settingsInstance);
     target.remove();
   });
+
+  it('marks blocked mic/snap/snip controls aria-disabled and renders Set in Settings alert banner', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onToggleMic = vi.fn();
+    const onOpenSettings = vi.fn();
+    const onDismissFeedback = vi.fn();
+    const instance = mount(CommandPill, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        listening: false,
+        answerOpen: false,
+        voiceBlockedReason: 'Voice model (small.q5_0) not downloaded. Open Settings -> Audio & Whisper.',
+        aiBlockedReason: 'AI API key not set (Gemini). Open Settings -> AI Models.',
+        dropFeedback: 'Voice model (small.q5_0) not downloaded. Open Settings -> Audio & Whisper.',
+        onSnap: vi.fn(),
+        onSnip: vi.fn(),
+        onToggleMic,
+        onCycleAudioMode: vi.fn(),
+        onSelectSkill: vi.fn(),
+        onSelectLanguage: vi.fn(),
+        onToggleAnswer: vi.fn(),
+        onToggleClickThrough: vi.fn(),
+        onOpenSettings,
+        onHideAll: vi.fn(),
+        onPopoverStateChange: vi.fn(),
+        onDismissFeedback,
+      },
+    });
+    flushSync();
+
+    const snapBtn = target.querySelector('button[title*="AI API key not set"]') as HTMLButtonElement;
+    const micBtn = target.querySelector('button[title*="Voice model (small.q5_0) not downloaded"]') as HTMLButtonElement;
+    expect(snapBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(micBtn.getAttribute('aria-disabled')).toBe('true');
+
+    micBtn.click();
+    expect(onToggleMic).toHaveBeenCalledTimes(1);
+
+    const alert = target.querySelector('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).toContain('Voice model (small.q5_0) not downloaded');
+
+    const settingsBtn = Array.from(alert.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Set in Settings')
+    ) as HTMLButtonElement;
+    settingsBtn.click();
+    expect(onDismissFeedback).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    unmount(instance);
+    target.remove();
+  });
+
+  it('shows live auto-type countdown in AnswerDeck and customizable delay slider in SettingsDrawer', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onResumeAutoType = vi.fn();
+    const onStopAutoType = vi.fn();
+    const deck = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        entries: [],
+        activeIndex: 0,
+        liveTranscript: null,
+        typerStatus: { state: 'countdown', typedChars: 0, totalChars: 42, remainingSecs: 5 },
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onResumeAutoType,
+        onStopAutoType,
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    expect(target.textContent).toContain('Starting in 5s');
+    const skipBtn = target.querySelector('button[title="Start typing immediately"]') as HTMLButtonElement;
+    skipBtn.click();
+    expect(onResumeAutoType).toHaveBeenCalledTimes(1);
+
+    const stopBtn = target.querySelector('button[title="End auto-typing (Esc)"]') as HTMLButtonElement;
+    stopBtn.click();
+    expect(onStopAutoType).toHaveBeenCalledTimes(1);
+
+    unmount(deck);
+    target.innerHTML = '';
+
+    const onSave = vi.fn();
+    const settingsUi = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        onSave,
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const skillsTab = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Skills & Profile')
+    ) as HTMLButtonElement;
+    skillsTab.click();
+    flushSync();
+
+    expect(target.textContent).toContain('Auto-Type Countdown (5s)');
+
+    unmount(settingsUi);
+    target.remove();
+  });
+
+  it('shows Experimental badges in Skills & Profile and toggles Tap-to-Type snippet checkbox', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const settingsUi = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const skillsTab = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Skills & Profile')
+    ) as HTMLButtonElement;
+    skillsTab.click();
+    flushSync();
+
+    expect(target.textContent).toContain('Auto-Watch Screen Changes');
+    expect(target.textContent).toContain('Tap-to-Type Mode');
+    const expBadges = Array.from(target.querySelectorAll('span')).filter(
+      (el) => el.textContent?.trim() === 'Experimental'
+    );
+    expect(expBadges.length).toBeGreaterThanOrEqual(2);
+
+    unmount(settingsUi);
+    target.innerHTML = '';
+
+    const snippetCode = 'def solve():\n    return 42';
+    const entries = [
+      {
+        id: '1',
+        prompt: 'solve',
+        source: 'screen' as const,
+        skillId: 'dsa' as const,
+        content: `\`\`\`python\n${snippetCode}\n\`\`\``,
+        streaming: false,
+        createdAt: Date.now(),
+      },
+    ];
+
+    const hiddenDeck = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: { ...structuredClone(defaultSettings), typerTapEnabled: false },
+        entries,
+        activeIndex: 0,
+        liveTranscript: null,
+        typerStatus: { state: 'idle', typedChars: 0, totalChars: 0 },
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onStartTapType: vi.fn(),
+        onStopAutoType: vi.fn(),
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+    expect(target.querySelector('label[title*="Tap-to-Type"]')).toBeNull();
+    unmount(hiddenDeck);
+    target.innerHTML = '';
+
+    const onStartTapType = vi.fn();
+    const onStopAutoType = vi.fn();
+    const enabledDeck = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: { ...structuredClone(defaultSettings), typerTapEnabled: true },
+        entries,
+        activeIndex: 0,
+        liveTranscript: null,
+        typerStatus: { state: 'idle', typedChars: 0, totalChars: 0 },
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onStartTapType,
+        onStopAutoType,
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const tapCheckbox = target.querySelector(
+      'label[title*="Tap-to-Type"] input[type="checkbox"]'
+    ) as HTMLInputElement;
+    expect(tapCheckbox).not.toBeNull();
+    expect(tapCheckbox.checked).toBe(false);
+    tapCheckbox.click();
+    flushSync();
+    expect(onStartTapType).toHaveBeenCalledWith(snippetCode);
+
+    unmount(enabledDeck);
+    target.innerHTML = '';
+
+    const activeTapDeck = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: { ...structuredClone(defaultSettings), typerTapEnabled: true },
+        entries,
+        activeIndex: 0,
+        liveTranscript: null,
+        typerStatus: { state: 'tap', typedChars: 3, totalChars: 20 },
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onStartTapType,
+        onStopAutoType,
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    expect(target.textContent).toContain('Tap 3/20');
+    const activeCheckbox = target.querySelector(
+      'label[title*="Tap-to-Type"] input[type="checkbox"]'
+    ) as HTMLInputElement;
+    expect(activeCheckbox.checked).toBe(true);
+    activeCheckbox.click();
+    flushSync();
+    expect(onStopAutoType).toHaveBeenCalledTimes(1);
+
+    unmount(activeTapDeck);
+    target.remove();
+  });
 });

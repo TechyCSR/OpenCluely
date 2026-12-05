@@ -139,13 +139,25 @@
 
   async function testInlineKey() {
     if (!onVerifyKey) return;
+    const targetProvider = activeProvider;
+    const typed = apiKeyDraft.trim() || undefined;
     verifying = true;
     verifyState = null;
     try {
-      const msg = await onVerifyKey(activeProvider, apiKeyDraft.trim() || undefined);
-      verifyState = { ok: true, msg };
+      const msg = await onVerifyKey(targetProvider, typed);
+      if (typed && onSaveKey) {
+        onSaveKey(targetProvider, typed);
+        if (activeProvider === targetProvider) {
+          apiKeyDraft = '';
+        }
+      }
+      if (activeProvider === targetProvider) {
+        verifyState = { ok: true, msg };
+      }
     } catch (err) {
-      verifyState = { ok: false, msg: err instanceof Error ? err.message : String(err) };
+      if (activeProvider === targetProvider) {
+        verifyState = { ok: false, msg: err instanceof Error ? err.message : String(err) };
+      }
     } finally {
       verifying = false;
     }
@@ -399,6 +411,7 @@
                         ...r,
                         enabled: r.provider === item.id,
                       }));
+                      apiKeyDraft = '';
                       keySavedNotice = null;
                       verifyState = null;
                     }}
@@ -468,8 +481,10 @@
                       Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">AIza...</span>
                     {:else if activeProvider === 'groq'}
                       Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">gsk_...</span>
-                    {:else}
+                    {:else if activeProvider === 'openrouter'}
                       Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">sk-or-...</span>
+                    {:else}
+                      Stored locally in Windows Credential Manager · Optional URL & extra options in Settings
                     {/if}
                   </p>
                   {#if keySavedNotice}

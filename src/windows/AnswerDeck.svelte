@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
+    AlertCircle,
     ChevronLeft,
     ChevronRight,
     Clipboard,
@@ -24,6 +25,7 @@
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { renderAssistantMarkdown } from '../lib/markdown';
+  import { errorNeedsSettingsAction } from '../lib/readiness';
   import { stripReasoningTags } from '../lib/sanitizer';
   import type { AnswerEntry, AppSettings, ChatSession, TranscriptLine, TyperStatusPayload } from '../lib/types';
 
@@ -35,9 +37,14 @@
     activeIndex: number;
     liveTranscript: TranscriptLine | null;
     listening?: boolean;
+    voiceBlockedReason?: string | null;
+    aiBlockedReason?: string | null;
     typerStatus?: TyperStatusPayload;
+    focusFollowupTick?: number;
+    panicWipeTick?: number;
     fileDragActive?: boolean;
     dropFeedback?: string | null;
+    onDismissFeedback?: () => void;
     onSelectSession?: (sessionId: string) => void;
     onCreateSession?: () => void;
     onDeleteSession?: (sessionId: string) => void;
@@ -49,6 +56,7 @@
     onOpenUrl?: (url: string) => void;
     onCopyText: (text: string) => void;
     onAutoTypeText: (text: string) => void;
+    onStartTapType?: (text: string) => void;
     onPauseAutoType?: () => void;
     onResumeAutoType?: () => void;
     onStopAutoType?: () => void;
@@ -65,9 +73,14 @@
     activeIndex,
     liveTranscript,
     listening = false,
+    voiceBlockedReason = null,
+    aiBlockedReason = null,
     typerStatus = { state: 'idle', typedChars: 0, totalChars: 0 },
+    focusFollowupTick = 0,
+    panicWipeTick = 0,
     fileDragActive = false,
     dropFeedback = null,
+    onDismissFeedback = () => {},
     onSelectSession,
     onCreateSession,
     onDeleteSession,
@@ -79,6 +92,7 @@
     onOpenUrl,
     onCopyText,
     onAutoTypeText,
+    onStartTapType,
     onPauseAutoType,
     onResumeAutoType,
     onStopAutoType,
@@ -92,9 +106,13 @@
   let sidebarCopied = $state(false);
   let showCodeSidebar = $state(true);
   let selectedSnippetIndex = $state(0);
+  let tapSnippetKey = $state<string | null>(null);
+  let followUpInput = $state<HTMLInputElement | null>(null);
   let scrollContainer = $state<HTMLDivElement | null>(null);
   let lastDictatedId = '';
   let lastSnippetCount = 0;
+  let lastFocusTick = 0;
+  let lastPanicTick = 0;
 
   const effectiveSessions = $derived(
     sessions.length > 0
@@ -144,11 +162,13 @@
     allCodeSnippets[selectedSnippetIndex] ?? allCodeSnippets[allCodeSnippets.length - 1] ?? null
   );
 
-  // Auto-select latest snippet and ensure sidebar reveals when new code arrives.
+  // Auto-select latest snippet and ensure sidebar reveals when new code arrives (unless user pinned Tap mode).
   $effect(() => {
     const count = allCodeSnippets.length;
     if (count > lastSnippetCount) {
-      selectedSnippetIndex = count - 1;
+      if (typerStatus.state !== 'tap') {
+        selectedSnippetIndex = count - 1;
+      }
       if (untrack(() => !showCodeSidebar)) {
         showCodeSidebar = true;
       }
@@ -156,6 +176,30 @@
       selectedSnippetIndex = count - 1;
     }
     lastSnippetCount = count;
+  });
+
+  $effect(() => {
+    if (typerStatus.state !== 'tap') {
+      tapSnippetKey = null;
+    } else if (tapSnippetKey === null && activeSnippet) {
+      tapSnippetKey = activeSnippet.key;
+    }
+  });
+
+  $effect(() => {
+    if (focusFollowupTick > lastFocusTick) {
+      lastFocusTick = focusFollowupTick;
+      followUpInput?.focus();
+    }
+  });
+
+  $effect(() => {
+    if (panicWipeTick > lastPanicTick) {
+      lastPanicTick = panicWipeTick;
+      followUp = '';
+      tapSnippetKey = null;
+      selectedSnippetIndex = 0;
+    }
   });
 
   const surfaceStyle = $derived(
@@ -230,6 +274,10 @@
   function submitFollowUp() {
     const text = followUp.trim();
     if (!text) return;
+    if (aiBlockedReason) {
+      onSubmitFollowUp(text);
+      return;
+    }
     followUp = '';
     onSubmitFollowUp(text);
   }
@@ -255,8 +303,7 @@
   }
 
   function errorNeedsSettings(err: string): boolean {
-    const lower = err.toLowerCase();
-    return lower.includes('api key') || lower.includes('all ai routes failed') || lower.includes('401') || lower.includes('403');
+    return errorNeedsSettingsAction(err);
   }
 </script>
 
@@ -281,7 +328,10 @@
             disabled={activeSessionIndex <= 0}
             onclick={() => {
               const prev = effectiveSessions[activeSessionIndex - 1];
-              if (prev) onSelectSession?.(prev.id);
+              if (prev) {
+                selectedSnippetIndex = 0;
+                onSelectSession?.(prev.id);
+              }
             }}
             class="rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-25 cursor-pointer"
             title="Previous saved chat"
@@ -299,7 +349,10 @@
             disabled={activeSessionIndex >= effectiveSessions.length - 1}
             onclick={() => {
               const next = effectiveSessions[activeSessionIndex + 1];
-              if (next) onSelectSession?.(next.id);
+              if (next) {
+                selectedSnippetIndex = 0;
+                onSelectSession?.(next.id);
+              }
             }}
             class="rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-25 cursor-pointer"
             title="Next saved chat"
@@ -354,12 +407,35 @@
           {/if}
         </button>
 
-        {#if typerStatus.state === 'typing' || typerStatus.state === 'paused'}
-          <div class="flex items-center gap-0.5 rounded-md border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5">
-            <span class="text-[10px] font-mono text-emerald-200 px-1">
-              {typerStatus.state === 'paused' ? 'Paused' : `${typerStatus.typedChars}/${typerStatus.totalChars}`}
+        {#if typerStatus.state === 'countdown' || typerStatus.state === 'typing' || typerStatus.state === 'paused' || typerStatus.state === 'tap'}
+          <div class="flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 {typerStatus.state === 'countdown'
+            ? 'border-cyan-400/35 bg-cyan-500/15'
+            : typerStatus.state === 'tap'
+              ? 'border-amber-400/35 bg-amber-500/15'
+              : 'border-emerald-400/30 bg-emerald-500/15'}">
+            <span class="text-[10px] font-mono px-1 {typerStatus.state === 'countdown'
+              ? 'text-cyan-200 led-pulse'
+              : typerStatus.state === 'tap'
+                ? 'text-amber-200'
+                : 'text-emerald-200'}">
+              {typerStatus.state === 'countdown'
+                ? `Starting in ${typerStatus.remainingSecs ?? 0}s`
+                : typerStatus.state === 'tap'
+                  ? `Tap ${typerStatus.typedChars}/${typerStatus.totalChars}`
+                  : typerStatus.state === 'paused'
+                    ? 'Paused'
+                    : `${typerStatus.typedChars}/${typerStatus.totalChars}`}
             </span>
-            {#if typerStatus.state === 'paused'}
+            {#if typerStatus.state === 'countdown'}
+              <button
+                type="button"
+                onclick={() => onResumeAutoType?.()}
+                class="rounded p-0.5 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                title="Start typing immediately"
+              >
+                <Play class="w-3.5 h-3.5" />
+              </button>
+            {:else if typerStatus.state === 'paused'}
               <button
                 type="button"
                 onclick={() => onResumeAutoType?.()}
@@ -368,7 +444,7 @@
               >
                 <Play class="w-3.5 h-3.5" />
               </button>
-            {:else}
+            {:else if typerStatus.state === 'typing'}
               <button
                 type="button"
                 onclick={() => onPauseAutoType?.()}
@@ -392,7 +468,9 @@
             type="button"
             onclick={() => onAutoTypeText(activeSnippet.code)}
             class="rounded-md p-1 text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer"
-            title="Auto-type selected code into your active editor (Esc stops)"
+            title={settings.typerDelaySecs > 0
+              ? `Auto-type selected code after ${settings.typerDelaySecs}s countdown (Esc cancels)`
+              : 'Auto-type selected code into your active editor (Esc stops)'}
           >
             <Keyboard class="w-3.5 h-3.5" />
           </button>
@@ -450,8 +528,36 @@
         Drop image or text/code file to solve in this session
       </div>
     {:else if dropFeedback}
-      <div class="px-3 py-1.5 bg-amber-500/15 border-b border-amber-400/30 text-[11px] text-amber-200 shrink-0">
-        {dropFeedback}
+      <div
+        role="alert"
+        class="px-3 py-1.5 bg-rose-500/15 border-b border-rose-400/30 text-[11px] text-rose-200 flex items-center justify-between gap-2 shrink-0"
+      >
+        <div class="flex items-center gap-1.5 min-w-0">
+          <AlertCircle class="w-3.5 h-3.5 text-rose-300 shrink-0" />
+          <span class="truncate" title={dropFeedback}>{dropFeedback}</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          {#if onOpenSettings && errorNeedsSettings(dropFeedback)}
+            <button
+              type="button"
+              onclick={() => {
+                onDismissFeedback();
+                onOpenSettings();
+              }}
+              class="rounded bg-white/15 hover:bg-white/25 px-2 py-0.5 text-[10px] font-medium text-white cursor-pointer"
+            >
+              Set in Settings
+            </button>
+          {/if}
+          <button
+            type="button"
+            onclick={onDismissFeedback}
+            class="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+            title="Dismiss"
+          >
+            <X class="w-3 h-3" />
+          </button>
+        </div>
       </div>
     {/if}
 
@@ -469,8 +575,12 @@
         {#if liveTranscript?.isFinal && liveTranscript.text.trim()}
           <button
             type="button"
+            aria-disabled={Boolean(aiBlockedReason)}
             onclick={() => onSolveTranscript(liveTranscript.text)}
-            class="shrink-0 rounded bg-cyan-500/25 hover:bg-cyan-500/40 px-2 py-0.5 text-[10px] font-medium text-cyan-100 cursor-pointer"
+            class="shrink-0 rounded px-2 py-0.5 text-[10px] font-medium {aiBlockedReason
+              ? 'bg-rose-500/20 text-rose-200 opacity-65 cursor-not-allowed'
+              : 'bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 cursor-pointer'}"
+            title={aiBlockedReason ?? 'Send transcript to AI'}
           >
             Answer
           </button>
@@ -582,12 +692,44 @@
               </button>
               <button
                 type="button"
+                disabled={typerStatus.state !== 'idle'}
                 onclick={() => onAutoTypeText(activeSnippet.code)}
-                class="rounded px-2 py-0.5 text-[10px] bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 cursor-pointer"
-                title="Auto-type this snippet into your editor"
+                class="rounded px-2 py-0.5 text-[10px] bg-emerald-500/20 hover:bg-emerald-500/35 disabled:opacity-50 text-emerald-200 cursor-pointer"
+                title={settings.typerDelaySecs > 0
+                  ? `Auto-type this snippet after ${settings.typerDelaySecs}s countdown`
+                  : 'Auto-type this snippet into your editor'}
               >
-                Type
+                {typerStatus.state === 'countdown'
+                  ? `${typerStatus.remainingSecs ?? 0}s`
+                  : typerStatus.state === 'typing'
+                    ? 'Typing'
+                    : 'Type'}
               </button>
+              {#if settings.typerTapEnabled}
+                <label
+                  class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] border cursor-pointer select-none transition-colors {typerStatus.state === 'tap' && tapSnippetKey === activeSnippet.key
+                    ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'}"
+                  title="Tap-to-Type: tick to output this snippet 1 char per keystroke (Esc stops)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={typerStatus.state === 'tap' && tapSnippetKey === activeSnippet.key}
+                    disabled={typerStatus.state === 'countdown' || typerStatus.state === 'typing' || typerStatus.state === 'paused'}
+                    onchange={(e) => {
+                      if (e.currentTarget.checked) {
+                        tapSnippetKey = activeSnippet.key;
+                        onStartTapType?.(activeSnippet.code);
+                      } else {
+                        tapSnippetKey = null;
+                        onStopAutoType?.();
+                      }
+                    }}
+                    class="w-3 h-3 accent-amber-400 cursor-pointer"
+                  />
+                  <span>Tap</span>
+                </label>
+              {/if}
             </div>
           </div>
 
@@ -622,11 +764,18 @@
       <div class="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-2 py-1 focus-within:border-emerald-400/50 transition-colors">
         <button
           type="button"
+          aria-disabled={Boolean(!listening && voiceBlockedReason)}
           onclick={() => onToggleMic?.()}
-          class="rounded-lg p-1.5 transition-colors cursor-pointer {listening
-            ? 'bg-cyan-500/25 text-cyan-200 led-pulse'
-            : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'}"
-          title={listening ? 'Stop voice listening (Alt+R)' : 'Voice input into chat (Alt+R)'}
+          class="rounded-lg p-1.5 transition-colors {listening
+            ? 'bg-cyan-500/25 text-cyan-200 led-pulse cursor-pointer'
+            : voiceBlockedReason
+              ? 'opacity-55 bg-rose-500/10 text-rose-300 border border-rose-400/25 hover:bg-rose-500/20 cursor-not-allowed'
+              : 'text-slate-400 hover:bg-white/10 hover:text-slate-200 cursor-pointer'}"
+          title={!listening && voiceBlockedReason
+            ? voiceBlockedReason
+            : listening
+              ? 'Stop voice listening (Alt+R)'
+              : 'Voice input into chat (Alt+R)'}
         >
           {#if listening}
             <Mic class="w-3.5 h-3.5 text-cyan-300" />
@@ -636,21 +785,29 @@
         </button>
 
         <input
+          bind:this={followUpInput}
           type="text"
           bind:value={followUp}
           onkeydown={handleKeyDown}
           onfocus={() => onInputFocusChange(true)}
           onblur={() => onInputFocusChange(false)}
-          placeholder={listening ? 'Listening... speak or type follow-up in this session...' : 'Ask follow-up in same session (text or mic)...'}
+          placeholder={aiBlockedReason
+            ? 'AI API key not set — configure in Settings...'
+            : listening
+              ? 'Listening... speak or type follow-up in this session...'
+              : 'Ask follow-up in same session (text or mic)...'}
           class="flex-1 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 outline-none select-text"
         />
 
         <button
           type="button"
-          onclick={submitFollowUp}
+          aria-disabled={Boolean(aiBlockedReason)}
           disabled={!followUp.trim()}
-          class="rounded-lg p-1.5 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-30 transition-colors cursor-pointer"
-          title="Send follow-up"
+          onclick={submitFollowUp}
+          class="rounded-lg p-1.5 transition-colors disabled:opacity-30 {aiBlockedReason
+            ? 'bg-rose-500/15 text-rose-200 opacity-60 cursor-not-allowed'
+            : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35 cursor-pointer'}"
+          title={aiBlockedReason ?? 'Send follow-up'}
         >
           <CornerDownLeft class="w-3.5 h-3.5" />
         </button>

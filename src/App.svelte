@@ -4,8 +4,9 @@
   import { writeText } from '@tauri-apps/plugin-clipboard-manager';
   import { createHudClient, defaultSettings } from './stores/app.svelte';
   import { clonePlain } from './lib/clone';
+  import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
+  import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
   import type {
-    AnswerEntry,
     AppSettings,
     AudioSourceMode,
     CandidateProfile,
@@ -77,6 +78,8 @@
   let activeIndex = $state(0);
   let onboardingResetTick = $state(0);
   let snipperOpenTick = $state(0);
+  let focusFollowupTick = $state(0);
+  let panicWipeTick = $state(0);
   let githubStats = $state<GitHubRepoStats | null>(null);
   let liveTranscript = $state<TranscriptLine | null>(null);
   let fileDragActive = $state(false);
@@ -89,6 +92,40 @@
     totalChars: 0,
   });
   let dropFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let bootLoaded = $state(false);
+  let voiceRuntimeError = $state<string | null>(null);
+  let lastVoiceConfigSig = '';
+
+  const voiceReadiness = $derived(checkVoiceReadiness(settings, apiKeysConfigured, whisperModels));
+  const aiReadiness = $derived(checkAiReadiness(settings, apiKeysConfigured));
+  const voiceBlockedReason = $derived(
+    bootLoaded ? (!voiceReadiness.ready ? voiceReadiness.message : voiceRuntimeError) : null
+  );
+  const aiBlockedReason = $derived(bootLoaded && !aiReadiness.ready ? aiReadiness.message : null);
+
+  $effect(() => {
+    const installed = whisperModels.find((m) => m.id === settings.whisperModel)?.installed ?? false;
+    const sig = [
+      settings.sttEngine,
+      settings.whisperModel,
+      settings.audioSourceMode,
+      installed,
+      Boolean(apiKeysConfigured.groq),
+      Boolean(apiKeysConfigured.deepgram),
+      Boolean(apiKeysConfigured.azure_speech),
+      Boolean(apiKeysConfigured.azure_region),
+    ].join('|');
+    if (sig !== lastVoiceConfigSig) {
+      lastVoiceConfigSig = sig;
+      voiceRuntimeError = null;
+    }
+  });
+
+  $effect(() => {
+    if (surface === 'pill') {
+      void hud.setPillBanner(Boolean(dropFeedback)).catch(() => {});
+    }
+  });
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (e.isComposing) return;
@@ -108,7 +145,16 @@
     if (dropFeedbackTimer) clearTimeout(dropFeedbackTimer);
     dropFeedbackTimer = setTimeout(() => {
       dropFeedback = null;
-    }, 5500);
+    }, 6000);
+  }
+
+  function dismissFeedback() {
+    dropFeedback = null;
+    voiceRuntimeError = null;
+    if (dropFeedbackTimer) {
+      clearTimeout(dropFeedbackTimer);
+      dropFeedbackTimer = null;
+    }
   }
 
   async function handleDroppedFiles(paths: string[]) {
@@ -134,34 +180,41 @@
     }
   }
 
-  function applyDelta(delta: StreamDelta) {
-    const targetSessionId = delta.sessionId || activeChatId;
-    chatSessions = chatSessions.map((session) => {
-      if (session.id !== targetSessionId) return session;
-      const idx = session.entries.findIndex((e) => e.id === delta.requestId);
-      if (idx === -1) return session;
+  function syncChatsFromBackend(
+    incomingSessions: ChatSession[] | undefined,
+    incomingActiveId?: string,
+    jumpToLatestOnChange = false
+  ) {
+    if (!incomingSessions || incomingSessions.length === 0) return;
+    const synced = mergeBackendChats(
+      chatSessions,
+      activeChatId,
+      activeIndex,
+      incomingSessions,
+      incomingActiveId,
+      { jumpToLatestOnChange }
+    );
+    chatSessions = synced.sessions;
+    activeChatId = synced.activeChatId;
+    activeIndex = synced.activeIndex;
+  }
 
-      const target = session.entries[idx];
-      const next = { ...target };
-      if (delta.kind === 'start') {
-        next.provider = delta.provider;
-        next.model = delta.model;
-        next.streaming = true;
-      } else if (delta.kind === 'chunk' && delta.text) {
-        next.content += delta.text;
-        next.latencyMs = delta.latencyMs ?? next.latencyMs;
-      } else if (delta.kind === 'done') {
-        next.streaming = false;
-        next.latencyMs = delta.latencyMs ?? next.latencyMs;
-      } else if (delta.kind === 'error') {
-        next.streaming = false;
-        next.error = delta.error ?? 'Unknown AI error';
-      }
-      return {
-        ...session,
-        entries: session.entries.map((item, i) => (i === idx ? next : item)),
-      };
-    });
+  function applyDelta(delta: StreamDelta) {
+    const next = applyAnswerDelta(
+      chatSessions,
+      activeChatId,
+      activeIndex,
+      delta,
+      settings.activeSkill,
+      !bootLoaded
+    );
+    chatSessions = next.sessions;
+    activeChatId = next.activeChatId;
+    activeIndex = next.activeIndex;
+    if (next.missedInit && delta.kind !== 'done') {
+      // Recover missing Question prompt if WebView2 woke up after hud:answer-init already fired.
+      void refreshLiveReadiness();
+    }
   }
 
   async function toggleMicListening() {
@@ -169,14 +222,43 @@
     try {
       if (listening) {
         await hud.startListening();
+        voiceRuntimeError = null;
       } else {
         await hud.stopListening();
       }
     } catch (err) {
       listening = false;
       const msg = err instanceof Error ? err.message : String(err);
+      voiceRuntimeError = msg;
       showDropFeedback(msg);
       void hud.logFrontendEvent('ERROR', surface, `Audio listen error: ${msg}`);
+    }
+  }
+
+  async function handleSnapAction() {
+    try {
+      await hud.captureAndSolve(undefined, undefined, false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showDropFeedback(msg);
+    }
+  }
+
+  async function handleSnipAction() {
+    try {
+      await hud.openSnipper();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showDropFeedback(msg);
+    }
+  }
+
+  async function handleAskAiPrompt(prompt: string, source: 'chat' | 'voice') {
+    try {
+      await hud.askAiPrompt(prompt, source);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showDropFeedback(msg);
     }
   }
 
@@ -207,33 +289,34 @@
     return () => clearInterval(id);
   });
 
-  onMount(() => {
-    void (async () => {
-      try {
-        const boot = await hud.bootstrap();
-        settings = boot.settings;
-        stealth = boot.stealth;
-        answerOpen = boot.visibility.answerOpen;
-        apiKeysConfigured = boot.apiKeysConfigured;
-        if (boot.chats && boot.chats.length > 0) {
-          chatSessions = boot.chats;
-          activeChatId = boot.activeChatId || boot.chats[0].id;
-        }
-        globalSettingsHotkeyRegistered = await hud.isSettingsShortcutRegistered();
-        if (surface === 'settings') {
-          whisperModels = await hud.listWhisperModels();
-          profile = await hud.getCandidateProfile();
-          appLogs = await hud.getAppLogs();
-        }
-        if (surface === 'settings' || surface === 'onboarding') {
-          void hud.getGitHubStats().then((stats) => {
-            githubStats = stats;
-          }).catch(() => {});
-        }
-      } catch {
-        // Pure browser preview fallback
+  async function refreshLiveReadiness() {
+    try {
+      const boot = await hud.bootstrap();
+      settings = boot.settings;
+      stealth = boot.stealth;
+      answerOpen = boot.visibility.answerOpen;
+      apiKeysConfigured = boot.apiKeysConfigured;
+      syncChatsFromBackend(boot.chats, boot.activeChatId);
+      bootLoaded = true;
+      if (surface === 'pill' || surface === 'answer' || surface === 'settings') {
+        whisperModels = await hud.listWhisperModels();
       }
-    })();
+    } catch {
+      // Ignore outside native Tauri context
+    }
+  }
+
+  onMount(() => {
+    const onWindowFocus = () => {
+      void refreshLiveReadiness();
+    };
+    const onDocumentVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshLiveReadiness();
+      }
+    };
+    window.addEventListener('focus', onWindowFocus);
+    document.addEventListener('visibilitychange', onDocumentVisibility);
 
     const onWindowError = (e: ErrorEvent) => {
       void hud.logFrontendEvent('ERROR', surface, `${e.message} (${e.filename}:${e.lineno})`);
@@ -247,6 +330,7 @@
     const unlistenPromise = Promise.all([
       hud.onSettingsUpdated((next) => {
         settings = next;
+        void refreshLiveReadiness();
       }),
       hud.onStealthChanged((next) => {
         stealth = next;
@@ -258,10 +342,21 @@
         listening = nextListening;
       }),
       hud.onAudioError((msg) => {
+        listening = false;
+        voiceRuntimeError = msg;
+        showDropFeedback(msg);
+      }),
+      hud.onWhisperModelsUpdated((models) => {
+        whisperModels = models;
+      }),
+      hud.onFeatureError((msg) => {
         showDropFeedback(msg);
       }),
       hud.onVisibilityChanged((snap) => {
         answerOpen = snap.answerOpen;
+        if (snap.hudVisible || snap.answerOpen || snap.settingsOpen) {
+          void refreshLiveReadiness();
+        }
       }),
       hud.onSnipperOpened(() => {
         snipperOpenTick += 1;
@@ -270,54 +365,23 @@
         activeIndex = 0;
       }),
       hud.onChatsUpdated((payload) => {
-        if (payload.sessions.length > 0) {
-          chatSessions = payload.sessions;
-          activeChatId = payload.activeSessionId || payload.sessions[0].id;
-          const active = payload.sessions.find((s) => s.id === activeChatId);
-          activeIndex = Math.max(0, (active?.entries.length ?? 1) - 1);
+        syncChatsFromBackend(payload.sessions, payload.activeSessionId, true);
+      }),
+      hud.onFocusFollowup(() => {
+        if (surface === 'answer') {
+          answerOpen = true;
+          focusFollowupTick += 1;
+          void hud.setFocusUnlock('answer', true);
         }
       }),
       hud.onOnboardingReset(() => {
         onboardingResetTick += 1;
       }),
       hud.onAnswerInit((init) => {
-        const targetId = init.sessionId || activeChatId;
-        chatSessions = chatSessions.map((session) => {
-          if (session.id !== targetId) return session;
-          const existingIdx = session.entries.findIndex((e) => e.id === init.requestId);
-          if (existingIdx !== -1) {
-            const updated = {
-              ...session.entries[existingIdx],
-              prompt: init.prompt || session.entries[existingIdx].prompt,
-              source: init.source,
-              skillId: init.skillId,
-              ocrElapsedMs: init.ocrElapsedMs ?? session.entries[existingIdx].ocrElapsedMs,
-              streaming: true,
-            };
-            activeIndex = existingIdx;
-            return {
-              ...session,
-              entries: session.entries.map((item, i) => (i === existingIdx ? updated : item)),
-            };
-          } else {
-            const entry: AnswerEntry = {
-              id: init.requestId,
-              prompt: init.prompt,
-              source: init.source,
-              skillId: init.skillId,
-              ocrElapsedMs: init.ocrElapsedMs,
-              content: '',
-              streaming: true,
-              createdAt: Date.now(),
-            };
-            const nextEntries = [...session.entries, entry];
-            activeIndex = nextEntries.length - 1;
-            return {
-              ...session,
-              entries: nextEntries,
-            };
-          }
-        });
+        const next = upsertAnswerInit(chatSessions, activeChatId, init);
+        chatSessions = next.sessions;
+        activeChatId = next.activeChatId;
+        activeIndex = next.activeIndex;
         answerOpen = true;
       }),
       hud.onAnswerDelta((delta) => {
@@ -328,7 +392,7 @@
       }),
       hud.onShortcutSnap(() => {
         if (surface === 'pill') {
-          void hud.captureAndSolve(undefined, undefined, false);
+          void handleSnapAction();
         }
       }),
       hud.onShortcutMic(() => {
@@ -341,18 +405,35 @@
         listening = false;
         answerOpen = false;
         activeIndex = 0;
+        dropFeedback = null;
+        voiceRuntimeError = null;
+        panicWipeTick += 1;
       }),
       hud.onCollapsePopovers(() => {
         collapsePopoversTick += 1;
       }),
       hud.onTyperState((payload) => {
         if (payload.state === 'done' || payload.state === 'cancelled') {
-          typerStatus = { state: 'idle', typedChars: 0, totalChars: 0 };
+          typerStatus = { state: 'idle', typedChars: 0, totalChars: 0, remainingSecs: null };
+        } else if (payload.state === 'countdown') {
+          typerStatus = {
+            state: 'countdown',
+            typedChars: 0,
+            totalChars: payload.totalChars,
+            remainingSecs: payload.remainingSecs ?? null,
+          };
+        } else if (payload.state === 'paused' && payload.typedChars === 0 && payload.totalChars === 0) {
+          typerStatus = {
+            ...typerStatus,
+            state: 'paused',
+            remainingSecs: null,
+          };
         } else {
           typerStatus = {
             state: payload.state,
-            typedChars: payload.typedChars || typerStatus.typedChars,
+            typedChars: payload.typedChars,
             totalChars: payload.totalChars || typerStatus.totalChars,
+            remainingSecs: payload.remainingSecs ?? null,
           };
         }
       }),
@@ -370,19 +451,69 @@
         .catch(() => () => {}),
     ]);
 
+    void (async () => {
+      // Subscribe to Tauri events before snapshotting state so early startup answers cannot slip past.
+      await unlistenPromise.catch(() => []);
+      try {
+        const boot = await hud.bootstrap();
+        settings = boot.settings;
+        stealth = boot.stealth;
+        answerOpen = boot.visibility.answerOpen;
+        apiKeysConfigured = boot.apiKeysConfigured;
+        syncChatsFromBackend(boot.chats, boot.activeChatId);
+        bootLoaded = true;
+        globalSettingsHotkeyRegistered = await hud.isSettingsShortcutRegistered();
+        if (surface === 'pill' || surface === 'answer' || surface === 'settings') {
+          whisperModels = await hud.listWhisperModels();
+        }
+        if (surface === 'settings') {
+          profile = await hud.getCandidateProfile();
+          appLogs = await hud.getAppLogs();
+        }
+        if (surface === 'settings' || surface === 'onboarding') {
+          void hud.getGitHubStats().then((stats) => {
+            githubStats = stats;
+          }).catch(() => {});
+        }
+      } catch {
+        // Pure browser preview fallback
+      }
+    })();
+
     return () => {
+      window.removeEventListener('focus', onWindowFocus);
+      document.removeEventListener('visibilitychange', onDocumentVisibility);
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       void unlistenPromise.then((fns) => fns.forEach((u) => u()));
     };
   });
 
+  function handleTyperError(source: string, err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg === 'Auto-typing stopped' || msg === 'Tap-to-Type stopped') {
+      return;
+    }
+    showDropFeedback(msg);
+    void hud.logFrontendEvent('ERROR', source, msg);
+  }
+
   async function saveSettings(next: AppSettings) {
+    const prevMode = settings.audioSourceMode;
     settings = next;
     try {
       stealth = await hud.updateSettings(next);
-    } catch {
-      // Ignore outside native Tauri context
+      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
+        await hud.stopListening();
+        await hud.startListening();
+      }
+    } catch (err) {
+      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
+        listening = false;
+        const msg = err instanceof Error ? err.message : String(err);
+        voiceRuntimeError = msg;
+        showDropFeedback(msg);
+      }
     }
   }
 
@@ -431,11 +562,13 @@
     {stealth}
     {listening}
     {answerOpen}
+    {voiceBlockedReason}
+    {aiBlockedReason}
     {fileDragActive}
     {dropFeedback}
     {collapsePopoversTick}
-    onSnap={() => void hud.captureAndSolve(undefined, undefined, false).catch(() => {})}
-    onSnip={() => void hud.openSnipper()}
+    onSnap={() => void handleSnapAction()}
+    onSnip={() => void handleSnipAction()}
     onToggleMic={() => void toggleMicListening()}
     onCycleAudioMode={(mode: AudioSourceMode) =>
       void saveSettings({ ...settings, audioSourceMode: mode })}
@@ -449,6 +582,7 @@
     onOpenSettings={() => void hud.toggleSettings()}
     onHideAll={() => void hud.toggleVisibility()}
     onPopoverStateChange={(open) => void hud.setPillPopover(open)}
+    onDismissFeedback={dismissFeedback}
   />
 {:else if surface === 'answer'}
   <AnswerDeck
@@ -459,8 +593,11 @@
     {activeIndex}
     {liveTranscript}
     {listening}
+    {voiceBlockedReason}
+    {aiBlockedReason}
     {fileDragActive}
     {dropFeedback}
+    onDismissFeedback={dismissFeedback}
     onSelectSession={(sessionId) => {
       activeChatId = sessionId;
       const target = chatSessions.find((s) => s.id === sessionId);
@@ -470,19 +607,19 @@
     onCreateSession={() => void hud.createChatSession()}
     onDeleteSession={(sessionId) => void hud.deleteChatSession(sessionId)}
     onChangeIndex={(idx) => (activeIndex = idx)}
-    onSubmitFollowUp={(prompt) => void hud.askAiPrompt(prompt, 'chat').catch(() => {})}
-    onSolveTranscript={(text) => void hud.askAiPrompt(text, 'voice').catch(() => {})}
+    onSubmitFollowUp={(prompt) => void handleAskAiPrompt(prompt, 'chat')}
+    onSolveTranscript={(text) => void handleAskAiPrompt(text, 'voice')}
     onToggleMic={() => void toggleMicListening()}
     onOpenSettings={() => void hud.toggleSettings(true)}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}
     onCopyText={handleCopy}
     onAutoTypeText={(code) =>
-      void hud.autoTypeText(code).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        showDropFeedback(msg);
-        void hud.logFrontendEvent('ERROR', 'typer', msg);
-      })}
+      void hud.autoTypeText(code).catch((err) => handleTyperError('typer', err))}
+    onStartTapType={(code) =>
+      void hud.startTapType(code).catch((err) => handleTyperError('tap-typer', err))}
     {typerStatus}
+    {focusFollowupTick}
+    {panicWipeTick}
     onPauseAutoType={() => void hud.pauseAutoType()}
     onResumeAutoType={() => void hud.resumeAutoType()}
     onStopAutoType={() => void hud.cancelAutoType()}
@@ -542,6 +679,7 @@
       void hud.resetSettingsToDefaults().then((boot) => {
         settings = boot.settings;
         stealth = boot.stealth;
+        apiKeysConfigured = boot.apiKeysConfigured;
       })}
     onRestartOnboarding={() => void hud.restartOnboarding()}
     onClose={() => void hud.toggleSettings(false)}

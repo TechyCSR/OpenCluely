@@ -181,6 +181,10 @@
     try {
       const typed = (keyInputs[provider] ?? '').trim() || undefined;
       const okMsg = await onVerifyKey(provider, typed, baseUrl);
+      if (typed) {
+        onSaveKey(provider, typed);
+        keyInputs[provider] = '';
+      }
       keyStatusError = false;
       keyStatus = okMsg;
     } catch (err) {
@@ -358,25 +362,42 @@
                   type="text"
                   value={route.model}
                   onchange={(e) => {
+                    const trimmed = e.currentTarget.value.trim();
+                    if (!trimmed) {
+                      e.currentTarget.value = route.model;
+                      return;
+                    }
                     const next = clonePlain(draft);
-                    next.routes[idx].model = e.currentTarget.value.trim();
+                    next.routes[idx].model = trimmed;
                     commit(next);
                   }}
                   placeholder="Model ID"
                   class="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50"
                 />
                 {#if route.provider === 'ollama' || route.provider === 'custom'}
-                  <input
-                    type="text"
-                    value={route.baseUrl ?? preset?.defaultBaseUrl ?? ''}
-                    onchange={(e) => {
-                      const next = clonePlain(draft);
-                      next.routes[idx].baseUrl = e.currentTarget.value.trim();
-                      commit(next);
-                    }}
-                    placeholder="Base URL"
-                    class="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50"
-                  />
+                  <div class="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={route.baseUrl ?? preset?.defaultBaseUrl ?? ''}
+                      onchange={(e) => {
+                        const next = clonePlain(draft);
+                        next.routes[idx].baseUrl = e.currentTarget.value.trim();
+                        commit(next);
+                      }}
+                      placeholder="Base URL"
+                      class="flex-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50"
+                    />
+                    {#if route.provider === 'ollama' && onVerifyKey}
+                      <button
+                        type="button"
+                        disabled={verifyingProvider === route.provider}
+                        onclick={() => void testKeyInput(route.provider, preset?.name ?? route.provider, route.baseUrl)}
+                        class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
+                      >
+                        {verifyingProvider === route.provider ? '...' : 'Test'}
+                      </button>
+                    {/if}
+                  </div>
                 {:else}
                   <div class="flex items-center gap-1.5">
                     <input
@@ -428,6 +449,16 @@
                   >
                     Save
                   </button>
+                  {#if onVerifyKey}
+                    <button
+                      type="button"
+                      disabled={verifyingProvider === 'custom'}
+                      onclick={() => void testKeyInput('custom', 'OpenAI-Compatible', route.baseUrl)}
+                      class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
+                    >
+                      {verifyingProvider === 'custom' ? '...' : 'Test'}
+                    </button>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -540,8 +571,20 @@
             <div class="pt-2 border-t border-white/10 space-y-2">
               <div class="flex items-center justify-between text-[11px]">
                 <span class="font-medium">Cloud Speech API Key ({draft.sttEngine === 'deepgram' ? 'Deepgram' : 'Azure Speech'})</span>
-                {#if apiKeysConfigured[draft.sttEngine === 'deepgram' ? 'deepgram' : 'azure_speech']}
-                  <span class="text-[10px] font-mono text-emerald-300">Key Stored</span>
+                {#if draft.sttEngine === 'deepgram'}
+                  {#if apiKeysConfigured.deepgram}
+                    <span class="text-[10px] font-mono text-emerald-300">Key Stored</span>
+                  {/if}
+                {:else}
+                  <span class="text-[10px] font-mono {apiKeysConfigured.azure_speech && apiKeysConfigured.azure_region ? 'text-emerald-300' : 'text-amber-300'}">
+                    {apiKeysConfigured.azure_speech && apiKeysConfigured.azure_region
+                      ? 'Key & Region Stored'
+                      : apiKeysConfigured.azure_speech
+                        ? 'Key Stored · Region Missing'
+                        : apiKeysConfigured.azure_region
+                          ? 'Region Stored · Key Missing'
+                          : 'Key & Region Needed'}
+                  </span>
                 {/if}
               </div>
               {#if draft.sttEngine === 'deepgram'}
@@ -639,8 +682,9 @@
                   {:else}
                     <button
                       type="button"
+                      disabled={Boolean(downloadProgress && !downloadProgress.done && downloadProgress.status === 'downloading')}
                       onclick={() => onDownloadWhisper(model.id)}
-                      class="inline-flex items-center gap-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 px-2 py-1 text-[10px] font-medium text-cyan-200 cursor-pointer"
+                      class="inline-flex items-center gap-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 disabled:opacity-45 px-2 py-1 text-[10px] font-medium text-cyan-200 cursor-pointer"
                     >
                       <Download class="w-3 h-3" />
                       Download
@@ -800,11 +844,14 @@
               <div>
                 <div class="flex items-center gap-1.5 font-medium">
                   <span>Auto-Watch Screen Changes</span>
-                  <button type="button" onclick={() => toggleInfo('liveWatch')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                  <span class="rounded bg-amber-500/20 border border-amber-400/30 px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider text-amber-200">
+                    Experimental
+                  </span>
+                  <button type="button" onclick={() => toggleInfo('liveWatch')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="How Auto-Watch actually works">
                     <Info class="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <div class="text-[11px] text-slate-400">Automatically solves when new content appears on screen</div>
+                <div class="text-[11px] text-slate-400">Polls screen pixel hashes and auto-solves on visible changes (use Snap/Snip for exact control)</div>
               </div>
               <input
                 type="checkbox"
@@ -819,7 +866,7 @@
             </div>
             {#if openInfoKey === 'liveWatch'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Checks your screen periodically and solves automatically only when what's on screen changes.
+                How it works: every 2.5s it captures your full desktop, computes a fast sampled pixel hash, and triggers OCR/AI whenever pixels differ from the last frame. Can fire when switching tabs or flickering — manual Snap (Ctrl+Shift+S) or Snip (Ctrl+Shift+A) stays exact.
               </p>
             {/if}
           </div>
@@ -857,6 +904,38 @@
           </div>
 
           <div class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Auto-Type Countdown ({draft.typerDelaySecs === 0 ? 'Instant' : `${draft.typerDelaySecs}s`})</span>
+                  <button type="button" onclick={() => toggleInfo('typerDelay')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Live countdown before typing starts so you can click your editor</div>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="15"
+                step="1"
+                value={draft.typerDelaySecs}
+                oninput={(e) => {
+                  const next = clonePlain(draft);
+                  next.typerDelaySecs = Number(e.currentTarget.value);
+                  commit(next);
+                }}
+                class="w-36 accent-emerald-400"
+              />
+            </div>
+            {#if openInfoKey === 'typerDelay'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Shows a live countdown in the Answer Deck after clicking Type (default 5 seconds). Set to 0s to begin typing immediately.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5 pt-1">
             <div class="flex items-center justify-between">
               <div>
                 <div class="flex items-center gap-1.5 font-medium">
@@ -880,7 +959,39 @@
             </div>
             {#if openInfoKey === 'trimIndent'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                VS Code and online coding editors add indentation automatically after pressing Enter. Keep this ON unless code loses formatting.
+                VS Code, LeetCode, and online editors auto-indent after Enter. When ON, OpenCluely clears the editor's guessed indent on each newline and types the snippet's exact spaces so Python dedents and brace languages stay aligned.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Tap-to-Type Mode</span>
+                  <span class="rounded bg-amber-500/20 border border-amber-400/30 px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider text-amber-200">
+                    Experimental
+                  </span>
+                  <button type="button" onclick={() => toggleInfo('tapType')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="How Tap-to-Type actually works">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Adds a Tap checkbox to code snippets so any key you type outputs the next snippet character</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.typerTapEnabled}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.typerTapEnabled = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'tapType'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                How it works: when enabled and ticked on a snippet in the Code Sidebar, Windows installs a temporary low-level keyboard hook that intercepts printable letters, numbers, and Space (ignoring Ctrl/Alt/Win shortcuts) and types one character of the selected snippet per tap — matching your exact hand pace and pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
               </p>
             {/if}
           </div>
