@@ -94,7 +94,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 
 | Action | Shortcut | Description |
 | :--- | :--- | :--- |
-| **Snap Screen** | `Ctrl + Shift + S` | Capture full screen and stream solution into active chat |
+| **Snap Screen** | `Ctrl + Shift + S` | Capture the whole monitor under your cursor and stream solution into active chat |
 | **Snip Area** | `Ctrl + Shift + A` | Drag across any region on the monitor under your cursor to solve |
 | **Toggle Voice** | `Alt + R` | Start / stop dual mic + speaker transcription (drains trailing speech) |
 | **Open / Focus Chat** | `Ctrl + Shift + C` | Open the Answer & Code Sidebar window and focus follow-up input |
