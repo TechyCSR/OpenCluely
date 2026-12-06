@@ -309,9 +309,24 @@ fn toggle_hud_visibility(
     state.coordinator.toggle_all_visibility(&app, &stealth)
 }
 
+/// Panic turns Auto-Watch off, so the next tick does not capture the screen and show the deck.
+fn stop_auto_watch(app: &AppHandle, state: &AppState) {
+    let updated = match state.settings.lock() {
+        Ok(mut settings) if settings.live_watch_enabled => {
+            settings.live_watch_enabled = false;
+            settings.clone()
+        }
+        _ => return,
+    };
+    let _ = save_settings(app, &updated);
+    let _ = app.emit("hud:settings-updated", &updated);
+}
+
 fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibilitySnapshot, String> {
     state.panic_generation.fetch_add(1, Ordering::SeqCst);
-    let _ = state.pipeline.stop_listening();
+    // Drop queued audio instead of the graceful drain, which can send speech to a cloud STT.
+    let _ = state.pipeline.abort_listening();
+    stop_auto_watch(app, state);
     state.pipeline.clear_history();
     if let Ok(mut chats) = state.chats.lock() {
         chats.reset_all_sessions();
@@ -722,9 +737,10 @@ async fn dispatch_answer_prompt(
     if state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
         return Err("Cancelled by panic wipe".to_string());
     }
+    // Auto-Watch ticks and answers that finish capture after a Hide must not show the deck.
     state
         .coordinator
-        .open_answer_deck(app, settings.window_gap_px)?;
+        .open_answer_deck_if_visible(app, settings.window_gap_px)?;
 
     let mut init_payload = serde_json::json!({
         "sessionId": req.session_id,
