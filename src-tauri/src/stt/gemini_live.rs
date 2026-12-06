@@ -848,9 +848,8 @@ fn with_settings_hint(message: String) -> String {
     } else if lower.contains("response modalit") {
         // Voice-chat Live models (for example gemini-3.8-live) reply only with audio.
         format!(
-            "{message} This model does not give text, and captions need text. Set the Gemini Live \
-             Model in Settings -> Audio & Whisper to {DEFAULT_GEMINI_LIVE_MODEL} (an empty field \
-             restores it)."
+            "{message} This model does not give text, and captions need text. Pick \
+             {DEFAULT_GEMINI_LIVE_MODEL} in Settings -> Audio & Whisper -> Gemini Live Model."
         )
     } else if lower.contains("not found") || lower.contains("not supported") {
         format!("{message} Check the Gemini Live model in Settings -> Audio & Whisper.")
