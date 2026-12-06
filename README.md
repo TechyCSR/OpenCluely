@@ -86,7 +86,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 2. **Whole Screen (`Ctrl+Shift+S`) or Region Snip (`Ctrl+Shift+A`):** Captures your problem and opens the Answer Box immediately with a loading card, streaming explanations on the left and clean code into the **Code Sidebar** on the right.
 3. **Live Voice & Dictation (`Alt+R`):** Listens to your mic and speaker audio simultaneously, shows live captions, and dictates directly into your active chat session.
 4. **Stay in One Chat or Switch Chats (`< >`):** All queries stay connected in the selected chat until you click `+ New Chat` or delete it.
-5. **Auto-Type Into Editors:** Click **Type** inside the Code Sidebar, focus your editor, and pause, resume, or stop anytime with `Play` / `Pause` / `End` (or `Esc`).
+5. **Auto-Type Into Editors:** Click **Type** inside the Code Sidebar, focus your editor, and pause, resume, or stop anytime with `Play` / `Pause` / `End` (or `Esc`). Typing waits while you hold `Ctrl`, `Alt` or `Win`, so no typed key becomes a shortcut.
 
 ---
 

@@ -1314,7 +1314,8 @@ async fn auto_type_text(
                         remaining_secs: Some(rem),
                     },
                 );
-                for _ in 0..20 {
+                // Check Esc every 10 ms, so a short tap during the countdown is not missed.
+                for _ in 0..100 {
                     if typer.current_generation() != expected_gen || typer.is_aborted() {
                         aborted = true;
                         break;
@@ -1322,7 +1323,7 @@ async fn auto_type_text(
                     if typer.should_skip_countdown() {
                         break;
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 }
                 if aborted || typer.should_skip_countdown() {
                     break;
