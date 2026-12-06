@@ -59,7 +59,7 @@ export const defaultSettings: AppSettings = {
   windowGapPx: 10,
   routes: [
     { provider: 'gemini', model: 'gemini-2.5-flash', enabled: true },
-    { provider: 'groq', model: 'llama-3.3-70b-versatile', enabled: false },
+    { provider: 'groq', model: 'openai/gpt-oss-120b', enabled: false },
     { provider: 'openrouter', model: 'openrouter/auto', enabled: false },
     { provider: 'openai', model: 'gpt-4.1-mini', enabled: false },
     { provider: 'anthropic', model: 'claude-sonnet-4-20250514', enabled: false },

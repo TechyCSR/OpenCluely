@@ -210,7 +210,7 @@ impl Default for AppSettings {
                 },
                 ProviderRoute {
                     provider: LlmProviderId::Groq,
-                    model: "llama-3.3-70b-versatile".to_string(),
+                    model: DEFAULT_GROQ_MODEL.to_string(),
                     base_url: None,
                     enabled: false,
                 },
@@ -254,8 +254,18 @@ impl Default for AppSettings {
     }
 }
 
+/// Groq model for new Groq routes. Groq names it as the replacement for the retired model.
+const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-120b";
+/// Groq shut this model down on 2026-08-16, so a route that names it gets only errors.
+const RETIRED_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
+
 /// Ensures missing default provider presets are present and never boots locked in click-through mode.
 pub fn normalize_loaded_settings(mut settings: AppSettings) -> AppSettings {
+    for route in &mut settings.routes {
+        if route.provider == LlmProviderId::Groq && route.model.trim() == RETIRED_GROQ_MODEL {
+            route.model = DEFAULT_GROQ_MODEL.to_string();
+        }
+    }
     settings.stealth.click_through = false;
     settings.typer_delay_secs = settings.typer_delay_secs.min(15);
     if settings.gemini_live_model.trim().is_empty() {
@@ -476,6 +486,49 @@ mod tests {
                 .routes
                 .iter()
                 .any(|r| r.provider == LlmProviderId::Custom)
+        );
+    }
+
+    #[test]
+    fn a_saved_groq_route_with_the_retired_model_gets_the_replacement() {
+        let mut saved = AppSettings::default();
+        for route in &mut saved.routes {
+            match route.provider {
+                LlmProviderId::Groq => route.model = RETIRED_GROQ_MODEL.to_string(),
+                LlmProviderId::Gemini => route.model = "gemini-3.8-flash".to_string(),
+                _ => {}
+            }
+        }
+        let normalized = normalize_loaded_settings(saved);
+        let model_of = |provider: LlmProviderId| {
+            normalized
+                .routes
+                .iter()
+                .find(|r| r.provider == provider)
+                .map(|r| r.model.clone())
+        };
+        assert_eq!(
+            model_of(LlmProviderId::Groq).as_deref(),
+            Some(DEFAULT_GROQ_MODEL)
+        );
+        // Other saved models stay as the user set them.
+        assert_eq!(
+            model_of(LlmProviderId::Gemini).as_deref(),
+            Some("gemini-3.8-flash")
+        );
+
+        // A Groq model that the user picked is not changed.
+        let mut own = AppSettings::default();
+        for route in &mut own.routes {
+            if route.provider == LlmProviderId::Groq {
+                route.model = "qwen/qwen3.6-27b".to_string();
+            }
+        }
+        let kept = normalize_loaded_settings(own);
+        assert!(
+            kept.routes
+                .iter()
+                .any(|r| r.provider == LlmProviderId::Groq && r.model == "qwen/qwen3.6-27b")
         );
     }
 }
