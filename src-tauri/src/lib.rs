@@ -1565,7 +1565,22 @@ pub fn run() {
         .init();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(state) = app.try_state::<AppState>() {
+                let stealth = state
+                    .settings
+                    .lock()
+                    .map(|s| s.stealth.clone())
+                    .unwrap_or_default();
+                let restored = state
+                    .coordinator
+                    .ensure_hud_visible_on_relaunch(app, &stealth)
+                    .unwrap_or(false);
+                if restored {
+                    info!("second instance suppressed; restored hidden HUD cleanly");
+                    return;
+                }
+            }
             info!("second instance suppressed cleanly without stealing focus");
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())

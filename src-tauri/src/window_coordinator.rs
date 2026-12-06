@@ -283,6 +283,29 @@ impl WindowCoordinator {
         Ok(snap)
     }
 
+    /// Restores the HUD if it was hidden via Ctrl+Shift+V or Panic Wipe when the user relaunches the app.
+    pub fn ensure_hud_visible_on_relaunch(
+        &self,
+        app: &AppHandle,
+        stealth: &StealthConfig,
+    ) -> Result<bool, String> {
+        let snap = self.snapshot();
+        let pill_visible = self.is_window_actually_visible(app, "pill");
+        if !should_restore_hud_on_relaunch(snap.hud_visible, pill_visible) {
+            return Ok(false);
+        }
+        if !snap.hud_visible {
+            self.toggle_all_visibility(app, stealth)?;
+            return Ok(true);
+        }
+        if let Some(pill) = app.get_webview_window("pill") {
+            let _ = self.sync_pill_height(&pill);
+            show_no_activate(&pill, true)?;
+        }
+        self.emit_visibility(app);
+        Ok(true)
+    }
+
     pub fn panic_wipe(&self, app: &AppHandle) -> Result<HudVisibilitySnapshot, String> {
         {
             let mut guard = self
@@ -820,9 +843,20 @@ async fn watch_popover_outside_interaction(
     }
 }
 
+fn should_restore_hud_on_relaunch(hud_visible: bool, pill_actually_visible: bool) -> bool {
+    !hud_visible || !pill_actually_visible
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relaunch_restores_hud_when_hidden_or_pill_invisible() {
+        assert!(should_restore_hud_on_relaunch(false, false));
+        assert!(should_restore_hud_on_relaunch(true, false));
+        assert!(!should_restore_hud_on_relaunch(true, true));
+    }
 
     #[test]
     fn per_window_stealth_config_never_applies_click_through_to_settings_or_onboarding() {
