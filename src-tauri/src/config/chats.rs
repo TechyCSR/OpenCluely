@@ -6,12 +6,21 @@ use tauri::{AppHandle, Manager};
 
 const MAX_HISTORY_MESSAGES: usize = 30;
 const MAX_TITLE_CHARS: usize = 42;
+/// Longest user text kept for history replay. A screen OCR or a problem statement fits; a big
+/// dropped file keeps only its start, so follow-up requests stay small.
+pub const MAX_REPLAY_PROMPT_CHARS: usize = 6_000;
+const SCREENSHOT_NOTE: &str =
+    "[A screenshot was attached to this message. It is not kept in the chat history.]";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredAnswerEntry {
     pub id: String,
+    /// Short preview shown in the deck.
     pub prompt: String,
+    /// The user text sent to the model, replayed as history in follow-ups. Empty in old files.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_prompt: String,
     pub source: String,
     pub skill_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,7 +85,12 @@ impl ChatStore {
     pub fn create_session(&mut self) -> &ChatSession {
         let ts = now_ms();
         let next_num = self.next_chat_number();
-        let session = new_blank_session(next_num, ts);
+        let mut session = new_blank_session(next_num, ts);
+        let mut bump = 0;
+        while self.sessions.iter().any(|s| s.id == session.id) {
+            bump += 1;
+            session.id = format!("chat-{ts}-{next_num}-{bump}");
+        }
         self.active_session_id = session.id.clone();
         self.sessions.push(session);
         self.sessions.last().expect("just pushed session")
@@ -132,6 +146,7 @@ impl ChatStore {
             }
             if let Some(existing) = session.entries.iter_mut().find(|e| e.id == entry.id) {
                 existing.prompt = entry.prompt;
+                existing.model_prompt = entry.model_prompt;
                 existing.source = entry.source;
                 existing.skill_id = entry.skill_id;
                 existing.ocr_elapsed_ms = entry.ocr_elapsed_ms.or(existing.ocr_elapsed_ms);
@@ -182,12 +197,20 @@ impl ChatStore {
         };
         let mut msgs = Vec::new();
         for entry in &session.entries {
-            if entry.error.is_some() || entry.content.trim().is_empty() {
+            // Old entries have no model_prompt; their preview is the best text left.
+            let user_text = if entry.model_prompt.trim().is_empty() {
+                entry.prompt.trim()
+            } else {
+                entry.model_prompt.trim()
+            };
+            // Providers reject empty messages (Anthropic answers HTTP 400), so a turn without
+            // user text is skipped whole, which keeps the user/assistant order.
+            if entry.error.is_some() || entry.content.trim().is_empty() || user_text.is_empty() {
                 continue;
             }
             msgs.push(ChatMessage {
                 role: "user".to_string(),
-                text: entry.prompt.clone(),
+                text: user_text.to_string(),
             });
             msgs.push(ChatMessage {
                 role: "assistant".to_string(),
@@ -205,11 +228,12 @@ impl ChatStore {
         self.history_messages_for(&self.active_session_id)
     }
 
-    pub fn reset_all_sessions(&mut self) {
-        self.sessions.clear();
-        let fresh = new_blank_session(1, now_ms());
-        self.active_session_id = fresh.id.clone();
-        self.sessions.push(fresh);
+    /// Panic clear: removes the active chat and opens a fresh blank one. Other chats stay.
+    pub fn reset_active_session(&mut self) {
+        let wiped = self.active_session_id.clone();
+        // Create first, so that the new chat can never reuse the ID of the wiped chat.
+        self.create_session();
+        self.sessions.retain(|s| s.id != wiped);
     }
 
     fn next_chat_number(&self) -> usize {
@@ -225,6 +249,30 @@ impl ChatStore {
             .unwrap_or(0);
         max_num.max(self.sessions.len()) + 1
     }
+}
+
+/// Builds the history text of a request: the prompt sent to the model, with a note when a
+/// screenshot went with it (the image itself is not kept), cut to MAX_REPLAY_PROMPT_CHARS.
+pub fn replay_prompt_text(prompt: &str, had_image: bool) -> String {
+    let prompt = prompt.trim();
+    let mut text = String::new();
+    if had_image {
+        text.push_str(SCREENSHOT_NOTE);
+        if !prompt.is_empty() {
+            text.push_str("\n\n");
+        }
+    }
+    let total = prompt.chars().count();
+    if total > MAX_REPLAY_PROMPT_CHARS {
+        text.extend(prompt.chars().take(MAX_REPLAY_PROMPT_CHARS));
+        text.push_str(&format!(
+            "\n[... {} more characters are not kept in the chat history]",
+            total - MAX_REPLAY_PROMPT_CHARS
+        ));
+    } else {
+        text.push_str(prompt);
+    }
+    text
 }
 
 fn new_blank_session(index: usize, ts: u64) -> ChatSession {
@@ -310,6 +358,7 @@ mod tests {
             StoredAnswerEntry {
                 id: "req-1".into(),
                 prompt: "Two Sum in C++".into(),
+                model_prompt: String::new(),
                 source: "screen".into(),
                 skill_id: "dsa".into(),
                 provider: Some("gemini".into()),
@@ -334,6 +383,7 @@ mod tests {
             StoredAnswerEntry {
                 id: "req-2".into(),
                 prompt: "Capturing screen and analyzing...".into(),
+                model_prompt: String::new(),
                 source: "snip".into(),
                 skill_id: "general".into(),
                 provider: None,
@@ -352,6 +402,7 @@ mod tests {
             StoredAnswerEntry {
                 id: "req-2".into(),
                 prompt: "Explain React hydration".into(),
+                model_prompt: String::new(),
                 source: "snip".into(),
                 skill_id: "general".into(),
                 provider: None,
@@ -387,5 +438,134 @@ mod tests {
         store.delete_session(&first_id).unwrap();
         assert_eq!(store.sessions.len(), 1);
         assert!(store.sessions[0].entries.is_empty());
+    }
+
+    #[test]
+    fn reset_active_session_clears_only_the_active_chat() {
+        let mut store = ChatStore::default();
+        let kept_id = store.active_session_id.clone();
+        store.upsert_entry_init(
+            &kept_id,
+            StoredAnswerEntry {
+                id: "req-1".into(),
+                prompt: "Two Sum in C++".into(),
+                model_prompt: String::new(),
+                source: "screen".into(),
+                skill_id: "dsa".into(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: None,
+                content: "Use a hash map.".into(),
+                streaming: false,
+                error: None,
+                created_at: 10,
+            },
+        );
+        let wiped_id = store.create_session().id.clone();
+        store.upsert_entry_init(
+            &wiped_id,
+            StoredAnswerEntry {
+                id: "req-2".into(),
+                prompt: "Explain React hydration".into(),
+                model_prompt: String::new(),
+                source: "chat".into(),
+                skill_id: "general".into(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: None,
+                content: "Hydration attaches event handlers.".into(),
+                streaming: false,
+                error: None,
+                created_at: 20,
+            },
+        );
+
+        store.reset_active_session();
+
+        assert_eq!(store.sessions.len(), 2);
+        assert!(store.sessions.iter().all(|s| s.id != wiped_id));
+        assert_eq!(store.sessions[0].id, kept_id);
+        assert_eq!(store.sessions[0].entries.len(), 1);
+        assert_ne!(store.active_session_id, kept_id);
+        assert!(store.active_history_messages().is_empty());
+    }
+
+    fn answered(id: &str, prompt: &str, model_prompt: &str, content: &str) -> StoredAnswerEntry {
+        StoredAnswerEntry {
+            id: id.into(),
+            prompt: prompt.into(),
+            model_prompt: model_prompt.into(),
+            source: "screen".into(),
+            skill_id: "dsa".into(),
+            provider: None,
+            model: None,
+            latency_ms: None,
+            ocr_elapsed_ms: None,
+            content: content.into(),
+            streaming: false,
+            error: None,
+            created_at: 1,
+        }
+    }
+
+    #[test]
+    fn history_replays_the_sent_prompt_and_skips_empty_user_turns() {
+        let mut store = ChatStore::default();
+        let id = store.active_session_id.clone();
+        let full_ocr = "Analyze this extracted captured screen content: Given an array of integers nums and an integer target, return indices of the two numbers that add up to target.";
+        // OCR fast path: the deck shows a preview, follow-ups replay the full prompt.
+        store.upsert_entry_init(
+            &id,
+            answered("a", "Given an array", full_ocr, "Use a hash map."),
+        );
+        // Image path with no OCR text: an empty preview must not become an empty message.
+        store.upsert_entry_init(&id, answered("b", "", "", "It is a binary tree."));
+        // An old entry from before model_prompt existed still replays its preview.
+        store.upsert_entry_init(
+            &id,
+            answered("c", "Explain BFS", "", "BFS visits by level."),
+        );
+
+        let history = store.active_history_messages();
+        let texts: Vec<&str> = history.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                full_ocr,
+                "Use a hash map.",
+                "Explain BFS",
+                "BFS visits by level."
+            ]
+        );
+        assert!(history.iter().all(|m| !m.text.trim().is_empty()));
+        assert_eq!(history[0].role, "user");
+        assert_eq!(history[1].role, "assistant");
+    }
+
+    #[test]
+    fn replay_prompt_text_notes_screenshots_and_cuts_long_prompts() {
+        let with_image = replay_prompt_text("Analyze this captured screen.", true);
+        assert!(with_image.starts_with(SCREENSHOT_NOTE));
+        assert!(with_image.ends_with("Analyze this captured screen."));
+        assert_eq!(replay_prompt_text("  ", true), SCREENSHOT_NOTE);
+        assert_eq!(replay_prompt_text("  ", false), "");
+
+        let long = "x".repeat(MAX_REPLAY_PROMPT_CHARS + 25);
+        let cut = replay_prompt_text(&long, false);
+        assert!(cut.starts_with(&"x".repeat(MAX_REPLAY_PROMPT_CHARS)));
+        assert!(cut.ends_with("[... 25 more characters are not kept in the chat history]"));
+    }
+
+    #[test]
+    fn old_chat_files_without_model_prompt_still_load() {
+        let raw = r#"{"sessions":[{"id":"chat-1-1","title":"Chat 1","createdAt":1,"updatedAt":1,"entries":[{"id":"r1","prompt":"Two Sum","source":"screen","skillId":"dsa","content":"Use a hash map.","streaming":false,"createdAt":1}]}],"activeSessionId":"chat-1-1"}"#;
+        let store: ChatStore = serde_json::from_str(raw).expect("old file");
+        assert_eq!(store.sessions[0].entries[0].model_prompt, "");
+        assert_eq!(store.active_history_messages()[0].text, "Two Sum");
+        // An empty model_prompt is not written back, so the file format stays the same.
+        let saved = serde_json::to_string(&store).unwrap();
+        assert!(!saved.contains("modelPrompt"));
     }
 }
