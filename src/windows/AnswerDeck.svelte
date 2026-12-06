@@ -618,21 +618,7 @@
                 {/if}
               </div>
 
-              {#if item.entry.error}
-                <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
-                  <div>{item.entry.error}</div>
-                  {#if onOpenSettings && errorNeedsSettings(item.entry.error)}
-                    <button
-                      type="button"
-                      onclick={onOpenSettings}
-                      class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
-                    >
-                      <Settings class="w-3 h-3" />
-                      Open AI Models & API Keys
-                    </button>
-                  {/if}
-                </div>
-              {:else if item.entry.streaming && !item.cleanedText}
+              {#if item.entry.streaming && !item.cleanedText && !item.entry.error}
                 <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2.5 inline-flex items-center gap-2 text-xs text-emerald-200">
                   <Loader2 class="w-3.5 h-3.5 animate-spin text-emerald-300" />
                   <span>Analyzing context & generating answer...</span>
@@ -668,6 +654,23 @@
                     <span>streaming</span>
                   </div>
                 {/if}
+              {/if}
+
+              <!-- Shown below any text that streamed before the error, so a cut answer stays readable. -->
+              {#if item.entry.error}
+                <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
+                  <div>{item.entry.error}</div>
+                  {#if onOpenSettings && errorNeedsSettings(item.entry.error)}
+                    <button
+                      type="button"
+                      onclick={onOpenSettings}
+                      class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      <Settings class="w-3 h-3" />
+                      Open AI Models & API Keys
+                    </button>
+                  {/if}
+                </div>
               {/if}
             </div>
           {/each}
