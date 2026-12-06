@@ -7,6 +7,8 @@
     label: string;
     shortLabel?: string;
     description?: string;
+    /** Shown, but it cannot be picked. */
+    disabled?: boolean;
   }
 
   interface Props {
@@ -111,10 +113,16 @@
           type="button"
           role="option"
           aria-selected={option.id === value}
-          onclick={() => handlePick(option.id)}
-          class="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-colors cursor-pointer {option.id === value
-            ? 'bg-emerald-500/15 text-emerald-200'
-            : 'text-slate-200 hover:bg-white/10'}"
+          aria-disabled={option.disabled ? 'true' : undefined}
+          disabled={option.disabled}
+          onclick={() => {
+            if (!option.disabled) handlePick(option.id);
+          }}
+          class="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-colors {option.disabled
+            ? 'cursor-not-allowed text-slate-500'
+            : option.id === value
+              ? 'cursor-pointer bg-emerald-500/15 text-emerald-200'
+              : 'cursor-pointer text-slate-200 hover:bg-white/10'}"
         >
           <span class="flex flex-col">
             <span class="font-medium">{option.label}</span>
