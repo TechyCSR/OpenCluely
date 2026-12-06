@@ -24,7 +24,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use stt::vad::SILERO_VAD_MODEL_URL;
 use stt::whisper::{
-    DownloadControl, ModelDownloadProgress, WhisperModelSpec, download_file_atomic,
+    DownloadControl, ModelDownloadProgress, WhisperModelSpec, custom_model_link,
+    download_file_atomic, import_custom_model,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
@@ -91,6 +92,7 @@ fn key_presence_map() -> HashMap<String, bool> {
         "deepgram",
         "azure_speech",
         "azure_region",
+        "local_stt",
     ] {
         map.insert(
             provider.to_string(),
@@ -1042,12 +1044,13 @@ fn list_whisper_models(state: State<AppState>) -> Vec<WhisperModelSpec> {
     state.pipeline.whisper.list_models()
 }
 
-#[tauri::command]
-async fn download_whisper_model(
-    app: AppHandle,
-    state: State<'_, AppState>,
+/// Downloads one Whisper model with the shared progress, pause and cancel controls.
+async fn run_whisper_download(
+    app: &AppHandle,
+    state: &AppState,
     model_id: WhisperModelId,
-    on_progress: Channel<ModelDownloadProgress>,
+    url: &str,
+    on_progress: &Channel<ModelDownloadProgress>,
 ) -> Result<String, String> {
     if state
         .active_download
@@ -1069,25 +1072,111 @@ async fn download_whisper_model(
         .await;
     }
 
-    info!(?model_id, "starting whisper model download");
+    let model = model_id.as_id();
+    info!(%model, "starting whisper model download");
     let path = state
         .pipeline
         .whisper
         .download_model(
             &state.pipeline.download_client,
             model_id,
+            url,
             &state.download_control,
             |prog| {
                 let _ = on_progress.send(prog);
             },
         )
         .await?;
-    info!(?model_id, path = %path.display(), "whisper model download complete");
+    info!(%model, path = %path.display(), "whisper model download complete");
     let _ = app.emit(
         "hud:whisper-models-updated",
         state.pipeline.whisper.list_models(),
     );
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn download_whisper_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_id: WhisperModelId,
+    on_progress: Channel<ModelDownloadProgress>,
+) -> Result<String, String> {
+    if matches!(model_id, WhisperModelId::Custom(_)) {
+        return Err(
+            "An added model has no built-in download link. Use Add File or Download Link."
+                .to_string(),
+        );
+    }
+    run_whisper_download(&app, state.inner(), model_id, "", &on_progress).await
+}
+
+/// Downloads a whisper.cpp GGML model from a link into the models folder.
+#[tauri::command]
+async fn download_custom_whisper_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    on_progress: Channel<ModelDownloadProgress>,
+) -> Result<String, String> {
+    let (link, name) = custom_model_link(&url)?;
+    if state.pipeline.models_dir.join(&name).exists() {
+        return Err(format!(
+            "A model named `{name}` is already in the models folder."
+        ));
+    }
+    run_whisper_download(
+        &app,
+        state.inner(),
+        WhisperModelId::Custom(name),
+        &link,
+        &on_progress,
+    )
+    .await
+}
+
+/// Adds a whisper.cpp GGML model file from this PC and returns its file name.
+#[tauri::command]
+async fn add_whisper_model_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    // Explorer's "Copy as path" puts quotes around the path.
+    let source = PathBuf::from(path.trim().trim_matches('"'));
+    let models_dir = state.pipeline.models_dir.clone();
+    let name =
+        tauri::async_runtime::spawn_blocking(move || import_custom_model(&source, &models_dir))
+            .await
+            .map_err(|e| format!("model import task failed: {e}"))??;
+    info!(model = %name, "whisper model added from a file");
+    let _ = app.emit(
+        "hud:whisper-models-updated",
+        state.pipeline.whisper.list_models(),
+    );
+    Ok(name)
+}
+
+#[tauri::command]
+fn whisper_models_folder(state: State<AppState>) -> String {
+    state.pipeline.models_dir.to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+fn open_whisper_models_folder(state: State<AppState>) -> Result<(), String> {
+    let dir = &state.pipeline.models_dir;
+    std::fs::create_dir_all(dir).map_err(|e| format!("failed creating the models folder: {e}"))?;
+    #[cfg(target_os = "windows")]
+    let opener = "explorer";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opener = "xdg-open";
+    std::process::Command::new(opener)
+        .arg(dir)
+        .spawn()
+        .map_err(|e| format!("failed opening the models folder: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1679,6 +1768,10 @@ pub fn run() {
             read_dropped_text,
             list_whisper_models,
             download_whisper_model,
+            download_custom_whisper_model,
+            add_whisper_model_file,
+            whisper_models_folder,
+            open_whisper_models_folder,
             pause_whisper_download,
             resume_whisper_download,
             cancel_whisper_download,

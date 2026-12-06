@@ -1,6 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview';
+import { DEFAULT_LOCAL_STT_URL } from '../lib/catalog';
 import type {
   AnswerInitPayload,
   AppSettings,
@@ -39,6 +40,10 @@ export const defaultSettings: AppSettings = {
   whisperModel: 'small.q5_0',
   whisperLanguage: 'en',
   vadSilenceMs: 1800,
+  geminiLiveModel: 'gemini-3.5-transcribe-live',
+  voiceAutoAnswer: false,
+  localSttUrl: DEFAULT_LOCAL_STT_URL,
+  localSttModel: '',
   ocrPreferTextFastPath: true,
   liveWatchEnabled: false,
   liveWatchIntervalMs: 2500,
@@ -195,6 +200,25 @@ export function createHudClient() {
       const onProgress = new Channel<ModelDownloadProgress>();
       onProgress.onmessage = (msg) => onProgressCb(msg);
       return invoke<string>('download_whisper_model', { modelId, onProgress });
+    },
+    /** Downloads a whisper.cpp GGML model from a link into the models folder. */
+    async downloadCustomWhisperModel(
+      url: string,
+      onProgressCb: (prog: ModelDownloadProgress) => void
+    ): Promise<string> {
+      const onProgress = new Channel<ModelDownloadProgress>();
+      onProgress.onmessage = (msg) => onProgressCb(msg);
+      return invoke<string>('download_custom_whisper_model', { url, onProgress });
+    },
+    /** Adds a whisper.cpp GGML model file from this PC. Returns its file name. */
+    async addWhisperModelFile(path: string): Promise<string> {
+      return invoke<string>('add_whisper_model_file', { path });
+    },
+    async whisperModelsFolder(): Promise<string> {
+      return invoke<string>('whisper_models_folder');
+    },
+    async openWhisperModelsFolder(): Promise<void> {
+      return invoke('open_whisper_models_folder');
     },
     async pauseWhisperDownload(): Promise<void> {
       return invoke('pause_whisper_download');
