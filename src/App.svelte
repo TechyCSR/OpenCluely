@@ -342,7 +342,8 @@
         listening = nextListening;
       }),
       hud.onAudioError((msg) => {
-        listening = false;
+        // An error does not always end listening (a failed turn, or one of two sources lost),
+        // so keep `listening`; the backend sends hud:listening-changed when capture really ends.
         voiceRuntimeError = msg;
         showDropFeedback(msg);
       }),
@@ -499,21 +500,12 @@
   }
 
   async function saveSettings(next: AppSettings) {
-    const prevMode = settings.audioSourceMode;
     settings = next;
     try {
+      // The backend restarts a running listener when a voice setting changes, for every window.
       stealth = await hud.updateSettings(next);
-      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
-        await hud.stopListening();
-        await hud.startListening();
-      }
     } catch (err) {
-      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
-        listening = false;
-        const msg = err instanceof Error ? err.message : String(err);
-        voiceRuntimeError = msg;
-        showDropFeedback(msg);
-      }
+      showDropFeedback(err instanceof Error ? err.message : String(err));
     }
   }
 
