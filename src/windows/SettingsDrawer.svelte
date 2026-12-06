@@ -6,11 +6,13 @@
     Cpu,
     Download,
     Eye,
+    FolderOpen,
     Info,
     Keyboard,
     Mic,
     Pause,
     Play,
+    Plus,
     Power,
     RefreshCw,
     RotateCcw,
@@ -26,12 +28,18 @@
   import {
     BUILTIN_SKILLS,
     CODING_LANGUAGES,
+    DEFAULT_GEMINI_LIVE_MODEL,
+    DEFAULT_LOCAL_STT_URL,
     GLOBAL_SHORTCUTS,
     PROVIDER_PRESETS,
+    SPEECH_LANGUAGES,
   } from '../lib/catalog';
+  import { cleanLiveModelId, givesCaptions, liveModelChoices } from '../lib/liveModels';
+  import { isHttpLink } from '../lib/readiness';
   import type {
     AppSettings,
     CandidateProfile,
+    GeminiLiveModelInfo,
     GitHubRepoStats,
     LlmProviderId,
     LogEntry,
@@ -56,6 +64,15 @@
     onSaveKey: (provider: string, key: string) => void;
     onVerifyKey?: (provider: LlmProviderId, key?: string, baseUrl?: string) => Promise<string>;
     onDownloadWhisper: (modelId: WhisperModelId) => void;
+    /** Folder that holds the offline voice models. */
+    modelsFolder?: string;
+    onDownloadCustomWhisper?: (url: string) => void;
+    /** Adds a model file and returns its file name; throws with the reason on failure. */
+    onAddWhisperFile?: (path: string) => Promise<string>;
+    onOpenModelsFolder?: () => void;
+    onRefreshWhisperModels?: () => void;
+    /** Live API models of the stored Gemini key; throws with the reason on failure. */
+    onListGeminiLiveModels?: () => Promise<GeminiLiveModelInfo[]>;
     onPauseDownload?: () => void;
     onResumeDownload?: () => void;
     onCancelDownload?: () => void;
@@ -85,6 +102,12 @@
     onSaveKey,
     onVerifyKey,
     onDownloadWhisper,
+    modelsFolder = '',
+    onDownloadCustomWhisper,
+    onAddWhisperFile,
+    onOpenModelsFolder,
+    onRefreshWhisperModels,
+    onListGeminiLiveModels,
     onPauseDownload,
     onResumeDownload,
     onCancelDownload,
@@ -104,6 +127,42 @@
   let openInfoKey = $state<string | null>(null);
   let resetBanner = $state<string | null>(null);
   let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
+
+  // Gemini Live model list from Google. It loads when Gemini Live is the engine and a key is stored.
+  let liveModels = $state<GeminiLiveModelInfo[] | null>(null);
+  let liveModelsStatus = $state('');
+  let liveModelsFailed = $state(false);
+  let liveModelsLoading = $state(false);
+  let liveModelsAsked = $state(false);
+  const liveModelChoicesList = $derived(liveModelChoices(liveModels, draft.geminiLiveModel));
+  const liveModelValue = $derived(
+    cleanLiveModelId(draft.geminiLiveModel) || DEFAULT_GEMINI_LIVE_MODEL
+  );
+
+  async function loadLiveModels() {
+    if (!onListGeminiLiveModels || liveModelsLoading) return;
+    liveModelsAsked = true;
+    liveModelsLoading = true;
+    liveModelsFailed = false;
+    liveModelsStatus = 'Getting the Live models from Google...';
+    try {
+      const list = await onListGeminiLiveModels();
+      liveModels = list;
+      const withCaptions = list.filter((m) => m.captions).length;
+      liveModelsStatus = `Google lists ${list.length} Live models for your key. Models that give captions: ${withCaptions}.`;
+    } catch (err) {
+      liveModelsFailed = true;
+      liveModelsStatus = `Could not get the model list: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      liveModelsLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (draft.sttEngine === 'gemini_live' && apiKeysConfigured.gemini && !liveModelsAsked) {
+      untrack(() => void loadLiveModels());
+    }
+  });
 
   function handleResetDefaults() {
     onResetDefaults?.();
@@ -198,6 +257,47 @@
   const filteredLogs = $derived(
     logFilter === 'ALL' ? logs : logs.filter((entry) => entry.level === logFilter)
   );
+
+  let customModelPath = $state('');
+  let customModelUrl = $state('');
+  let customModelStatus = $state<string | null>(null);
+  let customModelError = $state(false);
+  const localServerLinkOk = $derived(isHttpLink(draft.localSttUrl));
+  const downloadRunning = $derived(
+    Boolean(downloadProgress && !downloadProgress.done && downloadProgress.status === 'downloading')
+  );
+
+  function showCustomModelStatus(message: string, isError: boolean) {
+    customModelStatus = message;
+    customModelError = isError;
+  }
+
+  async function addCustomModelFile() {
+    const path = customModelPath.trim();
+    if (!path || !onAddWhisperFile) {
+      showCustomModelStatus('Enter the full path of a .bin model file.', true);
+      return;
+    }
+    showCustomModelStatus('Adding the model...', false);
+    try {
+      const name = await onAddWhisperFile(path);
+      customModelPath = '';
+      showCustomModelStatus(`Added ${name}. Click Select on it in the list.`, false);
+    } catch (err) {
+      showCustomModelStatus(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  function downloadCustomModel() {
+    const url = customModelUrl.trim();
+    if (!url) {
+      showCustomModelStatus('Enter a download link that ends in a .bin file name.', true);
+      return;
+    }
+    onDownloadCustomWhisper?.(url);
+    customModelUrl = '';
+    customModelStatus = null;
+  }
 
   function commit(next: AppSettings) {
     draft = next;
@@ -486,6 +586,8 @@
                   { id: 'groq_whisper', label: 'Groq Cloud Voice' },
                   { id: 'deepgram', label: 'Deepgram Nova-3' },
                   { id: 'azure_rest', label: 'Azure Speech' },
+                  { id: 'gemini_live', label: 'Gemini Live (Real-Time)' },
+                  { id: 'local_server', label: 'Local STT Server (Your Model)' },
                 ]}
                 onSelect={(id) => {
                   const next = clonePlain(draft);
@@ -496,7 +598,43 @@
             </div>
             {#if openInfoKey === 'sttEngine'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Choose Offline Voice to convert speech to text privately on your PC with zero API cost, or pick a cloud service if you already have a key.
+                Choose Offline Voice to convert speech to text privately on your PC with zero API cost, or pick a cloud service if you already have a key. Gemini Live streams your audio to Google while you listen, so captions appear as people speak. It uses the Gemini key from the AI Models tab. Local STT Server sends each spoken turn to a speech-to-text server that you run, for example the whisper.cpp server on your GPU.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Speech Language</span>
+                  <button type="button" onclick={() => toggleInfo('whisperLanguage')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Language code such as en, ta or hi, or auto</div>
+              </div>
+              <input
+                type="text"
+                list="speech-language-codes"
+                value={draft.whisperLanguage}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.whisperLanguage = e.currentTarget.value.trim() || 'en';
+                  commit(next);
+                }}
+                placeholder="en"
+                class="w-28 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+              />
+              <datalist id="speech-language-codes">
+                {#each SPEECH_LANGUAGES as lang (lang.code)}
+                  <option value={lang.code}>{lang.label}</option>
+                {/each}
+              </datalist>
+            </div>
+            {#if openInfoKey === 'whisperLanguage'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Offline Voice, Local STT Server, Groq and Gemini Live use this language. Type a Whisper code (en, ta, hi, es...) or a name such as tamil, or auto to detect it. Models whose name has .en understand English only. Azure needs a locale such as en-US.
               </p>
             {/if}
           </div>
@@ -562,7 +700,36 @@
             </div>
             {#if openInfoKey === 'vadSilence'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts.
+                Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts. Gemini Live also uses it to join short spoken pieces into one question.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Auto-Answer Speaker Questions</span>
+                  <button type="button" onclick={() => toggleInfo('voiceAutoAnswer')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Send each finished Speaker question to the AI without a click</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.voiceAutoAnswer}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.voiceAutoAnswer = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'voiceAutoAnswer'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Works with every voice engine. A finished Speaker (computer audio) turn goes to the AI when it has 4 or more words and reads like a question or a task. Your own microphone speech is never sent by itself. It pauses while the HUD is hidden.
               </p>
             {/if}
           </div>
@@ -643,6 +810,113 @@
             </div>
           {/if}
 
+          {#if draft.sttEngine === 'gemini_live'}
+            <div class="pt-2 border-t border-white/10 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-medium">Gemini Live Model</span>
+                <DropdownMenu
+                  compact={false}
+                  align="right"
+                  maxHeightClass="max-h-[260px]"
+                  value={liveModelValue}
+                  options={liveModelChoicesList.map((m) => ({
+                    id: m.id,
+                    label: m.displayName,
+                    description: m.captions
+                      ? `${m.id} - gives captions`
+                      : `${m.id} - not a transcription model: no captions`,
+                    disabled: !m.captions,
+                  }))}
+                  onSelect={(id) => {
+                    const next = clonePlain(draft);
+                    next.geminiLiveModel = id || DEFAULT_GEMINI_LIVE_MODEL;
+                    commit(next);
+                  }}
+                />
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-mono {apiKeysConfigured.gemini ? 'text-emerald-300' : 'text-amber-300'}">
+                  {apiKeysConfigured.gemini ? 'Gemini Key Stored' : 'Gemini Key Needed (AI Models tab)'}
+                </span>
+                <button
+                  type="button"
+                  onclick={() => void loadLiveModels()}
+                  disabled={liveModelsLoading || !apiKeysConfigured.gemini || !onListGeminiLiveModels}
+                  class="inline-flex items-center gap-1 rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[10px] text-slate-300 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                  title="Get the Live models from Google again"
+                >
+                  <RefreshCw class="w-3 h-3 {liveModelsLoading ? 'animate-spin' : ''}" /> Refresh List
+                </button>
+              </div>
+              {#if liveModelsStatus}
+                <p class="text-[10px] {liveModelsFailed ? 'text-amber-300' : 'text-slate-400'}" data-testid="live-models-status">
+                  {liveModelsStatus}
+                </p>
+              {/if}
+              {#if !givesCaptions(liveModelValue)}
+                <p class="text-[10px] text-amber-300" data-testid="live-model-warning">
+                  {liveModelValue} is not a transcription model, so it gives no captions. Pick a model that gives captions.
+                </p>
+              {/if}
+              <p class="text-[10px] text-slate-400">
+                Models that give captions are transcription models, such as gemini-3.5-transcribe-live. Your mic and the speaker audio each get their own live session, so captions keep the right speaker. Sessions renew by themselves before Google's 10-minute limit.
+              </p>
+            </div>
+          {/if}
+
+          {#if draft.sttEngine === 'local_server'}
+            <div class="pt-2 border-t border-white/10 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-medium">Local STT Server Address</span>
+                <span class="text-[10px] font-mono {localServerLinkOk ? 'text-emerald-300' : 'text-amber-300'}">
+                  {localServerLinkOk ? 'Address OK' : 'Full http:// link needed'}
+                </span>
+              </div>
+              <input
+                type="text"
+                value={draft.localSttUrl}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.localSttUrl = e.currentTarget.value.trim() || DEFAULT_LOCAL_STT_URL;
+                  commit(next);
+                }}
+                placeholder={DEFAULT_LOCAL_STT_URL}
+                class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+              />
+              <div class="text-[11px] font-medium">Model Name (Optional)</div>
+              <input
+                type="text"
+                value={draft.localSttModel}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.localSttModel = e.currentTarget.value.trim();
+                  commit(next);
+                }}
+                placeholder="Empty for whisper.cpp; Systran/faster-whisper-small for Speaches"
+                class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+              />
+              <div class="flex items-center gap-1.5">
+                <input
+                  type="password"
+                  value={keyInputs.local_stt ?? ''}
+                  oninput={(e) => (keyInputs.local_stt = e.currentTarget.value)}
+                  placeholder={apiKeysConfigured.local_stt ? 'API key stored (type a new one to replace it)' : 'API key (optional, most local servers need none)'}
+                  class="flex-1 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+                />
+                <button
+                  type="button"
+                  onclick={() => saveKeyInput('local_stt', 'Local STT Server')}
+                  class="rounded-lg bg-white/10 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+              <p class="text-[10px] text-slate-400">
+                Works with the whisper.cpp server (/inference) and with OpenAI-style servers such as Speaches (/v1/audio/transcriptions). Your audio goes only to this address. Setup steps: docs/LOCAL_STT_MODELS.md.
+              </p>
+            </div>
+          {/if}
+
           <div class="pt-2 border-t border-white/10 space-y-2">
             <div class="flex items-center gap-1.5 font-medium">
               <span>Offline Voice Models (No Key Needed)</span>
@@ -652,16 +926,16 @@
             </div>
             {#if openInfoKey === 'whisperModels'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Download once to turn speech into text locally on your PC. Small (~190 MB) works well on any laptop; Base (~60 MB) is fastest.
+                Download once to turn speech into text locally on your PC. Small (~190 MB) works well on any laptop; Base (~60 MB) is fastest. You can also add any whisper.cpp GGML model (.bin): a larger model, a quantized one, or one tuned for your language.
               </p>
             {/if}
             {#each whisperModels as model (model.id)}
               <div class="flex items-center justify-between rounded-lg border border-white/10 bg-black/25 px-3 py-2">
                 <div>
                   <div class="font-mono text-[11px] text-slate-200">
-                    {model.id} <span class="text-slate-400">· ~{model.approxMb} MB</span>
+                    {model.custom ? model.filename : model.id} <span class="text-slate-400">· ~{model.approxMb} MB</span>
                   </div>
-                  <div class="text-[10px] text-slate-400">{model.filename}</div>
+                  <div class="text-[10px] text-slate-400">{model.custom ? 'Added model' : model.filename}</div>
                 </div>
                 <div class="flex items-center gap-2">
                   <button
@@ -678,11 +952,11 @@
                     {draft.whisperModel === model.id ? 'Selected' : 'Select'}
                   </button>
                   {#if model.installed}
-                    <span class="text-[10px] font-mono text-emerald-300">Ready</span>
+                    <span class="text-[10px] font-mono text-emerald-300">{model.custom ? 'Added' : 'Ready'}</span>
                   {:else}
                     <button
                       type="button"
-                      disabled={Boolean(downloadProgress && !downloadProgress.done && downloadProgress.status === 'downloading')}
+                      disabled={downloadRunning}
                       onclick={() => onDownloadWhisper(model.id)}
                       class="inline-flex items-center gap-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 disabled:opacity-45 px-2 py-1 text-[10px] font-medium text-cyan-200 cursor-pointer"
                     >
@@ -693,6 +967,67 @@
                 </div>
               </div>
             {/each}
+
+            <div class="rounded-lg border border-dashed border-white/15 bg-black/20 p-2.5 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-medium text-[11px]">Add Your Own Model</span>
+                <button
+                  type="button"
+                  onclick={() => onRefreshWhisperModels?.()}
+                  class="inline-flex items-center gap-1 rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                  title="Read the models folder again"
+                >
+                  <RefreshCw class="w-3 h-3" /> Refresh List
+                </button>
+              </div>
+              <p class="text-[10px] text-slate-400">
+                Any whisper.cpp GGML model file (.bin) works. Add a file from this PC, download one from a link, or copy it into the models folder and click Refresh List. Steps and model links: docs/LOCAL_STT_MODELS.md.
+              </p>
+              <div class="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  bind:value={customModelPath}
+                  placeholder="Full file path, e.g. D:\models\ggml-medium.en-q5_0.bin"
+                  class="flex-1 min-w-0 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+                />
+                <button
+                  type="button"
+                  onclick={() => void addCustomModelFile()}
+                  class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 cursor-pointer"
+                >
+                  <Plus class="w-3 h-3" /> Add File
+                </button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  bind:value={customModelUrl}
+                  placeholder="Download link, e.g. https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en-q5_0.bin"
+                  class="flex-1 min-w-0 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+                />
+                <button
+                  type="button"
+                  disabled={downloadRunning}
+                  onclick={downloadCustomModel}
+                  class="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 disabled:opacity-45 px-2.5 py-1.5 text-[11px] font-medium text-cyan-200 cursor-pointer"
+                >
+                  <Download class="w-3 h-3" /> Download
+                </button>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="min-w-0 truncate font-mono text-[10px] text-slate-500" title={modelsFolder}>{modelsFolder}</span>
+                <button
+                  type="button"
+                  onclick={() => onOpenModelsFolder?.()}
+                  class="inline-flex shrink-0 items-center gap-1 rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                >
+                  <FolderOpen class="w-3 h-3" /> Open Models Folder
+                </button>
+              </div>
+              {#if customModelStatus}
+                <p class="text-[10px] {customModelError ? 'text-rose-300' : 'text-emerald-300'}">{customModelStatus}</p>
+              {/if}
+            </div>
 
             {#if downloadProgress && (!downloadProgress.done || downloadProgress.status === 'error' || downloadProgress.status === 'cancelled')}
               <div class="rounded-lg border border-white/10 bg-black/30 p-2.5 space-y-2">

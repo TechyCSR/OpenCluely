@@ -159,3 +159,34 @@ export function findSkill(skillId: string): SkillMeta {
 export function findLanguage(languageId: string): CodingLanguageMeta {
   return CODING_LANGUAGES.find((l) => l.id === languageId) ?? CODING_LANGUAGES[0];
 }
+
+/** whisper.cpp server defaults: `whisper-server` listens on 127.0.0.1:8080 at /inference. */
+export const DEFAULT_LOCAL_STT_URL = 'http://127.0.0.1:8080/inference';
+/** Transcription model of the Gemini Live API; it gives the text that captions need. */
+export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-3.5-transcribe-live';
+
+/** Suggestions for the speech language field. Any Whisper language code also works. */
+export const SPEECH_LANGUAGES: readonly { code: string; label: string }[] = [
+  { code: 'auto', label: 'Detect the language' },
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'te', label: 'Telugu' },
+  { code: 'kn', label: 'Kannada' },
+  { code: 'ml', label: 'Malayalam' },
+  { code: 'mr', label: 'Marathi' },
+  { code: 'bn', label: 'Bengali' },
+  { code: 'gu', label: 'Gujarati' },
+  { code: 'pa', label: 'Punjabi' },
+  { code: 'ur', label: 'Urdu' },
+  { code: 'es', label: 'Spanish' },
+  { code: 'fr', label: 'French' },
+  { code: 'de', label: 'German' },
+  { code: 'pt', label: 'Portuguese' },
+  { code: 'it', label: 'Italian' },
+  { code: 'ru', label: 'Russian' },
+  { code: 'ja', label: 'Japanese' },
+  { code: 'ko', label: 'Korean' },
+  { code: 'zh', label: 'Chinese' },
+  { code: 'ar', label: 'Arabic' },
+];

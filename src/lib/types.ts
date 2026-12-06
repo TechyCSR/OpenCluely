@@ -11,9 +11,20 @@ export type LlmProviderId =
   | 'ollama'
   | 'custom';
 
-export type SttEngineMode = 'local_whisper' | 'groq_whisper' | 'deepgram' | 'azure_rest';
+export type SttEngineMode =
+  | 'local_whisper'
+  | 'groq_whisper'
+  | 'deepgram'
+  | 'azure_rest'
+  | 'gemini_live'
+  | 'local_server';
 
-export type WhisperModelId = 'base.en.q5_1' | 'small.q5_0' | 'large-v3-turbo-q5_0';
+/** A built-in model, or `custom:<file name>` for a model added to the models folder. */
+export type WhisperModelId =
+  | 'base.en.q5_1'
+  | 'small.q5_0'
+  | 'large-v3-turbo-q5_0'
+  | `custom:${string}`;
 
 export interface StealthConfig {
   excludeFromCapture: boolean;
@@ -121,12 +132,24 @@ export interface StreamDelta {
   latencyMs?: number;
 }
 
+/** A Gemini Live API model from Google's model list. */
+export interface GeminiLiveModelInfo {
+  /** Model id without `models/`, for example `gemini-3.5-transcribe-live`. */
+  id: string;
+  displayName: string;
+  /** True for transcription models; voice-chat models reply only with audio. */
+  captions: boolean;
+}
+
 export interface WhisperModelSpec {
   id: WhisperModelId;
   filename: string;
+  /** Download link of a built-in model. Empty for an added model. */
   url: string;
   approxMb: number;
   installed: boolean;
+  /** True for a model that the user added. */
+  custom: boolean;
 }
 
 export interface ModelDownloadProgress {
@@ -184,6 +207,14 @@ export interface AppSettings {
   whisperModel: WhisperModelId;
   whisperLanguage: string;
   vadSilenceMs: number;
+  /** Live API model for the Gemini Live voice engine. */
+  geminiLiveModel: string;
+  /** Send each finished Speaker question to the AI without a click. */
+  voiceAutoAnswer: boolean;
+  /** Transcription address of the local speech-to-text server. */
+  localSttUrl: string;
+  /** Model name sent to the local server. Empty sends no model field. */
+  localSttModel: string;
   ocrPreferTextFastPath: boolean;
   liveWatchEnabled: boolean;
   liveWatchIntervalMs: number;
