@@ -76,7 +76,12 @@ impl ChatStore {
     pub fn create_session(&mut self) -> &ChatSession {
         let ts = now_ms();
         let next_num = self.next_chat_number();
-        let session = new_blank_session(next_num, ts);
+        let mut session = new_blank_session(next_num, ts);
+        let mut bump = 0;
+        while self.sessions.iter().any(|s| s.id == session.id) {
+            bump += 1;
+            session.id = format!("chat-{ts}-{next_num}-{bump}");
+        }
         self.active_session_id = session.id.clone();
         self.sessions.push(session);
         self.sessions.last().expect("just pushed session")
@@ -205,11 +210,12 @@ impl ChatStore {
         self.history_messages_for(&self.active_session_id)
     }
 
-    pub fn reset_all_sessions(&mut self) {
-        self.sessions.clear();
-        let fresh = new_blank_session(1, now_ms());
-        self.active_session_id = fresh.id.clone();
-        self.sessions.push(fresh);
+    /// Panic clear: removes the active chat and opens a fresh blank one. Other chats stay.
+    pub fn reset_active_session(&mut self) {
+        let wiped = self.active_session_id.clone();
+        // Create first, so that the new chat can never reuse the ID of the wiped chat.
+        self.create_session();
+        self.sessions.retain(|s| s.id != wiped);
     }
 
     fn next_chat_number(&self) -> usize {
@@ -387,5 +393,55 @@ mod tests {
         store.delete_session(&first_id).unwrap();
         assert_eq!(store.sessions.len(), 1);
         assert!(store.sessions[0].entries.is_empty());
+    }
+
+    #[test]
+    fn reset_active_session_clears_only_the_active_chat() {
+        let mut store = ChatStore::default();
+        let kept_id = store.active_session_id.clone();
+        store.upsert_entry_init(
+            &kept_id,
+            StoredAnswerEntry {
+                id: "req-1".into(),
+                prompt: "Two Sum in C++".into(),
+                source: "screen".into(),
+                skill_id: "dsa".into(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: None,
+                content: "Use a hash map.".into(),
+                streaming: false,
+                error: None,
+                created_at: 10,
+            },
+        );
+        let wiped_id = store.create_session().id.clone();
+        store.upsert_entry_init(
+            &wiped_id,
+            StoredAnswerEntry {
+                id: "req-2".into(),
+                prompt: "Explain React hydration".into(),
+                source: "chat".into(),
+                skill_id: "general".into(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms: None,
+                content: "Hydration attaches event handlers.".into(),
+                streaming: false,
+                error: None,
+                created_at: 20,
+            },
+        );
+
+        store.reset_active_session();
+
+        assert_eq!(store.sessions.len(), 2);
+        assert!(store.sessions.iter().all(|s| s.id != wiped_id));
+        assert_eq!(store.sessions[0].id, kept_id);
+        assert_eq!(store.sessions[0].entries.len(), 1);
+        assert_ne!(store.active_session_id, kept_id);
+        assert!(store.active_history_messages().is_empty());
     }
 }

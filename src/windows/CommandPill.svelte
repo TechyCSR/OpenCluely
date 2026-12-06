@@ -338,7 +338,7 @@
           onHideAll();
         }}
         class="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-100 transition-colors cursor-pointer"
-        title="Hide OpenCluely (Ctrl+Shift+V · Panic clear Ctrl+Alt+Q)"
+        title="Hide OpenCluely (Ctrl+Shift+V · Panic clear Ctrl+Shift+Q)"
       >
         <EyeOff class="w-3.5 h-3.5" />
       </button>

@@ -148,7 +148,7 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutMeta[] = [
   { keys: 'Alt+R', action: 'Start / stop voice listening' },
   { keys: 'Ctrl+Shift+C', action: 'Open Answer & Chat box' },
   { keys: 'Ctrl+,', action: 'Open / close Settings' },
-  { keys: 'Ctrl+Alt+Q', action: 'Hide everything & clear session' },
+  { keys: 'Ctrl+Shift+Q', action: 'Hide everything & clear the active chat' },
   { keys: 'Esc', action: 'Stop auto-typing or cancel snip' },
 ];
 
