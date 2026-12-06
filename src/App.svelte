@@ -351,7 +351,8 @@
         listening = nextListening;
       }),
       hud.onAudioError((msg) => {
-        listening = false;
+        // An error does not always end listening (a failed turn, or one of two sources lost),
+        // so keep `listening`; the backend sends hud:listening-changed when capture really ends.
         voiceRuntimeError = msg;
         showDropFeedback(msg);
       }),
