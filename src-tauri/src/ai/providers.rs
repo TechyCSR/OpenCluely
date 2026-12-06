@@ -284,13 +284,7 @@ where
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
         let snippet: String = body.chars().take(180).collect();
-        let reason = if status.as_u16() == 401 || status.as_u16() == 403 {
-            "Invalid or rejected API key — check your key in Settings -> AI Models"
-        } else if status.as_u16() == 429 {
-            "Rate limit or quota reached — wait briefly or switch model/provider"
-        } else {
-            "Request failed"
-        };
+        let reason = failure_reason(status.as_u16(), &body);
         return Err(format!(
             "{reason} (HTTP {status} from {provider:?}): {snippet}"
         ));
@@ -344,6 +338,22 @@ where
         ));
     }
     Ok(())
+}
+
+/// Plain reason for a failed HTTP status. The reply body names some special cases.
+fn failure_reason(status: u16, body: &str) -> &'static str {
+    if body.to_ascii_lowercase().contains("unauthorized client") {
+        // For example AgentRouter, which accepts only its own list of coding tools.
+        "The server does not accept requests from this app (unauthorized client)"
+    } else if status == 401 || status == 403 {
+        "Invalid or rejected API key — check your key in Settings -> AI Models"
+    } else if status == 402 {
+        "No credits left on this provider account — add credits there or use another route"
+    } else if status == 429 {
+        "Rate limit or quota reached — wait briefly or switch model/provider"
+    } else {
+        "Request failed"
+    }
 }
 
 /// Handles one server-sent event. Returns true when the event gave answer text.
@@ -808,6 +818,18 @@ mod tests {
         .expect_err("a web page is not a key check");
         assert!(err.contains("sent a web page"), "{err}");
         assert!(err.contains("/v1/models"), "{err}");
+    }
+
+    #[test]
+    fn failure_reasons_name_the_real_problem() {
+        // Bodies that AgentRouter (401) and Gemini (402) sent on 2026-12-06.
+        let client = r#"{"error":{"message":"unauthorized client detected, contact support"},"message":"UNAUTHENTICATED","type":"unauthorized_client_error"}"#;
+        assert!(failure_reason(401, client).contains("does not accept requests from this app"));
+        assert!(failure_reason(401, "invalid key").contains("Invalid or rejected API key"));
+        let credits = r#"{"error":{"code":402,"message":"Your prepayment credits are depleted."}}"#;
+        assert!(failure_reason(402, credits).contains("No credits left"));
+        assert!(failure_reason(429, "").contains("Rate limit"));
+        assert_eq!(failure_reason(500, "boom"), "Request failed");
     }
 
     #[test]
