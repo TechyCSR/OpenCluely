@@ -28,15 +28,18 @@
   import {
     BUILTIN_SKILLS,
     CODING_LANGUAGES,
+    DEFAULT_GEMINI_LIVE_MODEL,
     DEFAULT_LOCAL_STT_URL,
     GLOBAL_SHORTCUTS,
     PROVIDER_PRESETS,
     SPEECH_LANGUAGES,
   } from '../lib/catalog';
+  import { cleanLiveModelId, givesCaptions, liveModelChoices } from '../lib/liveModels';
   import { isHttpLink } from '../lib/readiness';
   import type {
     AppSettings,
     CandidateProfile,
+    GeminiLiveModelInfo,
     GitHubRepoStats,
     LlmProviderId,
     LogEntry,
@@ -68,6 +71,8 @@
     onAddWhisperFile?: (path: string) => Promise<string>;
     onOpenModelsFolder?: () => void;
     onRefreshWhisperModels?: () => void;
+    /** Live API models of the stored Gemini key; throws with the reason on failure. */
+    onListGeminiLiveModels?: () => Promise<GeminiLiveModelInfo[]>;
     onPauseDownload?: () => void;
     onResumeDownload?: () => void;
     onCancelDownload?: () => void;
@@ -102,6 +107,7 @@
     onAddWhisperFile,
     onOpenModelsFolder,
     onRefreshWhisperModels,
+    onListGeminiLiveModels,
     onPauseDownload,
     onResumeDownload,
     onCancelDownload,
@@ -121,6 +127,42 @@
   let openInfoKey = $state<string | null>(null);
   let resetBanner = $state<string | null>(null);
   let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
+
+  // Gemini Live model list from Google. It loads when Gemini Live is the engine and a key is stored.
+  let liveModels = $state<GeminiLiveModelInfo[] | null>(null);
+  let liveModelsStatus = $state('');
+  let liveModelsFailed = $state(false);
+  let liveModelsLoading = $state(false);
+  let liveModelsAsked = $state(false);
+  const liveModelChoicesList = $derived(liveModelChoices(liveModels, draft.geminiLiveModel));
+  const liveModelValue = $derived(
+    cleanLiveModelId(draft.geminiLiveModel) || DEFAULT_GEMINI_LIVE_MODEL
+  );
+
+  async function loadLiveModels() {
+    if (!onListGeminiLiveModels || liveModelsLoading) return;
+    liveModelsAsked = true;
+    liveModelsLoading = true;
+    liveModelsFailed = false;
+    liveModelsStatus = 'Getting the Live models from Google...';
+    try {
+      const list = await onListGeminiLiveModels();
+      liveModels = list;
+      const withCaptions = list.filter((m) => m.captions).length;
+      liveModelsStatus = `Google lists ${list.length} Live models for your key. Models that give captions: ${withCaptions}.`;
+    } catch (err) {
+      liveModelsFailed = true;
+      liveModelsStatus = `Could not get the model list: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      liveModelsLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (draft.sttEngine === 'gemini_live' && apiKeysConfigured.gemini && !liveModelsAsked) {
+      untrack(() => void loadLiveModels());
+    }
+  });
 
   function handleResetDefaults() {
     onResetDefaults?.();
@@ -772,23 +814,52 @@
             <div class="pt-2 border-t border-white/10 space-y-2">
               <div class="flex items-center justify-between text-[11px]">
                 <span class="font-medium">Gemini Live Model</span>
+                <DropdownMenu
+                  compact={false}
+                  align="right"
+                  maxHeightClass="max-h-[260px]"
+                  value={liveModelValue}
+                  options={liveModelChoicesList.map((m) => ({
+                    id: m.id,
+                    label: m.displayName,
+                    description: m.captions
+                      ? `${m.id} - gives captions`
+                      : `${m.id} - voice chat: replies only with audio, no captions`,
+                    disabled: !m.captions,
+                  }))}
+                  onSelect={(id) => {
+                    const next = clonePlain(draft);
+                    next.geminiLiveModel = id || DEFAULT_GEMINI_LIVE_MODEL;
+                    commit(next);
+                  }}
+                />
+              </div>
+              <div class="flex items-center justify-between gap-2">
                 <span class="text-[10px] font-mono {apiKeysConfigured.gemini ? 'text-emerald-300' : 'text-amber-300'}">
                   {apiKeysConfigured.gemini ? 'Gemini Key Stored' : 'Gemini Key Needed (AI Models tab)'}
                 </span>
+                <button
+                  type="button"
+                  onclick={() => void loadLiveModels()}
+                  disabled={liveModelsLoading || !apiKeysConfigured.gemini || !onListGeminiLiveModels}
+                  class="inline-flex items-center gap-1 rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[10px] text-slate-300 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                  title="Get the Live models from Google again"
+                >
+                  <RefreshCw class="w-3 h-3 {liveModelsLoading ? 'animate-spin' : ''}" /> Refresh List
+                </button>
               </div>
-              <input
-                type="text"
-                value={draft.geminiLiveModel}
-                onchange={(e) => {
-                  const next = clonePlain(draft);
-                  next.geminiLiveModel = e.currentTarget.value.trim() || 'gemini-3.5-transcribe-live';
-                  commit(next);
-                }}
-                placeholder="gemini-3.5-transcribe-live"
-                class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
-              />
+              {#if liveModelsStatus}
+                <p class="text-[10px] {liveModelsFailed ? 'text-amber-300' : 'text-slate-400'}" data-testid="live-models-status">
+                  {liveModelsStatus}
+                </p>
+              {/if}
+              {#if !givesCaptions(liveModelValue)}
+                <p class="text-[10px] text-amber-300" data-testid="live-model-warning">
+                  {liveModelValue} replies only with audio, so it gives no captions. Pick a model that gives captions.
+                </p>
+              {/if}
               <p class="text-[10px] text-slate-400">
-                Your mic and the speaker audio each get their own live session, so captions keep the right speaker. Sessions renew by themselves before Google's 10-minute limit.
+                Models that give captions are transcription models, such as gemini-3.5-transcribe-live. Your mic and the speaker audio each get their own live session, so captions keep the right speaker. Sessions renew by themselves before Google's 10-minute limit.
               </p>
             </div>
           {/if}
