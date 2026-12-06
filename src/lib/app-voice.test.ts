@@ -85,7 +85,7 @@ describe('pill voice listener', () => {
         case 'is_settings_shortcut_registered':
           return true;
         case 'list_whisper_models':
-          return ['base.en', 'small.q5_0', 'large-v3-turbo-q5_0'].map((id) => ({
+          return ['base.en.q5_1', 'small.q5_0', 'large-v3-turbo-q5_0'].map((id) => ({
             id,
             filename: `${id}.bin`,
             url: '',
@@ -139,5 +139,23 @@ describe('pill voice listener', () => {
     emit('hud:listening-changed', false);
     await settle();
     expect(target.textContent).not.toContain('LIVE');
+  });
+
+  it('leaves the listener restart to the backend when a voice setting changes', async () => {
+    await clickMic();
+    const audioMode = target.querySelector(
+      'button[title="Audio channel mode: Dual / Loopback / Mic"]'
+    ) as HTMLButtonElement | null;
+    expect(audioMode).not.toBeNull();
+    audioMode!.click();
+    await settle();
+
+    // The pill only saves; update_settings restarts the running listener for every window.
+    const saved = tauri.calls.filter((c) => c.cmd === 'update_settings');
+    expect(saved).toHaveLength(1);
+    expect((saved[0].args?.next as AppSettings).audioSourceMode).toBe('loopback');
+    expect(count('stop_listening')).toBe(0);
+    expect(count('start_listening')).toBe(1);
+    expect(target.textContent).toContain('LIVE');
   });
 });
