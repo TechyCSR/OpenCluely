@@ -155,6 +155,8 @@ impl PipelineRuntime {
         }
     }
 
+    /// Replaces the model history. This runs after every answer, so it must not touch the
+    /// Auto-Watch baseline: clearing it here made Auto-Watch send the same screen forever.
     pub fn set_history(&self, messages: Vec<ChatMessage>) {
         if let Ok(mut guard) = self.history.lock() {
             *guard = messages;
@@ -162,6 +164,10 @@ impl PipelineRuntime {
                 guard.remove(0);
             }
         }
+    }
+
+    /// Lets Auto-Watch send the current screen once more, for example to a newly selected chat.
+    pub fn reset_watch_baseline(&self) {
         if let Ok(mut hash) = self.last_watch_hash.lock() {
             *hash = None;
         }
@@ -169,6 +175,7 @@ impl PipelineRuntime {
 
     pub fn clear_history(&self) {
         self.set_history(Vec::new());
+        self.reset_watch_baseline();
     }
 
     pub fn push_history_turn(&self, user: String, assistant: String) {
@@ -738,6 +745,26 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_updates_keep_the_auto_watch_baseline() {
+        let runtime = PipelineRuntime::new(std::env::temp_dir().join("opencluely-test-models"));
+        let seen = Some([7u8; 32]);
+        *runtime.last_watch_hash.lock().unwrap() = seen;
+
+        // An answer finished: the history changes, but the unchanged screen must stay skipped.
+        runtime.push_history_turn("question".into(), "answer".into());
+        runtime.set_history(runtime.snapshot_history());
+        assert_eq!(*runtime.last_watch_hash.lock().unwrap(), seen);
+
+        // A chat switch or a clear lets the current screen go to the new chat once.
+        runtime.reset_watch_baseline();
+        assert_eq!(*runtime.last_watch_hash.lock().unwrap(), None);
+        *runtime.last_watch_hash.lock().unwrap() = seen;
+        runtime.clear_history();
+        assert_eq!(*runtime.last_watch_hash.lock().unwrap(), None);
+        assert!(runtime.snapshot_history().is_empty());
+    }
 
     #[test]
     fn classify_dropped_file_accepts_text_and_images_case_insensitively() {
