@@ -9,7 +9,9 @@ pub mod window_coordinator;
 
 use ai::providers::verify_provider_api_key;
 use ai::router::{StreamDelta, ai_routes_readiness_error};
-use config::chats::{ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, save_chats};
+use config::chats::{
+    ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, replay_prompt_text, save_chats,
+};
 use config::secrets;
 use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
 use logger::LogEntry;
@@ -598,6 +600,7 @@ fn emit_loading_answer_card(
             StoredAnswerEntry {
                 id: request_id.to_string(),
                 prompt: preview_prompt.to_string(),
+                model_prompt: String::new(),
                 source: source.to_string(),
                 skill_id: settings.active_skill.clone(),
                 provider: None,
@@ -694,6 +697,8 @@ async fn dispatch_answer_prompt(
             StoredAnswerEntry {
                 id: req.request_id.clone(),
                 prompt: req.preview_prompt.clone(),
+                // Follow-ups replay this, not the short preview (and never an empty message).
+                model_prompt: replay_prompt_text(&req.prompt, req.image_jpeg.is_some()),
                 source: req.source.clone(),
                 skill_id: settings.active_skill.clone(),
                 provider: None,
