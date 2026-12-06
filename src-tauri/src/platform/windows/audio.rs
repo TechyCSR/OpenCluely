@@ -210,24 +210,25 @@ fn run_wasapi_loop(
 
     let mut queue = VecDeque::<u8>::with_capacity(16_384);
     while !stop.load(Ordering::Acquire) {
-        if event_handle.wait_for_event(250).is_err() {
-            continue;
-        }
-        loop {
-            let next_frames = capture_client
-                .get_next_packet_size()
-                .ok()
-                .flatten()
-                .unwrap_or(0);
-            if next_frames == 0 {
-                break;
-            }
-            if capture_client
-                .read_from_device_to_deque(&mut queue)
-                .is_err()
-            {
-                break;
-            }
+        // A timeout is normal (loopback sends no events while nothing plays), but a lost device
+        // also sends none, so check the stream after every wake-up, timeout or not.
+        let _ = event_handle.wait_for_event(250);
+        if let Err(err) = read_waiting_packets(
+            || {
+                capture_client
+                    .get_next_packet_size()
+                    .map(|frames| frames.unwrap_or(0))
+                    .map_err(|e| e.to_string())
+            },
+            || {
+                capture_client
+                    .read_from_device_to_deque(&mut queue)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+        ) {
+            let _ = audio_client.stop_stream();
+            return Err(format!("audio device stopped ({err})"));
         }
         if !queue.is_empty() {
             let raw: Vec<u8> = queue.drain(..).collect();
@@ -249,6 +250,20 @@ fn run_wasapi_loop(
     }
 
     let _ = audio_client.stop_stream();
+    Ok(())
+}
+
+/// Reads every packet that waits in the capture buffer. Any capture error is fatal: Windows
+/// returns one (AUDCLNT_E_DEVICE_INVALIDATED) when the device is unplugged, disabled or
+/// changed, and the stream then delivers no more audio. Before, these errors read as "no
+/// packets", so a lost device looked like silence and no error reached the UI.
+fn read_waiting_packets(
+    mut next_packet_frames: impl FnMut() -> Result<u32, String>,
+    mut read_packet: impl FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    while next_packet_frames()? > 0 {
+        read_packet()?;
+    }
     Ok(())
 }
 
@@ -311,6 +326,48 @@ impl Drop for WindowsAudioCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_device_ends_the_stream_with_an_error() {
+        let invalidated = "AUDCLNT_E_DEVICE_INVALIDATED (0x88890004)".to_string();
+
+        // Packet size fails after the device is unplugged.
+        let err = read_waiting_packets(|| Err(invalidated.clone()), || Ok(()))
+            .expect_err("a packet size error must stop the stream");
+        assert!(err.contains("DEVICE_INVALIDATED"));
+
+        // A read that fails part way also stops it.
+        let mut waiting = vec![0u32, 160, 160];
+        let mut reads = 0;
+        let err = read_waiting_packets(
+            || Ok(waiting.pop().unwrap_or(0)),
+            || {
+                reads += 1;
+                if reads == 2 {
+                    Err(invalidated.clone())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .expect_err("a read error must stop the stream");
+        assert!(err.contains("DEVICE_INVALIDATED"));
+    }
+
+    #[test]
+    fn waiting_packets_are_all_read() {
+        let mut waiting = vec![0u32, 160, 160, 160];
+        let mut reads = 0;
+        read_waiting_packets(
+            || Ok(waiting.pop().unwrap_or(0)),
+            || {
+                reads += 1;
+                Ok(())
+            },
+        )
+        .expect("healthy stream");
+        assert_eq!(reads, 3);
+    }
 
     #[test]
     fn normalize_pcm_downmixes_stereo_and_resamples_48k_to_16k() {
