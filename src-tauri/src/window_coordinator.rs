@@ -52,6 +52,18 @@ struct CoordinatorState {
     pill_banner_open: bool,
 }
 
+impl CoordinatorState {
+    /// Returns true when a background answer may show the deck now. While the HUD is hidden
+    /// it only marks the deck open, so the deck comes back with the next Show.
+    fn deck_may_show_now(&mut self) -> bool {
+        if self.hud_visible {
+            return true;
+        }
+        self.answer_open = true;
+        false
+    }
+}
+
 impl Default for CoordinatorState {
     fn default() -> Self {
         Self {
@@ -481,6 +493,23 @@ impl WindowCoordinator {
         Ok(())
     }
 
+    /// Opens the deck for an answer that the user did not just ask for on screen: an Auto-Watch
+    /// tick, or an answer that finishes after the user hid the HUD during capture. It never
+    /// shows the deck while the HUD is hidden.
+    pub fn open_answer_deck_if_visible(&self, app: &AppHandle, gap_px: u32) -> Result<(), String> {
+        let show_now = self
+            .state
+            .lock()
+            .map_err(|_| "coordinator lock poisoned".to_string())?
+            .deck_may_show_now();
+        if show_now {
+            self.open_answer_deck(app, gap_px)
+        } else {
+            self.emit_visibility(app);
+            Ok(())
+        }
+    }
+
     pub fn close_answer_deck(&self, app: &AppHandle) -> Result<(), String> {
         if let Some(answer) = app.get_webview_window("answer") {
             set_focusable_flag(&answer, false);
@@ -870,6 +899,21 @@ mod tests {
         assert!(!per_window_stealth_config("snipper", &cfg).click_through);
         assert!(per_window_stealth_config("pill", &cfg).click_through);
         assert!(per_window_stealth_config("answer", &cfg).click_through);
+    }
+
+    #[test]
+    fn background_answers_do_not_show_the_deck_while_the_hud_is_hidden() {
+        let mut visible = CoordinatorState::default();
+        assert!(visible.deck_may_show_now());
+
+        let mut hidden = CoordinatorState {
+            hud_visible: false,
+            ..CoordinatorState::default()
+        };
+        assert!(!hidden.deck_may_show_now());
+        assert!(!hidden.hud_visible);
+        // The deck is marked open, so it comes back with the next Show.
+        assert!(hidden.answer_open);
     }
 
     #[test]
