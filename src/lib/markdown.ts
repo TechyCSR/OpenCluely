@@ -93,13 +93,17 @@ export function renderAssistantMarkdown(
 
   const renderer = new Renderer();
   renderer.html = ({ text: rawHtml }) => escapeHtml(rawHtml);
-  renderer.link = ({ href, title, text: linkText }) => {
+  // A plain function, not an arrow: marked copies it onto its own renderer and binds `this`.
+  renderer.link = function (this: Renderer, { href, title, text: linkText, tokens, autolink }) {
+    // The label is untrusted model text. Render its inline tokens (as marked itself does), so
+    // raw HTML inside `[...]` goes through the escaping `html` renderer above.
+    const label = autolink ? escapeHtml(linkText) : this.parser.parseInline(tokens);
     const safeUrl = sanitizeHref(href);
     const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
     if (!safeUrl) {
-      return `<span>${linkText}</span>`;
+      return `<span>${label}</span>`;
     }
-    return `<a href="${escapeHtml(safeUrl)}"${titleAttr} target="_blank" rel="noreferrer noopener" class="text-emerald-300 underline decoration-emerald-400/40 hover:text-emerald-200">${linkText}</a>`;
+    return `<a href="${escapeHtml(safeUrl)}"${titleAttr} target="_blank" rel="noreferrer noopener" class="text-emerald-300 underline decoration-emerald-400/40 hover:text-emerald-200">${label}</a>`;
   };
   renderer.code = ({ text: codeText, lang }) => {
     const index = codeBlocks.length;
