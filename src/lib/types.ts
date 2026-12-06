@@ -11,7 +11,12 @@ export type LlmProviderId =
   | 'ollama'
   | 'custom';
 
-export type SttEngineMode = 'local_whisper' | 'groq_whisper' | 'deepgram' | 'azure_rest';
+export type SttEngineMode =
+  | 'local_whisper'
+  | 'groq_whisper'
+  | 'deepgram'
+  | 'azure_rest'
+  | 'gemini_live';
 
 export type WhisperModelId = 'base.en.q5_1' | 'small.q5_0' | 'large-v3-turbo-q5_0';
 
@@ -184,6 +189,10 @@ export interface AppSettings {
   whisperModel: WhisperModelId;
   whisperLanguage: string;
   vadSilenceMs: number;
+  /** Live API model for the Gemini Live voice engine. */
+  geminiLiveModel: string;
+  /** Send each finished Speaker question to the AI without a click. */
+  voiceAutoAnswer: boolean;
   ocrPreferTextFastPath: boolean;
   liveWatchEnabled: boolean;
   liveWatchIntervalMs: number;

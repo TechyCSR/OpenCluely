@@ -83,6 +83,17 @@ export function checkVoiceReadiness(
         };
       }
       return READY_STATUS;
+    case 'gemini_live':
+      if (!apiKeysConfigured.gemini) {
+        return {
+          ready: false,
+          shortReason: 'Gemini API key not set',
+          message:
+            'Gemini Live uses your Gemini API key. Add it in Settings -> AI Models or switch to Offline Voice.',
+          needsSettings: true,
+        };
+      }
+      return READY_STATUS;
   }
 }
 
