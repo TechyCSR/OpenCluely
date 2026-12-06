@@ -509,21 +509,12 @@
   }
 
   async function saveSettings(next: AppSettings) {
-    const prevMode = settings.audioSourceMode;
     settings = next;
     try {
+      // The backend restarts a running listener when a voice setting changes, for every window.
       stealth = await hud.updateSettings(next);
-      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
-        await hud.stopListening();
-        await hud.startListening();
-      }
     } catch (err) {
-      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
-        listening = false;
-        const msg = err instanceof Error ? err.message : String(err);
-        voiceRuntimeError = msg;
-        showDropFeedback(msg);
-      }
+      showDropFeedback(err instanceof Error ? err.message : String(err));
     }
   }
 

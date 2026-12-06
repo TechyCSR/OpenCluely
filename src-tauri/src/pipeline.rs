@@ -445,6 +445,18 @@ impl PipelineRuntime {
         Ok(())
     }
 
+    /// True while a voice listener runs (its worker has not ended on its own).
+    pub fn is_listening(&self) -> bool {
+        self.audio_worker
+            .lock()
+            .map(|guard| {
+                guard
+                    .as_ref()
+                    .is_some_and(|worker| !worker.task.inner().is_finished())
+            })
+            .unwrap_or(false)
+    }
+
     /// Panic stop: ends capture at once and drops queued audio without transcribing it, so no
     /// speech goes to a cloud STT after a panic.
     pub fn abort_listening(&self) -> Result<(), String> {
