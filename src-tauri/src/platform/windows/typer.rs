@@ -2,7 +2,7 @@ use crate::platform::traits::{KeyTyper, TyperOptions};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -25,7 +25,38 @@ pub fn prepare_typer_text(raw: &str, _trim_auto_indent: bool) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TyperStep {
     Char(char),
-    Newline { indent: String },
+    Newline {
+        indent: String,
+    },
+    /// An opening bracket that ends its line, so its closer comes on a later line.
+    BlockOpen(char),
+}
+
+/// The closer of a bracket that editors close by themselves.
+fn closing_bracket(open: char) -> Option<char> {
+    match open {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        _ => None,
+    }
+}
+
+/// Pushes the characters of one line. An opening bracket that is the last non-blank character
+/// becomes a `BlockOpen` step.
+fn push_line_chars(steps: &mut Vec<TyperStep>, content: &str) {
+    let last_non_blank = content
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| c != ' ' && c != '\t')
+        .map(|(i, _)| i);
+    for (i, ch) in content.char_indices() {
+        if Some(i) == last_non_blank && closing_bracket(ch).is_some() {
+            steps.push(TyperStep::BlockOpen(ch));
+        } else {
+            steps.push(TyperStep::Char(ch));
+        }
+    }
 }
 
 /// Tokenizes code into characters and atomic `Newline { indent }` steps so indentation stays exact across all languages.
@@ -35,22 +66,21 @@ pub fn build_typer_steps(raw: &str) -> Vec<TyperStep> {
     let mut steps = Vec::new();
 
     if let Some(first) = lines.next() {
-        for ch in first.chars() {
-            steps.push(TyperStep::Char(ch));
-        }
+        push_line_chars(&mut steps, first);
     }
 
     for line in lines {
         let indent_end = line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len());
         let indent = line[..indent_end].to_string();
         steps.push(TyperStep::Newline { indent });
-        for ch in line[indent_end..].chars() {
-            steps.push(TyperStep::Char(ch));
-        }
+        push_line_chars(&mut steps, &line[indent_end..]);
     }
 
     steps
 }
+
+/// How often the typer checks Esc and the modifier keys while it waits.
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 // Lock-free global state for the active Windows low-level keyboard hook (`WH_KEYBOARD_LL`).
 static TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -230,6 +260,60 @@ impl WindowsKeyTyper {
         esc_down
     }
 
+    fn is_stopped(&self, expected_gen: u64) -> bool {
+        self.current_generation() != expected_gen || self.is_aborted()
+    }
+
+    /// Sleeps in short slices and checks Esc in each one. Before, Esc was read once per step,
+    /// and a step sleeps about 136 ms at 88 WPM, so a short Esc tap between two keys was
+    /// missed. Returns false when the typing was stopped.
+    fn sleep_unless_stopped(&self, duration: Duration, expected_gen: u64) -> bool {
+        let deadline = Instant::now() + duration;
+        loop {
+            if self.is_stopped(expected_gen) {
+                return false;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return true;
+            }
+            thread::sleep((deadline - now).min(POLL_INTERVAL));
+        }
+    }
+
+    /// Waits until Ctrl, Alt and Win are up. An injected key with one of them held becomes a
+    /// shortcut: Ctrl+Shift+Home selected up to the start of the file before the auto-indent
+    /// trim deleted the selection, Ctrl+Enter runs the code on some sites, Ctrl+Tab and Alt+Tab
+    /// switch away, and Alt+Home opens the browser home page. Only Shift was released before.
+    /// Returns false when the typing was stopped.
+    fn wait_for_modifier_release(&self, expected_gen: u64) -> bool {
+        while is_modifier_chord_held() {
+            if self.is_stopped(expected_gen) {
+                return false;
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        !self.is_stopped(expected_gen)
+    }
+
+    /// Ends a stopped auto-type session.
+    fn stop_typing<F>(
+        &self,
+        expected_gen: u64,
+        typed: usize,
+        total: usize,
+        on_progress: &mut F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&'static str, usize, usize),
+    {
+        self.finish_if_gen(expected_gen);
+        if self.current_generation() == expected_gen {
+            on_progress("cancelled", typed, total);
+        }
+        Err("Auto-typing stopped".to_string())
+    }
+
     fn key_input(
         vk: VIRTUAL_KEY,
         scan: u16,
@@ -350,11 +434,24 @@ impl WindowsKeyTyper {
     fn execute_step(step: &TyperStep, trim_auto_indent: bool) -> Result<(), String> {
         match step {
             TyperStep::Char(ch) => Self::send_char(*ch),
+            TyperStep::BlockOpen(open) => {
+                // Editors (Monaco, VS Code, CodeMirror, Ace) close a bracket by themselves, and
+                // Enter then moves that closer below the new line. The closer typed later did not
+                // overtype it there, so every multi-line block got an extra closer. Type the
+                // closer at once (it overtypes an auto-inserted one, or it is inserted) and delete
+                // it: only the opener stays, with or without auto-close.
+                Self::send_char(*open)?;
+                Self::send_char(closing_bracket(*open).unwrap_or(*open))?;
+                Self::send_vk(VK_BACK, false)
+            }
             TyperStep::Newline { indent } => {
                 // Clear held physical Shift so Enter/Tab never turns into Shift+Enter or Shift+Tab dedent.
                 Self::release_physical_shift();
                 Self::send_vk(VK_RETURN, false)?;
-                if trim_auto_indent {
+                // Never send Shift+Home with Ctrl, Alt or Win held (Ctrl+Shift+Home selects up to
+                // the start of the file). The loop waits for them before each step; this covers
+                // a key that goes down during the step. The line then keeps the editor's indent.
+                if trim_auto_indent && !is_modifier_chord_held() {
                     // Wait briefly for editor auto-indent, reset to column 0 safely without deleting \n, then re-emit exact indent.
                     thread::sleep(Duration::from_millis(12));
                     Self::send_shift_home()?;
@@ -426,27 +523,22 @@ impl WindowsKeyTyper {
         on_progress("typing", 0, total);
 
         for (idx, step) in steps.iter().enumerate() {
-            if self.current_generation() != expected_gen || self.is_aborted() {
-                self.finish_if_gen(expected_gen);
-                if self.current_generation() == expected_gen {
-                    on_progress("cancelled", idx, total);
-                }
-                return Err("Auto-typing stopped".to_string());
+            if self.is_stopped(expected_gen) {
+                return self.stop_typing(expected_gen, idx, total, &mut on_progress);
             }
 
             if self.paused_flag.load(Ordering::Acquire) {
                 on_progress("paused", idx, total);
                 while self.paused_flag.load(Ordering::Acquire) {
-                    if self.current_generation() != expected_gen || self.is_aborted() {
-                        self.finish_if_gen(expected_gen);
-                        if self.current_generation() == expected_gen {
-                            on_progress("cancelled", idx, total);
-                        }
-                        return Err("Auto-typing stopped".to_string());
+                    if !self.sleep_unless_stopped(POLL_INTERVAL, expected_gen) {
+                        return self.stop_typing(expected_gen, idx, total, &mut on_progress);
                     }
-                    thread::sleep(Duration::from_millis(40));
                 }
                 on_progress("typing", idx, total);
+            }
+
+            if !self.wait_for_modifier_release(expected_gen) {
+                return self.stop_typing(expected_gen, idx, total, &mut on_progress);
             }
 
             if let Err(_e) = Self::execute_step(step, options.trim_auto_indent) {
@@ -460,17 +552,20 @@ impl WindowsKeyTyper {
                 );
             }
             on_progress("typing", idx + 1, total);
+            if idx + 1 == total {
+                break;
+            }
 
-            match step {
-                TyperStep::Newline { .. } => {
-                    thread::sleep(Duration::from_millis(base_delay_ms * 2));
-                }
-                TyperStep::Char(ch) => {
+            let delay_ms = match step {
+                TyperStep::Newline { .. } => base_delay_ms * 2,
+                TyperStep::Char(ch) | TyperStep::BlockOpen(ch) => {
                     // Deterministic pseudo-jitter avoids fixed robotic cadence without RNG syscall churn.
                     let jitter = ((idx as u64 * 17 + u64::from(*ch as u32)) % 25) as i64 - 10;
-                    let delay = (base_delay_ms as i64 + jitter).max(6) as u64;
-                    thread::sleep(Duration::from_millis(delay));
+                    (base_delay_ms as i64 + jitter).max(6) as u64
                 }
+            };
+            if !self.sleep_unless_stopped(Duration::from_millis(delay_ms), expected_gen) {
+                return self.stop_typing(expected_gen, idx + 1, total, &mut on_progress);
             }
         }
 
@@ -576,6 +671,20 @@ impl WindowsKeyTyper {
                         outcome = Err("Tap-to-Type stopped".to_string());
                         break;
                     }
+                    // The hook takes a tap only with Ctrl, Alt and Win up, but a queued tap can
+                    // run after one of them went down. Wait, so no step becomes a shortcut.
+                    let tap_stopped = || {
+                        self.current_generation() != expected_gen
+                            || self.cancel_flag.load(Ordering::Acquire)
+                            || !TAP_ACTIVE.load(Ordering::Acquire)
+                    };
+                    while is_modifier_chord_held() && !tap_stopped() {
+                        thread::sleep(POLL_INTERVAL);
+                    }
+                    if tap_stopped() {
+                        outcome = Err("Tap-to-Type stopped".to_string());
+                        break;
+                    }
                     if let Err(_e) = Self::execute_step(&steps[cursor], trim_auto_indent) {
                         outcome = Err(
                             "Tap-to-Type blocked by focused window (such as an Administrator window). Click into your editor and try again."
@@ -653,13 +762,164 @@ mod tests {
             .iter()
             .filter_map(|s| match s {
                 TyperStep::Newline { indent } => Some(indent.clone()),
-                TyperStep::Char(_) => None,
+                _ => None,
             })
             .collect();
         assert_eq!(
             newlines,
             vec!["    ", "        ", "            ", "        "]
         );
+    }
+
+    #[test]
+    fn only_a_bracket_that_ends_its_line_is_a_block_open_step() {
+        let block_opens = |code: &str| -> Vec<char> {
+            build_typer_steps(code)
+                .into_iter()
+                .filter_map(|s| match s {
+                    TyperStep::BlockOpen(ch) => Some(ch),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(block_opens("if (f(a)) {\n    g(b);\n}"), ['{']);
+        // Trailing blanks, an Allman brace, a multi-line call and an opener at the end.
+        assert_eq!(block_opens("x = [  \n  1,\n]"), ['[']);
+        assert_eq!(block_opens("void f()\n{\n}"), ['{']);
+        assert_eq!(block_opens("g(\n  a\n)"), ['(']);
+        assert_eq!(block_opens("foo("), ['(']);
+        assert!(block_opens("int a[3] = {1, 2, 3};").is_empty());
+    }
+
+    /// A small model of a code editor. With auto-close, an opening bracket before blank or a
+    /// closer gets its closer, a typed closer overtypes an auto-inserted one, and Enter between
+    /// an auto-closed pair moves the closer to its own line (Monaco and VS Code do this).
+    struct EditorModel {
+        text: Vec<char>,
+        cursor: usize,
+        auto_closers: Vec<usize>,
+        auto_close: bool,
+    }
+
+    impl EditorModel {
+        fn new(auto_close: bool) -> Self {
+            Self {
+                text: Vec::new(),
+                cursor: 0,
+                auto_closers: Vec::new(),
+                auto_close,
+            }
+        }
+
+        fn insert_at(&mut self, at: usize, ch: char) {
+            self.text.insert(at, ch);
+            for p in &mut self.auto_closers {
+                if *p >= at {
+                    *p += 1;
+                }
+            }
+        }
+
+        fn type_char(&mut self, ch: char) {
+            let next = self.text.get(self.cursor).copied();
+            if next == Some(ch) && self.auto_closers.contains(&self.cursor) {
+                self.auto_closers.retain(|&p| p != self.cursor);
+                self.cursor += 1;
+                return;
+            }
+            self.insert_at(self.cursor, ch);
+            self.cursor += 1;
+            if let Some(close) = closing_bracket(ch)
+                && self.auto_close
+                && next.is_none_or(|c| c.is_whitespace() || ")]}".contains(c))
+            {
+                self.insert_at(self.cursor, close);
+                self.auto_closers.push(self.cursor);
+            }
+        }
+
+        fn backspace(&mut self) {
+            self.cursor -= 1;
+            self.text.remove(self.cursor);
+            self.auto_closers.retain(|&p| p != self.cursor);
+            for p in &mut self.auto_closers {
+                if *p > self.cursor {
+                    *p -= 1;
+                }
+            }
+        }
+
+        fn enter(&mut self) {
+            let prev = self.cursor.checked_sub(1).map(|i| self.text[i]);
+            let between_pair = prev.and_then(closing_bracket).is_some()
+                && prev.and_then(closing_bracket) == self.text.get(self.cursor).copied();
+            self.insert_at(self.cursor, '\n');
+            self.cursor += 1;
+            if between_pair {
+                self.insert_at(self.cursor, '\n');
+            }
+        }
+
+        /// Plays the keys that `execute_step` sends.
+        fn type_steps(mut self, steps: &[TyperStep]) -> String {
+            for step in steps {
+                match step {
+                    TyperStep::Char(ch) => self.type_char(*ch),
+                    TyperStep::BlockOpen(open) => {
+                        self.type_char(*open);
+                        self.type_char(closing_bracket(*open).unwrap());
+                        self.backspace();
+                    }
+                    TyperStep::Newline { indent } => {
+                        self.enter();
+                        for ch in indent.chars() {
+                            self.type_char(ch);
+                        }
+                    }
+                }
+            }
+            self.text.into_iter().collect()
+        }
+    }
+
+    #[test]
+    fn typed_blocks_match_the_source_with_and_without_auto_close() {
+        let code = "class Solution {\npublic:\n    int f(vector<int>& a) {\n        int s = 0;\n        for (int x : a) {\n            s += x;\n        }\n        return g(\n            s,\n            [](int y) { return y; }\n        );\n    }\n};";
+        let steps = build_typer_steps(code);
+        assert_eq!(EditorModel::new(true).type_steps(&steps), code);
+        assert_eq!(EditorModel::new(false).type_steps(&steps), code);
+
+        // The old plan typed every bracket as a plain key: auto-close left extra closers.
+        let old_steps: Vec<TyperStep> = steps
+            .iter()
+            .map(|s| match s {
+                TyperStep::BlockOpen(ch) => TyperStep::Char(*ch),
+                other => other.clone(),
+            })
+            .collect();
+        let old = EditorModel::new(true).type_steps(&old_steps);
+        assert_ne!(old, code);
+        assert!(old.matches('}').count() > code.matches('}').count());
+    }
+
+    #[test]
+    fn a_stop_between_two_keys_is_seen_at_once() {
+        let typer = WindowsKeyTyper::default();
+        let generation = typer.reset();
+        let start = Instant::now();
+        assert!(typer.sleep_unless_stopped(Duration::from_millis(30), generation));
+        assert!(start.elapsed() >= Duration::from_millis(30));
+
+        let canceller = typer.clone();
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(40));
+            canceller.cancel_flag.store(true, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        assert!(!typer.sleep_unless_stopped(Duration::from_secs(5), generation));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        stopper.join().unwrap();
+        assert!(!typer.wait_for_modifier_release(generation));
     }
 
     #[test]
