@@ -1,7 +1,7 @@
 use crate::ai::providers::{ChatMessage, InferenceRequest};
 use crate::ai::router::{StreamDelta, run_with_failover};
 use crate::config::secrets;
-use crate::config::settings::{AppSettings, AudioSourceMode, SttEngineMode};
+use crate::config::settings::{AppSettings, AudioSourceMode, SttEngineMode, WhisperModelId};
 use crate::platform::traits::{
     AudioCapture, AudioChunk, AudioSourceKind, CaptureRect, CapturedFrame, OcrEngine, ScreenGrabber,
 };
@@ -10,7 +10,7 @@ use crate::skills::profile::CandidateProfile;
 use crate::stt::cloud_stt;
 use crate::stt::gemini_live::{self, GeminiLiveConfig, LiveEvent, LiveInput};
 use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, VadScorer};
-use crate::stt::whisper::{WhisperEngine, model_metadata};
+use crate::stt::whisper::{WhisperEngine, model_file_name, whisper_language_code};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -218,13 +218,23 @@ impl PipelineRuntime {
         // Pre-flight check voice backend readiness so the user gets immediate actionable feedback instead of silent failure.
         match settings.stt_engine {
             SttEngineMode::LocalWhisper => {
-                let model_path = self.whisper.model_path(settings.whisper_model);
+                let model_path = self.whisper.model_path(&settings.whisper_model);
                 if !model_path.is_file() {
-                    let (filename, _, _) = model_metadata(settings.whisper_model);
-                    return Err(format!(
-                        "Offline voice model `{filename}` isn't downloaded yet. Open Settings -> Audio & Whisper to download it, or switch Voice Recognition Engine to Groq Whisper."
-                    ));
+                    return Err(match &settings.whisper_model {
+                        WhisperModelId::Custom(name) => format!(
+                            "Your added voice model `{name}` is not in the models folder ({}). Add it again in Settings -> Audio & Whisper, or select another model.",
+                            self.models_dir.display()
+                        ),
+                        builtin => format!(
+                            "Offline voice model `{}` isn't downloaded yet. Open Settings -> Audio & Whisper to download it, or switch Voice Recognition Engine to Groq Whisper.",
+                            model_file_name(builtin)
+                        ),
+                    });
                 }
+            }
+            SttEngineMode::LocalServer => {
+                cloud_stt::local_stt_endpoint(&settings.local_stt_url)
+                    .map_err(|e| format!("{e} Set it in Settings -> Audio & Whisper."))?;
             }
             SttEngineMode::GroqWhisper if secrets::load_api_key("groq").is_none() => {
                 return Err("Groq Whisper needs a Groq API key in Settings -> AI Models (or switch to Offline Voice).".to_string());
@@ -775,11 +785,23 @@ async fn transcribe_turn(
     match settings.stt_engine {
         SttEngineMode::LocalWhisper => {
             let engine = Arc::clone(whisper);
-            let model_id = settings.whisper_model;
+            let model_id = settings.whisper_model.clone();
             let lang = settings.whisper_language.clone();
-            tokio::task::spawn_blocking(move || engine.transcribe_pcm(model_id, &lang, &samples))
+            tokio::task::spawn_blocking(move || engine.transcribe_pcm(&model_id, &lang, &samples))
                 .await
                 .map_err(|e| format!("whisper task join error: {e}"))?
+        }
+        SttEngineMode::LocalServer => {
+            let key = secrets::load_api_key("local_stt");
+            cloud_stt::transcribe_local_server(
+                http,
+                &settings.local_stt_url,
+                &settings.local_stt_model,
+                key.as_deref(),
+                whisper_language_code(&settings.whisper_language),
+                &samples,
+            )
+            .await
         }
         SttEngineMode::GroqWhisper => {
             let key = secrets::load_api_key("groq")
