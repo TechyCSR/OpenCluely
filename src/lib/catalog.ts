@@ -162,6 +162,8 @@ export function findLanguage(languageId: string): CodingLanguageMeta {
 
 /** whisper.cpp server defaults: `whisper-server` listens on 127.0.0.1:8080 at /inference. */
 export const DEFAULT_LOCAL_STT_URL = 'http://127.0.0.1:8080/inference';
+/** Transcription model of the Gemini Live API; it gives the text that captions need. */
+export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-3.5-transcribe-live';
 
 /** Suggestions for the speech language field. Any Whisper language code also works. */
 export const SPEECH_LANGUAGES: readonly { code: string; label: string }[] = [

@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use stt::gemini_live::{GEMINI_MODELS_URL, GeminiLiveModelInfo, list_live_models};
 use stt::vad::SILERO_VAD_MODEL_URL;
 use stt::whisper::{
     DownloadControl, ModelDownloadProgress, WhisperModelSpec, custom_model_link,
@@ -1235,6 +1236,20 @@ async fn verify_provider_key(
     .await
 }
 
+/// Live API models of the stored Gemini key, for the model list in Settings.
+#[tauri::command]
+async fn list_gemini_live_models(
+    state: State<'_, AppState>,
+) -> Result<Vec<GeminiLiveModelInfo>, String> {
+    let key = secrets::load_api_key("gemini")
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| {
+            "Add your Gemini key in Settings -> AI Models to see the Live models.".to_string()
+        })?;
+    list_live_models(&state.pipeline.http_client, GEMINI_MODELS_URL, &key).await
+}
+
 #[tauri::command]
 fn get_app_logs() -> Vec<LogEntry> {
     logger::list_entries()
@@ -1820,6 +1835,7 @@ pub fn run() {
             resume_whisper_download,
             cancel_whisper_download,
             verify_provider_key,
+            list_gemini_live_models,
             get_app_logs,
             clear_app_logs,
             log_frontend_event,

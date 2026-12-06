@@ -722,6 +722,7 @@
     onOpenModelsFolder={() => void hud.openWhisperModelsFolder()}
     onRefreshWhisperModels={() =>
       void hud.listWhisperModels().then((models) => (whisperModels = models))}
+    onListGeminiLiveModels={() => hud.listGeminiLiveModels()}
     onPauseDownload={() => {
       if (downloadProgress) downloadProgress = { ...downloadProgress, status: 'paused' };
       void hud.pauseWhisperDownload();

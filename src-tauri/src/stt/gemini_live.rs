@@ -12,6 +12,9 @@
 //!   `voiceActivity` `ACTIVITY_END`. One spoken question with pauses therefore arrives in pieces,
 //!   and [`TurnAssembler`] joins them until the speaker stays quiet for the configured time.
 //! - A bad API key closes the socket with code 1007, an unknown model with code 1008.
+//! - Voice-chat Live models such as `gemini-3.8-live` accept the setup, then close the session
+//!   about one second later: "The requested combination of response modalities (TEXT) is not
+//!   supported by the model". Only transcription models give the text output that captions need.
 //! - Transcription sessions end after 10 minutes, so the stream opens a new session in time.
 
 use base64::Engine as _;
@@ -206,6 +209,131 @@ pub fn normalize_model_name(model: &str) -> String {
         name
     };
     format!("models/{name}")
+}
+
+/// Model list of the Gemini API.
+pub const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
+const MAX_MODEL_LIST_PAGES: usize = 10;
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// One Live API model for the model list in Settings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeminiLiveModelInfo {
+    /// Model id without `models/`, for example `gemini-3.5-transcribe-live`.
+    pub id: String,
+    pub display_name: String,
+    /// True for transcription models. Voice-chat Live models reply only with audio, and Google
+    /// closes their session when the setup asks for text.
+    pub captions: bool,
+}
+
+/// Transcription models give the text output that captions need.
+pub fn gives_captions(model_id: &str) -> bool {
+    model_id.to_ascii_lowercase().contains("transcribe")
+}
+
+/// Lists the models of this key that support the Live API (`bidiGenerateContent`).
+/// Transcription models come first, and the default model is always in the list.
+pub async fn list_live_models(
+    client: &reqwest::Client,
+    models_url: &str,
+    api_key: &str,
+) -> Result<Vec<GeminiLiveModelInfo>, String> {
+    let mut models: Vec<GeminiLiveModelInfo> = Vec::new();
+    let mut page_token: Option<String> = None;
+    for _ in 0..MAX_MODEL_LIST_PAGES {
+        let mut page_url = reqwest::Url::parse(models_url)
+            .map_err(|e| format!("Bad model list address {models_url}: {e}"))?;
+        {
+            let mut query = page_url.query_pairs_mut();
+            query.append_pair("pageSize", "1000");
+            if let Some(token) = &page_token {
+                query.append_pair("pageToken", token);
+            }
+        }
+        let response = client
+            .get(page_url)
+            .timeout(MODEL_LIST_TIMEOUT)
+            .header("x-goog-api-key", api_key)
+            .send()
+            .await
+            .map_err(|e| format!("Could not get the model list from Google: {e}"))?;
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("Could not read the model list from Google: {e}"))?;
+        if !status.is_success() {
+            let detail = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| body.trim().chars().take(160).collect());
+            return Err(format!(
+                "Google refused the model list (HTTP {status}): {detail}"
+            ));
+        }
+        let page: Value = serde_json::from_str(&body)
+            .map_err(|e| format!("The model list from Google is not JSON: {e}"))?;
+        for model in page
+            .get("models")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let live = model
+                .get("supportedGenerationMethods")
+                .and_then(Value::as_array)
+                .is_some_and(|methods| {
+                    methods
+                        .iter()
+                        .any(|m| m.as_str() == Some("bidiGenerateContent"))
+                });
+            let id = model
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .trim_start_matches("models/")
+                .to_string();
+            if !live || id.is_empty() || models.iter().any(|m| m.id == id) {
+                continue;
+            }
+            let display_name = model
+                .get("displayName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&id)
+                .to_string();
+            models.push(GeminiLiveModelInfo {
+                captions: gives_captions(&id),
+                id,
+                display_name,
+            });
+        }
+        page_token = page
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty())
+            .map(str::to_string);
+        if page_token.is_none() {
+            break;
+        }
+    }
+    if !models.iter().any(|m| m.id == DEFAULT_GEMINI_LIVE_MODEL) {
+        models.push(GeminiLiveModelInfo {
+            id: DEFAULT_GEMINI_LIVE_MODEL.to_string(),
+            display_name: DEFAULT_GEMINI_LIVE_MODEL.to_string(),
+            captions: true,
+        });
+    }
+    models.sort_by(|a, b| b.captions.cmp(&a.captions).then_with(|| a.id.cmp(&b.id)));
+    Ok(models)
 }
 
 /// Maps the voice language setting ("en", "auto", "hi", "pt-BR", ...) to BCP-47 hints.
@@ -717,6 +845,13 @@ fn with_settings_hint(message: String) -> String {
     let lower = message.to_ascii_lowercase();
     if lower.contains("api key") || lower.contains("401") || lower.contains("403") {
         format!("{message} Check the Gemini key in Settings -> AI Models.")
+    } else if lower.contains("response modalit") {
+        // Voice-chat Live models (for example gemini-3.8-live) reply only with audio.
+        format!(
+            "{message} This model does not give text, and captions need text. Set the Gemini Live \
+             Model in Settings -> Audio & Whisper to {DEFAULT_GEMINI_LIVE_MODEL} (an empty field \
+             restores it)."
+        )
     } else if lower.contains("not found") || lower.contains("not supported") {
         format!("{message} Check the Gemini Live model in Settings -> Audio & Whisper.")
     } else {
@@ -1153,6 +1288,25 @@ mod tests {
     }
 
     #[test]
+    fn a_model_without_text_output_names_the_transcription_model() {
+        // The close reason that gemini-3.8-live sent on 2026-12-06.
+        let reason = "The requested combination of response modalities (TEXT) is not supported by \
+                      the model. models/gemini_api_beyond_live_rev25_";
+        match classify_close(1007, reason) {
+            SessionEnd::Fatal(message) => {
+                assert!(message.contains("response modalities (TEXT)"), "{message}");
+                assert!(message.contains("does not give text"), "{message}");
+                assert!(message.contains(DEFAULT_GEMINI_LIVE_MODEL), "{message}");
+                assert!(
+                    !message.contains("Check the Gemini Live model"),
+                    "{message}"
+                );
+            }
+            _ => panic!("a model without text output must stop the stream"),
+        }
+    }
+
+    #[test]
     fn turn_assembler_joins_pieces_until_the_quiet_time_passes() {
         let mut turn = TurnAssembler::new(Duration::from_millis(1_000));
         let start = Instant::now();
@@ -1427,5 +1581,105 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, LiveEvent::Final(text) if !text.is_empty()))
         );
+    }
+
+    /// Serves one JSON page per request, in order, and returns the URL and the requests.
+    async fn serve_json_pages(
+        pages: Vec<(u16, String)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body) in pages {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    request.extend_from_slice(&buf[..n]);
+                    if n == 0 || request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).into_owned());
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+                let _ = socket.shutdown().await;
+            }
+            requests
+        });
+        (format!("http://{addr}/v1beta/models"), server)
+    }
+
+    #[tokio::test]
+    async fn the_model_list_keeps_live_models_and_puts_transcription_first() {
+        let first = json!({
+            "models": [
+                {"name": "models/gemini-3.8-flash", "displayName": "Gemini 3.8 Flash",
+                 "supportedGenerationMethods": ["generateContent", "countTokens"]},
+                {"name": "models/gemini-3.8-live", "displayName": "Gemini 3.8 Live",
+                 "supportedGenerationMethods": ["bidiGenerateContent", "countTokens"]}
+            ],
+            "nextPageToken": "page-2"
+        });
+        let second = json!({
+            "models": [
+                {"name": "models/gemini-3.5-transcribe-live", "displayName": "Gemini 3.5 Transcribe Live",
+                 "supportedGenerationMethods": ["bidiGenerateContent"]}
+            ]
+        });
+        let (url, server) =
+            serve_json_pages(vec![(200, first.to_string()), (200, second.to_string())]).await;
+        let models = list_live_models(&reqwest::Client::new(), &url, "test-key")
+            .await
+            .unwrap();
+        let ids: Vec<(&str, bool)> = models.iter().map(|m| (m.id.as_str(), m.captions)).collect();
+        assert_eq!(
+            ids,
+            vec![
+                ("gemini-3.5-transcribe-live", true),
+                ("gemini-3.8-live", false)
+            ]
+        );
+        assert_eq!(models[0].display_name, "Gemini 3.5 Transcribe Live");
+        let requests = server.await.unwrap();
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("x-goog-api-key: test-key")
+        );
+        assert!(!requests[0].contains("test-key&") && !requests[0].contains("key=test-key"));
+        assert!(requests[1].contains("pageToken=page-2"), "{}", requests[1]);
+    }
+
+    #[tokio::test]
+    async fn the_model_list_adds_the_default_model_and_shows_google_errors() {
+        let page = json!({
+            "models": [
+                {"name": "models/gemini-3.8-live", "supportedGenerationMethods": ["bidiGenerateContent"]}
+            ]
+        });
+        let (url, _server) = serve_json_pages(vec![(200, page.to_string())]).await;
+        let models = list_live_models(&reqwest::Client::new(), &url, "k")
+            .await
+            .unwrap();
+        assert_eq!(models[0].id, DEFAULT_GEMINI_LIVE_MODEL);
+        assert!(models[0].captions);
+        assert_eq!(models[1].display_name, "gemini-3.8-live");
+        assert!(!models[1].captions);
+
+        let error = json!({"error": {"code": 400, "status": "INVALID_ARGUMENT",
+            "message": "API key not valid. Please pass a valid API key."}});
+        let (url, _server) = serve_json_pages(vec![(400, error.to_string())]).await;
+        let err = list_live_models(&reqwest::Client::new(), &url, "bad")
+            .await
+            .unwrap_err();
+        assert!(err.contains("HTTP 400"), "{err}");
+        assert!(err.contains("API key not valid"), "{err}");
     }
 }

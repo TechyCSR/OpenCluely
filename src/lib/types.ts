@@ -132,6 +132,15 @@ export interface StreamDelta {
   latencyMs?: number;
 }
 
+/** A Gemini Live API model from Google's model list. */
+export interface GeminiLiveModelInfo {
+  /** Model id without `models/`, for example `gemini-3.5-transcribe-live`. */
+  id: string;
+  displayName: string;
+  /** True for transcription models; voice-chat models reply only with audio. */
+  captions: boolean;
+}
+
 export interface WhisperModelSpec {
   id: WhisperModelId;
   filename: string;

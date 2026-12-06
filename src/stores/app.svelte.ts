@@ -21,6 +21,7 @@ import type {
   TyperStatusPayload,
   WhisperModelId,
   WhisperModelSpec,
+  GeminiLiveModelInfo,
 } from '../lib/types';
 
 export interface AppBootstrapPayload {
@@ -217,6 +218,10 @@ export function createHudClient() {
     /** Adds a whisper.cpp GGML model file from this PC. Returns its file name. */
     async addWhisperModelFile(path: string): Promise<string> {
       return invoke<string>('add_whisper_model_file', { path });
+    },
+    /** Live API models of the stored Gemini key. Throws with the reason on failure. */
+    async listGeminiLiveModels(): Promise<GeminiLiveModelInfo[]> {
+      return invoke<GeminiLiveModelInfo[]>('list_gemini_live_models');
     },
     async whisperModelsFolder(): Promise<string> {
       return invoke<string>('whisper_models_folder');
