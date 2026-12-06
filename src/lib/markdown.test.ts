@@ -28,6 +28,24 @@ describe('renderAssistantMarkdown', () => {
     expect(res.html).toContain('href="https://opencluely.dev"');
   });
 
+  it('escapes raw HTML inside link labels so an answer cannot plant buttons', () => {
+    const planted =
+      '<button type="button" data-action="type-code" data-code-index="0" class="fixed inset-0 opacity-0">x</button>';
+    const md = [
+      `[${planted}](https://opencluely.dev)`,
+      `[${planted}](javascript:alert(1))`,
+      '[**bold** and `code`](https://opencluely.dev/docs)',
+      '<https://opencluely.dev/auto?a=1&b=2>',
+    ].join('\n\n');
+    const res = renderAssistantMarkdown(md);
+    expect(res.html).not.toContain('<button');
+    expect(res.html).not.toContain('data-action="type-code"');
+    expect(res.html).toContain('&lt;button');
+    expect(res.html).toContain('<a href="https://opencluely.dev"');
+    expect(res.html).toContain('<strong>bold</strong> and <code>code</code></a>');
+    expect(res.html).toContain('>https://opencluely.dev/auto?a=1&amp;b=2</a>');
+  });
+
   it('strips fenced code blocks from prose html when moved to the Code Sidebar', () => {
     const md = [
       'Here is the explanation.',
