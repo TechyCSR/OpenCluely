@@ -502,6 +502,12 @@ fn sync_active_chat_history(state: &AppState, store: &ChatStore) {
     state.pipeline.set_history(store.active_history_messages());
 }
 
+/// After the active chat changes, Auto-Watch may send the current screen to that chat once.
+fn switch_active_chat_history(state: &AppState, store: &ChatStore) {
+    sync_active_chat_history(state, store);
+    state.pipeline.reset_watch_baseline();
+}
+
 #[tauri::command]
 fn create_chat_session(app: AppHandle, state: State<AppState>) -> Result<ChatStore, String> {
     let snapshot = {
@@ -511,7 +517,7 @@ fn create_chat_session(app: AppHandle, state: State<AppState>) -> Result<ChatSto
             .map_err(|_| "chats lock poisoned".to_string())?;
         guard.create_session();
         save_chats(&app, &guard)?;
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         guard.clone()
     };
     let _ = app.emit("hud:chats-updated", &snapshot);
@@ -532,7 +538,7 @@ fn select_chat_session(
             .map_err(|_| "chats lock poisoned".to_string())?;
         guard.select_session(&session_id)?;
         save_chats(&app, &guard)?;
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         guard.clone()
     };
     let _ = app.emit("hud:chats-updated", &snapshot);
@@ -552,7 +558,7 @@ fn delete_chat_session(
             .map_err(|_| "chats lock poisoned".to_string())?;
         guard.delete_session(&session_id)?;
         save_chats(&app, &guard)?;
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         guard.clone()
     };
     let _ = app.emit("hud:chats-updated", &snapshot);
@@ -566,7 +572,7 @@ fn clear_session_history(app: AppHandle, state: State<AppState>) {
     if let Ok(mut guard) = state.chats.lock() {
         guard.create_session();
         let _ = save_chats(&app, &guard);
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         let _ = app.emit("hud:chats-updated", &*guard);
     } else {
         state.pipeline.clear_history();
