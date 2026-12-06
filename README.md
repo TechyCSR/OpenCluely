@@ -88,7 +88,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 2. **Snap (`Ctrl+Shift+S`) or Snip (`Ctrl+Shift+A`):** Captures your problem and opens the Answer Box with streaming explanations on the left and clean code in the **Code Sidebar** on the right.
 3. **Live Voice (`Alt+R`):** Captures mic + speaker audio with live captions so you can solve spoken questions straight in the active chat.
 4. **Stay in Context (`< >`):** Follow-ups, voice turns, files, and screenshots stay grouped per chat session.
-5. **Type Cleanly:** Hit **Type** (or enable **Tap** when turned on in Settings) and steer anytime with `Play` / `Pause` / `End` or `Esc`.
+5. **Type Cleanly:** Hit **Type** (or enable **Tap** when turned on in Settings) and steer anytime with `Play` / `Pause` / `End` or `Esc`. Typing waits while you hold `Ctrl`, `Alt` or `Win`, so no typed key becomes a shortcut.
 
 ---
 
