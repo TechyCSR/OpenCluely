@@ -77,6 +77,7 @@ pub struct CapturedFrame {
 
 /// Cross-platform contract for DPI-normalized desktop and region grabs.
 pub trait ScreenGrabber: Send + Sync {
+    /// Captures `rect`, or the whole monitor under the mouse pointer when `rect` is `None`.
     fn capture_screen(&self, rect: Option<CaptureRect>) -> Result<CapturedFrame, String>;
 }
 

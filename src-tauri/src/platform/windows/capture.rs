@@ -4,12 +4,15 @@ use crate::platform::traits::{
 use image::{ImageFormat, RgbaImage, imageops};
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN,
 };
 
 /// Normalizes logical capture coordinates by monitor DPI scale factor relative to a base origin and clamps to desktop bounds.
@@ -62,6 +65,42 @@ pub fn resolve_physical_rect(
     resolve_physical_rect_with_origin(rect, desktop, None, scale_factor)
 }
 
+/// Area of a full-screen capture (no rect): the monitor under the mouse pointer, the same monitor
+/// the region snip opens on, clipped to the desktop. Before, it was the whole virtual desktop, so
+/// with two or three monitors the image was shrunk until its text could not be read.
+pub fn full_screen_rect(monitor: Option<CaptureRect>, desktop: CaptureRect) -> CaptureRect {
+    let Some(monitor) = monitor else {
+        return desktop;
+    };
+    let right_of = |r: &CaptureRect| i64::from(r.x) + i64::from(r.width);
+    let bottom_of = |r: &CaptureRect| i64::from(r.y) + i64::from(r.height);
+    let left = i64::from(monitor.x.max(desktop.x));
+    let top = i64::from(monitor.y.max(desktop.y));
+    let right = right_of(&monitor).min(right_of(&desktop));
+    let bottom = bottom_of(&monitor).min(bottom_of(&desktop));
+    if right <= left || bottom <= top {
+        return desktop;
+    }
+    CaptureRect {
+        x: left as i32,
+        y: top as i32,
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+    }
+}
+
+/// Scales a size down to fit inside a `max_dim` square and keeps the aspect ratio. Before, only
+/// the width was limited, so a tall image (a portrait monitor) was not made smaller.
+pub fn fit_within(width: u32, height: u32, max_dim: u32) -> (u32, u32) {
+    let max_dim = u64::from(max_dim.max(1));
+    let longest = u64::from(width.max(height));
+    if longest <= max_dim {
+        return (width, height);
+    }
+    let scale = |side: u32| ((u64::from(side) * max_dim + longest / 2) / longest).max(1) as u32;
+    (scale(width), scale(height))
+}
+
 /// Computes a fast perceptual digest over sampled image rows to drop identical live-watch frames.
 pub fn frame_fingerprint(rgba: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
@@ -81,14 +120,9 @@ pub fn encode_frame_jpeg(
     let img = RgbaImage::from_raw(frame.width, frame.height, frame.rgba.clone())
         .ok_or_else(|| "invalid RGBA frame buffer dimensions".to_string())?;
 
-    let resized = if frame.width > max_dim || frame.height > max_dim {
-        imageops::resize(
-            &img,
-            max_dim.min(frame.width),
-            ((u64::from(frame.height) * u64::from(max_dim.min(frame.width)))
-                / u64::from(frame.width.max(1))) as u32,
-            imageops::FilterType::Triangle,
-        )
+    let (width, height) = fit_within(frame.width, frame.height, max_dim);
+    let resized = if (width, height) != (frame.width, frame.height) {
+        imageops::resize(&img, width, height, imageops::FilterType::Triangle)
     } else {
         img
     };
@@ -139,17 +173,48 @@ impl WindowsScreenGrabber {
             }
         }
     }
+
+    /// Physical bounds of the monitor under the mouse pointer (the nearest one when the pointer
+    /// is off every monitor). None when the pointer position is not available.
+    pub fn cursor_monitor_bounds() -> Option<CaptureRect> {
+        unsafe {
+            let mut cursor = POINT::default();
+            GetCursorPos(&mut cursor).ok()?;
+            let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+            if monitor.is_invalid() {
+                return None;
+            }
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return None;
+            }
+            let r = info.rcMonitor;
+            Some(CaptureRect {
+                x: r.left,
+                y: r.top,
+                width: r.right.saturating_sub(r.left).max(1) as u32,
+                height: r.bottom.saturating_sub(r.top).max(1) as u32,
+            })
+        }
+    }
 }
 
 impl ScreenGrabber for WindowsScreenGrabber {
     fn capture_screen(&self, rect: Option<CaptureRect>) -> Result<CapturedFrame, String> {
         let desktop = Self::virtual_desktop_bounds();
-        let target = resolve_physical_rect_with_origin(
-            rect,
-            desktop,
-            self.origin_override,
-            self.scale_factor,
-        );
+        let target = if rect.is_some() {
+            resolve_physical_rect_with_origin(
+                rect,
+                desktop,
+                self.origin_override,
+                self.scale_factor,
+            )
+        } else {
+            full_screen_rect(Self::cursor_monitor_bounds(), desktop)
+        };
         let width = target.width as i32;
         let height = target.height as i32;
 
@@ -324,6 +389,64 @@ mod tests {
                 height: 100,
             }
         );
+    }
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> CaptureRect {
+        CaptureRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn full_screen_capture_takes_one_monitor_not_the_whole_desktop() {
+        // Two 1920x1080 monitors, the second one left of the primary.
+        let desktop = rect(-1920, 0, 3840, 1080);
+        let left_monitor = rect(-1920, 0, 1920, 1080);
+        assert_eq!(full_screen_rect(Some(left_monitor), desktop), left_monitor);
+        // No pointer position: fall back to the whole desktop, as before.
+        assert_eq!(full_screen_rect(None, desktop), desktop);
+        // A monitor rect that is partly outside the desktop is clipped to it.
+        assert_eq!(
+            full_screen_rect(Some(rect(1000, -100, 1920, 1280)), rect(0, 0, 1920, 1080)),
+            rect(1000, 0, 920, 1080)
+        );
+        // A monitor rect outside the desktop is not used.
+        assert_eq!(
+            full_screen_rect(Some(rect(5000, 0, 1920, 1080)), desktop),
+            desktop
+        );
+    }
+
+    #[test]
+    fn size_cap_limits_both_sides_and_keeps_the_aspect_ratio() {
+        assert_eq!(fit_within(3840, 1080, 1600), (1600, 450));
+        // Portrait monitor: before, nothing was scaled because only the width was checked.
+        assert_eq!(fit_within(1080, 1920, 1600), (900, 1600));
+        // Two monitors on top of each other.
+        assert_eq!(fit_within(1920, 2160, 1600), (1422, 1600));
+        assert_eq!(fit_within(800, 600, 1600), (800, 600));
+        assert_eq!(fit_within(20_000, 1, 1600), (1600, 1));
+    }
+
+    #[test]
+    fn encoded_jpeg_fits_inside_the_size_cap() {
+        use image::GenericImageView;
+        let encoded_size = |width: u32, height: u32| {
+            let frame = CapturedFrame {
+                width,
+                height,
+                scale_factor: 1.0,
+                rgba: vec![128; (width * height * 4) as usize],
+            };
+            let jpeg = encode_frame_jpeg(&frame, 120, 84).expect("encode");
+            image::load_from_memory(&jpeg).expect("decode").dimensions()
+        };
+        assert_eq!(encoded_size(60, 240), (30, 120));
+        assert_eq!(encoded_size(240, 60), (120, 30));
+        assert_eq!(encoded_size(50, 40), (50, 40));
     }
 
     #[test]
