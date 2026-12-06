@@ -824,7 +824,7 @@
                     label: m.displayName,
                     description: m.captions
                       ? `${m.id} - gives captions`
-                      : `${m.id} - voice chat: replies only with audio, no captions`,
+                      : `${m.id} - not a transcription model: no captions`,
                     disabled: !m.captions,
                   }))}
                   onSelect={(id) => {
@@ -855,7 +855,7 @@
               {/if}
               {#if !givesCaptions(liveModelValue)}
                 <p class="text-[10px] text-amber-300" data-testid="live-model-warning">
-                  {liveModelValue} replies only with audio, so it gives no captions. Pick a model that gives captions.
+                  {liveModelValue} is not a transcription model, so it gives no captions. Pick a model that gives captions.
                 </p>
               {/if}
               <p class="text-[10px] text-slate-400">
