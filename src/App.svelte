@@ -7,6 +7,7 @@
   import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
   import { createSingleFlight } from './lib/singleFlight';
+  import { shouldAutoAnswer } from './lib/autoAnswer';
   import type {
     AppSettings,
     AudioSourceMode,
@@ -96,6 +97,8 @@
   let bootLoaded = $state(false);
   let voiceRuntimeError = $state<string | null>(null);
   let lastVoiceConfigSig = '';
+  let lastAutoAnsweredId: string | null = null;
+  let hudVisible = true;
 
   const voiceReadiness = $derived(checkVoiceReadiness(settings, apiKeysConfigured, whisperModels));
   const aiReadiness = $derived(checkAiReadiness(settings, apiKeysConfigured));
@@ -109,8 +112,10 @@
     const sig = [
       settings.sttEngine,
       settings.whisperModel,
+      settings.geminiLiveModel,
       settings.audioSourceMode,
       installed,
+      Boolean(apiKeysConfigured.gemini),
       Boolean(apiKeysConfigured.groq),
       Boolean(apiKeysConfigured.deepgram),
       Boolean(apiKeysConfigured.azure_speech),
@@ -304,6 +309,7 @@
       settings = boot.settings;
       stealth = boot.stealth;
       answerOpen = boot.visibility.answerOpen;
+      hudVisible = boot.visibility.hudVisible;
       apiKeysConfigured = boot.apiKeysConfigured;
       syncChatsFromBackend(boot.chats, boot.activeChatId);
       bootLoaded = true;
@@ -364,6 +370,7 @@
       }),
       hud.onVisibilityChanged((snap) => {
         answerOpen = snap.answerOpen;
+        hudVisible = snap.hudVisible;
         if (snap.hudVisible || snap.answerOpen || snap.settingsOpen) {
           void refreshLiveReadiness();
         }
@@ -399,6 +406,21 @@
       }),
       hud.onTranscriptLine((line) => {
         liveTranscript = line;
+        // Only the pill sends, so each finished Speaker question goes to the AI once.
+        // Nothing is sent after a stop or a panic, or while the HUD is hidden.
+        if (
+          surface === 'pill' &&
+          listening &&
+          hudVisible &&
+          shouldAutoAnswer(line, {
+            enabled: settings.voiceAutoAnswer,
+            aiReady: aiReadiness.ready,
+            lastAnsweredId: lastAutoAnsweredId,
+          })
+        ) {
+          lastAutoAnsweredId = line.id;
+          void handleAskAiPrompt(line.text, 'voice');
+        }
       }),
       hud.onShortcutSnap(() => {
         if (surface === 'pill') {
@@ -469,6 +491,7 @@
         settings = boot.settings;
         stealth = boot.stealth;
         answerOpen = boot.visibility.answerOpen;
+        hudVisible = boot.visibility.hudVisible;
         apiKeysConfigured = boot.apiKeysConfigured;
         syncChatsFromBackend(boot.chats, boot.activeChatId);
         bootLoaded = true;

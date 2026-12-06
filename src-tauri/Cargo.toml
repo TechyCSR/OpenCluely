@@ -30,6 +30,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 reqwest = { version = "0.13", features = ["json", "stream", "multipart"] }
 eventsource-stream = "0.2"
 futures-util = "0.3"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 whisper-rs = "0.16"
 
 [target.'cfg(windows)'.dependencies]

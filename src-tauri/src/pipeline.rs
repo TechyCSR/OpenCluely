@@ -8,6 +8,7 @@ use crate::platform::traits::{
 use crate::skills::loader::resolve_system_prompt;
 use crate::skills::profile::CandidateProfile;
 use crate::stt::cloud_stt;
+use crate::stt::gemini_live::{self, GeminiLiveConfig, LiveEvent, LiveInput};
 use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, VadScorer};
 use crate::stt::whisper::{WhisperEngine, model_metadata};
 use serde::Serialize;
@@ -120,8 +121,9 @@ pub struct PipelineRuntime {
 }
 
 struct ActiveAudioPipeline {
+    /// Shared with the Gemini Live worker, which stops it when the service refuses the session.
     #[cfg(target_os = "windows")]
-    capture: WindowsAudioCapture,
+    capture: Arc<WindowsAudioCapture>,
     stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     task: tauri::async_runtime::JoinHandle<()>,
 }
@@ -247,18 +249,84 @@ impl PipelineRuntime {
             _ => {}
         }
 
+        // Gemini Live streams with the same key as the Gemini AI route.
+        let gemini_live_key = match settings.stt_engine {
+            SttEngineMode::GeminiLive => Some(
+                secrets::load_api_key("gemini")
+                    .map(|key| key.trim().to_string())
+                    .filter(|key| !key.is_empty())
+                    .ok_or_else(|| {
+                        "Gemini Live needs a Gemini API key in Settings -> AI Models (or switch Voice Recognition Engine to Offline Voice).".to_string()
+                    })?,
+            ),
+            _ => None,
+        };
+
         #[cfg(target_os = "windows")]
         {
             let (tx, mut rx) = mpsc::unbounded_channel::<AudioChunk>();
             let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(AudioSourceKind, String)>();
             let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-            let capture = WindowsAudioCapture::with_error_channel(tx, err_tx);
+            let capture = Arc::new(WindowsAudioCapture::with_error_channel(tx, err_tx));
             let (mic_on, loopback_on) = match settings.audio_source_mode {
                 AudioSourceMode::Mic => (true, false),
                 AudioSourceMode::Loopback => (false, true),
                 AudioSourceMode::Dual => (true, true),
             };
             capture.start(mic_on, loopback_on)?;
+
+            if let Some(api_key) = gemini_live_key {
+                let config = GeminiLiveConfig::from_settings(
+                    api_key,
+                    &settings.gemini_live_model,
+                    &settings.whisper_language,
+                    settings.vad_silence_ms,
+                    &settings.coding_language,
+                );
+                let sources = [
+                    (mic_on, AudioSourceKind::Microphone),
+                    (loopback_on, AudioSourceKind::Loopback),
+                ]
+                .into_iter()
+                .filter_map(|(on, source)| on.then_some(source))
+                .collect();
+                let emit = move |update: VoiceUpdate| match update {
+                    VoiceUpdate::Line(line) => {
+                        let _ = app.emit("hud:transcript-line", line);
+                    }
+                    VoiceUpdate::Error(message) => {
+                        let _ = app.emit("hud:audio-error", message);
+                    }
+                    VoiceUpdate::Stopped => {
+                        let _ = app.emit("hud:listening-changed", false);
+                    }
+                };
+                let worker_capture = Arc::clone(&capture);
+                let stop_capture = move || {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = worker_capture.stop();
+                    });
+                };
+                let task = tauri::async_runtime::spawn(run_gemini_live_worker(
+                    config,
+                    sources,
+                    rx,
+                    err_rx,
+                    stop_rx,
+                    emit,
+                    stop_capture,
+                ));
+                let mut guard = self.audio_worker.lock().map_err(|_| {
+                    let _ = capture.stop();
+                    "audio worker lock poisoned".to_string()
+                })?;
+                *guard = Some(ActiveAudioPipeline {
+                    capture,
+                    stop_tx: Some(stop_tx),
+                    task,
+                });
+                return Ok(());
+            }
 
             let mut active_channels = usize::from(mic_on) + usize::from(loopback_on);
             let whisper = Arc::clone(&self.whisper);
@@ -348,10 +416,7 @@ impl PipelineRuntime {
                         maybe_err = err_rx.recv() => {
                             if let Some((src, err)) = maybe_err {
                                 active_channels = active_channels.saturating_sub(1);
-                                let label = match src {
-                                    AudioSourceKind::Microphone => "Microphone audio disconnected/unavailable",
-                                    AudioSourceKind::Loopback => "Speaker loopback audio unavailable",
-                                };
+                                let label = source_error_label(src);
                                 let _ = app.emit("hud:audio-error", format!("{label}: {err}"));
                                 if active_channels == 0 {
                                     let _ = app.emit("hud:listening-changed", false);
@@ -404,7 +469,7 @@ impl PipelineRuntime {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (app, settings);
+            let _ = (app, settings, gemini_live_key);
             Err("Audio capture implemented on Windows in Milestone 1".to_string())
         }
     }
@@ -756,6 +821,10 @@ async fn transcribe_turn(
             )
             .await
         }
+        SttEngineMode::GeminiLive => Err(
+            "Gemini Live streams audio in its own worker and does not transcribe single turns"
+                .to_string(),
+        ),
     }
 }
 
@@ -855,6 +924,166 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn source_error_label(source: AudioSourceKind) -> &'static str {
+    match source {
+        AudioSourceKind::Microphone => "Microphone audio disconnected/unavailable",
+        AudioSourceKind::Loopback => "Speaker loopback audio unavailable",
+    }
+}
+
+/// Longest wait for the last Gemini Live words after a stop request.
+const GEMINI_LIVE_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Output of the Gemini Live voice worker. The caller maps it to HUD events.
+#[derive(Debug, Clone)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+enum VoiceUpdate {
+    Line(TranscriptEventPayload),
+    Error(String),
+    Stopped,
+}
+
+type LiveInputs = Vec<(AudioSourceKind, mpsc::UnboundedSender<LiveInput>)>;
+
+/// Streams each enabled audio source to its own Gemini Live session, so the speaker label stays
+/// correct, and forwards captions and finished turns. A fatal session error (bad key, unknown
+/// model, quota) stops the capture at once, so the microphone does not stay open.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+async fn run_gemini_live_worker<E, S>(
+    config: GeminiLiveConfig,
+    sources: Vec<AudioSourceKind>,
+    mut rx: mpsc::UnboundedReceiver<AudioChunk>,
+    mut err_rx: mpsc::UnboundedReceiver<(AudioSourceKind, String)>,
+    mut stop_rx: tokio::sync::oneshot::Receiver<()>,
+    mut emit: E,
+    stop_capture: S,
+) where
+    E: FnMut(VoiceUpdate) + Send + 'static,
+    S: FnOnce() + Send + 'static,
+{
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel::<(AudioSourceKind, LiveEvent)>();
+    let mut inputs: LiveInputs = Vec::with_capacity(sources.len());
+    for source in sources {
+        let (input_tx, input_rx) = mpsc::unbounded_channel::<LiveInput>();
+        let events = event_tx.clone();
+        tokio::spawn(gemini_live::run_stream(
+            config.clone(),
+            input_rx,
+            move |event| {
+                let _ = events.send((source, event));
+            },
+        ));
+        inputs.push((source, input_tx));
+    }
+    drop(event_tx);
+
+    let mut open_sources = inputs.len();
+    let mut errors_open = true;
+    let mut fatal = None;
+    loop {
+        tokio::select! {
+            chunk = rx.recv() => match chunk {
+                Some(chunk) => send_live_audio(&inputs, chunk),
+                None => break,
+            },
+            failure = err_rx.recv(), if errors_open => match failure {
+                Some((source, err)) => {
+                    emit(VoiceUpdate::Error(format!("{}: {err}", source_error_label(source))));
+                    finish_live_input(&mut inputs, source);
+                    open_sources = open_sources.saturating_sub(1);
+                    if open_sources == 0 {
+                        emit(VoiceUpdate::Stopped);
+                        break;
+                    }
+                }
+                None => errors_open = false,
+            },
+            event = event_rx.recv() => match event {
+                Some((_, LiveEvent::Fatal(message))) => {
+                    fatal = Some(message);
+                    break;
+                }
+                Some((source, event)) => emit_live_line(&mut emit, source, event),
+                None => break,
+            },
+            _ = &mut stop_rx => {
+                while let Ok(chunk) = rx.try_recv() {
+                    send_live_audio(&inputs, chunk);
+                }
+                break;
+            }
+        }
+    }
+
+    if let Some(message) = fatal {
+        stop_capture();
+        emit(VoiceUpdate::Error(message));
+        emit(VoiceUpdate::Stopped);
+    }
+
+    // Ask each session for its last words, then forward them until the sessions end.
+    for (_, input) in inputs.drain(..) {
+        let _ = input.send(LiveInput::Finish);
+    }
+    let deadline = tokio::time::Instant::now() + GEMINI_LIVE_STOP_WAIT;
+    while let Ok(Some((source, event))) = tokio::time::timeout_at(deadline, event_rx.recv()).await {
+        match event {
+            LiveEvent::Fatal(message) => {
+                warn!(error = %message, "Gemini Live session failed while stopping");
+            }
+            event => emit_live_line(&mut emit, source, event),
+        }
+    }
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn emit_live_line<E: FnMut(VoiceUpdate)>(emit: &mut E, source: AudioSourceKind, event: LiveEvent) {
+    let (id, text, is_final) = match event {
+        LiveEvent::Caption(text) => {
+            let next = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
+            (
+                format!("live-{}-{next}", speaker_label(source)),
+                text,
+                false,
+            )
+        }
+        LiveEvent::Final(text) => {
+            let seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
+            (format!("turn-{seq}"), text, true)
+        }
+        LiveEvent::Fatal(_) => return,
+    };
+    if text.trim().is_empty() {
+        return;
+    }
+    emit(VoiceUpdate::Line(TranscriptEventPayload {
+        id,
+        speaker: speaker_label(source),
+        text,
+        is_final,
+        timestamp: now_ms(),
+    }));
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn send_live_audio(inputs: &LiveInputs, chunk: AudioChunk) {
+    if let Some((_, input)) = inputs.iter().find(|(source, _)| *source == chunk.source) {
+        let _ = input.send(LiveInput::Audio(chunk.samples));
+    }
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn finish_live_input(inputs: &mut LiveInputs, source: AudioSourceKind) {
+    inputs.retain(|(input_source, input)| {
+        if *input_source == source {
+            let _ = input.send(LiveInput::Finish);
+            false
+        } else {
+            true
+        }
+    });
 }
 
 #[cfg(test)]
@@ -981,5 +1210,122 @@ mod tests {
         let _ = std::fs::remove_file(&file);
 
         assert!(read_dropped_text_file(Path::new("photo.png")).is_err());
+    }
+
+    use crate::stt::gemini_live::testing::{
+        MockStep, final_piece, interim, mock_server, setup_complete, test_config,
+    };
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    fn loopback_chunk() -> AudioChunk {
+        AudioChunk {
+            source: AudioSourceKind::Loopback,
+            sample_rate: 16_000,
+            samples: vec![0.1; 1_600],
+        }
+    }
+
+    type WorkerProbe = (
+        tokio::task::JoinHandle<()>,
+        mpsc::UnboundedSender<AudioChunk>,
+        mpsc::UnboundedSender<(AudioSourceKind, String)>,
+        tokio::sync::oneshot::Sender<()>,
+        Arc<Mutex<Vec<VoiceUpdate>>>,
+        Arc<AtomicBool>,
+    );
+
+    fn spawn_loopback_worker(endpoint: String) -> WorkerProbe {
+        let (audio_tx, audio_rx) = mpsc::unbounded_channel();
+        let (err_tx, err_rx) = mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let capture_stopped = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&capture_stopped);
+        let worker = tokio::spawn(run_gemini_live_worker(
+            test_config(endpoint),
+            vec![AudioSourceKind::Loopback],
+            audio_rx,
+            err_rx,
+            stop_rx,
+            move |update| sink.lock().unwrap().push(update),
+            move || stop_flag.store(true, Ordering::SeqCst),
+        ));
+        (worker, audio_tx, err_tx, stop_tx, updates, capture_stopped)
+    }
+
+    #[tokio::test]
+    async fn gemini_live_worker_forwards_speaker_captions_and_one_final_turn() {
+        let (endpoint, server) = mock_server(vec![
+            MockStep::ExpectSetup,
+            setup_complete(),
+            MockStep::ExpectAudio(1),
+            interim("Explain a hash"),
+            final_piece("Explain a hash map."),
+            MockStep::ExpectStreamEnd,
+            MockStep::WaitForClose,
+        ])
+        .await;
+        let (worker, audio_tx, _err_tx, stop_tx, updates, capture_stopped) =
+            spawn_loopback_worker(endpoint);
+        for _ in 0..3 {
+            audio_tx.send(loopback_chunk()).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        stop_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), worker)
+            .await
+            .expect("worker must stop")
+            .unwrap();
+        assert_eq!(server.await.unwrap().stream_ends, 1);
+
+        let updates = updates.lock().unwrap();
+        let lines: Vec<&TranscriptEventPayload> = updates
+            .iter()
+            .filter_map(|update| match update {
+                VoiceUpdate::Line(line) => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert!(lines.iter().any(|line| !line.is_final
+            && line.speaker == "interviewer"
+            && line.text == "Explain a hash"));
+        let finals: Vec<_> = lines.iter().filter(|line| line.is_final).collect();
+        assert_eq!(finals.len(), 1);
+        assert_eq!(finals[0].text, "Explain a hash map.");
+        assert!(finals[0].id.starts_with("turn-"));
+        assert!(
+            !updates
+                .iter()
+                .any(|update| matches!(update, VoiceUpdate::Error(_) | VoiceUpdate::Stopped))
+        );
+        assert!(!capture_stopped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn gemini_live_worker_stops_the_capture_when_the_key_is_rejected() {
+        let (endpoint, server) = mock_server(vec![
+            MockStep::ExpectSetup,
+            MockStep::Close(1007, "API key not valid. Please pass a valid API key."),
+        ])
+        .await;
+        let (worker, audio_tx, _err_tx, _stop_tx, updates, capture_stopped) =
+            spawn_loopback_worker(endpoint);
+        audio_tx.send(loopback_chunk()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), worker)
+            .await
+            .expect("worker must stop by itself")
+            .unwrap();
+        assert_eq!(server.await.unwrap().connections, 1);
+
+        let updates = updates.lock().unwrap();
+        assert!(matches!(
+            updates.as_slice(),
+            [VoiceUpdate::Error(message), VoiceUpdate::Stopped]
+                if message.contains("API key not valid")
+                    && message.contains("Settings -> AI Models")
+        ));
+        assert!(capture_stopped.load(Ordering::SeqCst));
     }
 }

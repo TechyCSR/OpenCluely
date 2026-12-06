@@ -1,4 +1,5 @@
 use crate::platform::traits::StealthConfig;
+use crate::stt::gemini_live::DEFAULT_GEMINI_LIVE_MODEL;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -31,6 +32,8 @@ pub enum SttEngineMode {
     GroqWhisper,
     Deepgram,
     AzureRest,
+    /// Real-time streaming transcription through the Gemini Live API.
+    GeminiLive,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,6 +60,10 @@ fn default_typer_delay_secs() -> u8 {
     5
 }
 
+fn default_gemini_live_model() -> String {
+    DEFAULT_GEMINI_LIVE_MODEL.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -67,6 +74,12 @@ pub struct AppSettings {
     pub whisper_model: WhisperModelId,
     pub whisper_language: String,
     pub vad_silence_ms: u32,
+    /// Live API model for the Gemini Live voice engine.
+    #[serde(default = "default_gemini_live_model")]
+    pub gemini_live_model: String,
+    /// Send each finished speaker (interviewer) turn to the AI without a click.
+    #[serde(default)]
+    pub voice_auto_answer: bool,
     pub ocr_prefer_text_fast_path: bool,
     pub live_watch_enabled: bool,
     pub live_watch_interval_ms: u32,
@@ -90,6 +103,10 @@ impl AppSettings {
             || self.whisper_language != other.whisper_language
             || self.audio_source_mode != other.audio_source_mode
             || self.vad_silence_ms != other.vad_silence_ms
+            || self.gemini_live_model != other.gemini_live_model
+            // A Gemini Live session takes its word list from the coding language at start.
+            || (other.stt_engine == SttEngineMode::GeminiLive
+                && self.coding_language != other.coding_language)
     }
 }
 
@@ -103,6 +120,8 @@ impl Default for AppSettings {
             whisper_model: WhisperModelId::SmallQ5,
             whisper_language: "en".to_string(),
             vad_silence_ms: 1800,
+            gemini_live_model: default_gemini_live_model(),
+            voice_auto_answer: false,
             ocr_prefer_text_fast_path: true,
             live_watch_enabled: false,
             live_watch_interval_ms: 2500,
@@ -165,6 +184,9 @@ impl Default for AppSettings {
 pub fn normalize_loaded_settings(mut settings: AppSettings) -> AppSettings {
     settings.stealth.click_through = false;
     settings.typer_delay_secs = settings.typer_delay_secs.min(15);
+    if settings.gemini_live_model.trim().is_empty() {
+        settings.gemini_live_model = default_gemini_live_model();
+    }
     for preset in AppSettings::default().routes {
         if !settings
             .routes
@@ -211,12 +233,13 @@ mod tests {
     #[test]
     fn listener_restarts_only_for_voice_settings() {
         let base = AppSettings::default();
-        let voice_changes: [fn(&mut AppSettings); 5] = [
+        let voice_changes: [fn(&mut AppSettings); 6] = [
             |s| s.stt_engine = SttEngineMode::GroqWhisper,
             |s| s.whisper_model = WhisperModelId::BaseEnQ5,
             |s| s.whisper_language = "hi".to_string(),
             |s| s.audio_source_mode = AudioSourceMode::Mic,
             |s| s.vad_silence_ms = 900,
+            |s| s.gemini_live_model = "gemini-live-test".to_string(),
         ];
         for change in voice_changes {
             let mut next = base.clone();
@@ -228,6 +251,18 @@ mod tests {
         other.stealth.opacity = 0.5;
         other.live_watch_enabled = true;
         assert!(!base.listener_settings_differ(&other));
+
+        // The coding language matters only to a Gemini Live session (its word list).
+        let mut whisper = base.clone();
+        whisper.stt_engine = SttEngineMode::LocalWhisper;
+        let mut whisper_lang = whisper.clone();
+        whisper_lang.coding_language = "rust".to_string();
+        assert!(!whisper.listener_settings_differ(&whisper_lang));
+        let mut live = base.clone();
+        live.stt_engine = SttEngineMode::GeminiLive;
+        let mut live_lang = live.clone();
+        live_lang.coding_language = "rust".to_string();
+        assert!(live.listener_settings_differ(&live_lang));
     }
 
     #[test]
@@ -244,6 +279,28 @@ mod tests {
         assert_eq!(parsed.coding_language, "rust");
         assert!(parsed.stealth.opaque_mode);
         assert!((parsed.stealth.opacity - 0.85).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn settings_without_gemini_live_fields_load_with_defaults() {
+        let mut value = serde_json::to_value(AppSettings::default()).expect("serialize settings");
+        let object = value.as_object_mut().expect("settings object");
+        object.remove("geminiLiveModel");
+        object.remove("voiceAutoAnswer");
+        object.insert("sttEngine".to_string(), serde_json::json!("gemini_live"));
+        let parsed: AppSettings = serde_json::from_value(value).expect("deserialize settings");
+        assert_eq!(parsed.stt_engine, SttEngineMode::GeminiLive);
+        assert_eq!(parsed.gemini_live_model, DEFAULT_GEMINI_LIVE_MODEL);
+        assert!(!parsed.voice_auto_answer);
+
+        let blank = AppSettings {
+            gemini_live_model: "  ".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            normalize_loaded_settings(blank).gemini_live_model,
+            DEFAULT_GEMINI_LIVE_MODEL
+        );
     }
 
     #[test]
