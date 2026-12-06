@@ -311,7 +311,7 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
     let _ = state.pipeline.stop_listening();
     state.pipeline.clear_history();
     if let Ok(mut chats) = state.chats.lock() {
-        chats.reset_all_sessions();
+        chats.reset_active_session();
         let _ = save_chats(app, &chats);
         let _ = app.emit("hud:chats-updated", &*chats);
     }
@@ -1475,7 +1475,9 @@ fn register_global_shortcuts(app: &AppHandle) {
     let gs = app.global_shortcut();
     let specs: &[(&str, &str)] = &[
         ("CommandOrControl+Shift+V", "visibility"),
-        ("CommandOrControl+Alt+Q", "panic"),
+        // Not Ctrl+Alt: Windows reports AltGr as Ctrl+Alt, so AltGr+Q (the "@" key on German
+        // layouts) would run the panic and the hotkey would swallow the character.
+        ("CommandOrControl+Shift+Q", "panic"),
         ("Alt+A", "click_through"),
         ("CommandOrControl+Shift+S", "snap"),
         ("CommandOrControl+Shift+A", "snip"),

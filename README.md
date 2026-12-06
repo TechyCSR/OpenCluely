@@ -101,7 +101,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 | **Click-Through Mode** | `Alt + A` | Let mouse clicks pass straight through the floating Toolbar & Answer Box |
 | **Show / Hide Overlay** | `Ctrl + Shift + V` | Instantly hide or restore all OpenCluely windows |
 | **Preferences** | `Ctrl + ,` | Open / close Preferences (`Models`, `Audio`, `Skills`, `Stealth`, `Logs`, `About`) |
-| **Panic Clear** | `Ctrl + Alt + Q` | Immediately hide overlay, stop audio/typing, and wipe active session state |
+| **Panic Clear** | `Ctrl + Shift + Q` | Immediately hide overlay, stop audio/typing, and wipe the active chat (other chats stay) |
 | **Stop Action** | `Esc` | Abort Auto-Type immediately or cancel an active region snip |
 
 ---
