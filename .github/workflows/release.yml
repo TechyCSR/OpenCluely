@@ -168,7 +168,7 @@ jobs:
           }
 
           $lines = @(
-            "## @OpenCluely $env:GITHUB_REF_NAME (Windows x64)"
+            "## OpenCluely $env:GITHUB_REF_NAME (Windows x64)"
             ""
             "**Native Tauri v2 + Rust + Svelte 5 NSIS installer.**"
             ""
@@ -198,7 +198,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: '@OpenCluely ${{ github.ref_name }} (Windows x64)'
+          name: 'OpenCluely ${{ github.ref_name }} (Windows x64)'
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
