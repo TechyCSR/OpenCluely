@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCluely Server — Rollout & Diagnostics Control</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #080a0f;
+        --card: #111622;
+        --border: rgba(255, 255, 255, 0.1);
+        --text: #e2e8f0;
+        --muted: #94a3b8;
+        --emerald: #34d399;
+        --rose: #fb7185;
+        --amber: #fbbf24;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: radial-gradient(circle at top, #121b2d, var(--bg) 55%);
+        color: var(--text);
+        min-height: 100vh;
+        padding: 28px 18px 60px;
+      }
+      .wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 16px; }
+      .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+      .brand { display: flex; align-items: center; gap: 10px; }
+      .dot { width: 10px; height: 10px; border-radius: 999px; background: var(--emerald); box-shadow: 0 0 12px var(--emerald); }
+      .dot.paused { background: var(--rose); box-shadow: 0 0 12px var(--rose); }
+      h1 { margin: 0; font-size: 18px; letter-spacing: 0.02em; }
+      .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 18px;
+      }
+      .card h2 { margin: 0 0 10px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: #cbd5e1; }
+      .banner {
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 13px;
+        border: 1px solid rgba(251, 191, 36, 0.35);
+        background: rgba(251, 191, 36, 0.1);
+        color: #fde68a;
+      }
+      .banner.error { border-color: rgba(251, 113, 133, 0.4); background: rgba(251, 113, 133, 0.12); color: #fecdd3; }
+      .banner.ok { border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.1); color: #a7f3d0; }
+      .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+      .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+      label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+      input[type="text"], input[type="password"] {
+        width: 100%;
+        padding: 9px 11px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: rgba(0, 0, 0, 0.35);
+        color: var(--text);
+        font-size: 13px;
+      }
+      button {
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        border-radius: 8px;
+        padding: 9px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover { background: rgba(255, 255, 255, 0.14); }
+      button.danger { background: rgba(244, 63, 94, 0.22); border-color: rgba(251, 113, 133, 0.45); color: #ffe4e6; }
+      button.danger:hover { background: rgba(244, 63, 94, 0.34); }
+      button.primary { background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #d1fae5; }
+      button.primary:hover { background: rgba(16, 185, 129, 0.3); }
+      .pill {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        background: rgba(255, 255, 255, 0.08);
+      }
+      .pill.paused { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
+      .pill.live { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+      .report {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px;
+        background: rgba(0, 0, 0, 0.28);
+        margin-top: 10px;
+      }
+      pre {
+        margin: 8px 0 0;
+        padding: 10px;
+        border-radius: 8px;
+        background: rgba(0, 0, 0, 0.45);
+        font-size: 11px;
+        line-height: 1.45;
+        overflow: auto;
+        max-height: 220px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <div class="header">
+        <div class="brand">
+          <span id="statusDot" class="dot"></span>
+          <div>
+            <h1>OpenCluely Control Server</h1>
+            <div class="sub">server.opencluely.techycsr.dev · Rollout Kill-Switch & Crash Reports</div>
+          </div>
+        </div>
+        <div class="row">
+          <span id="storageBadge" class="pill">Checking...</span>
+          <button id="logoutBtn" class="hidden" type="button">Log Out</button>
+        </div>
+      </div>
+
+      <div id="storageWarn" class="banner hidden">
+        KV storage is not connected (`KV_REST_API_URL` / `UPSTASH_REDIS_REST_URL` unset). Changes stay in memory only until this serverless instance recycles. Connect Upstash Redis / Vercel KV for persistent toggles and crash reports.
+      </div>
+      <div id="alertBox" class="banner hidden"></div>
+
+      <section id="loginCard" class="card">
+        <h2>Maintainer Sign-In</h2>
+        <form id="loginForm" class="row">
+          <div style="flex: 1; min-width: 240px;">
+            <label for="secretInput">ADMIN_SECRET</label>
+            <input id="secretInput" type="password" placeholder="Enter your Vercel ADMIN_SECRET" required />
+          </div>
+          <button type="submit" class="primary" style="margin-top: 18px;">Unlock Controls</button>
+        </form>
+      </section>
+
+      <div id="dashboard" class="hidden" style="display: grid; gap: 16px;">
+        <section class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+            <div>
+              <h2 style="margin-bottom: 4px;">Update Rollout Kill-Switch</h2>
+              <div class="sub">Desktop clients call <code>/api/updater/windows/x86_64/&lt;version&gt;</code>. Returning HTTP 204 stops downloads immediately.</div>
+            </div>
+            <span id="rolloutBadge" class="pill">...</span>
+          </div>
+
+          <div class="row" style="margin-bottom: 14px;">
+            <button id="killBtn" type="button" class="danger">Stop All Version Downloads</button>
+            <button id="resumeBtn" type="button" class="primary">Resume Version Downloads</button>
+            <span id="previewText" class="pill">Preview: ...</span>
+          </div>
+
+          <div class="grid2">
+            <div>
+              <label for="blockedInput">Halted Versions (comma-separated, e.g. 2.0.5, 2.0.6)</label>
+              <input id="blockedInput" type="text" placeholder="2.0.5" />
+            </div>
+            <div>
+              <label for="pinnedInput">Pinned Safe Release Tag (optional, e.g. v2.0.4)</label>
+              <input id="pinnedInput" type="text" placeholder="Leave empty for latest GitHub release" />
+            </div>
+          </div>
+          <div style="margin-top: 12px;">
+            <label for="reasonInput">Maintainer Note / Pause Reason (optional)</label>
+            <input id="reasonInput" type="text" placeholder="Halted v2.0.5 while investigating crash" />
+          </div>
+          <div class="row" style="margin-top: 12px;">
+            <button id="savePolicyBtn" type="button">Save Rollout Rules</button>
+            <button id="refreshAllBtn" type="button">Refresh</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="row" style="justify-content: space-between;">
+            <h2 style="margin: 0;">Opt-In Diagnostic & Crash Reports (<span id="reportCount">0</span>)</h2>
+          </div>
+          <div id="reportsList"></div>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const alertBox = $('alertBox');
+      const loginCard = $('loginCard');
+      const dashboard = $('dashboard');
+      const logoutBtn = $('logoutBtn');
+
+      function showAlert(msg, kind = 'ok') {
+        if (!msg) {
+          alertBox.className = 'banner hidden';
+          alertBox.textContent = '';
+          return;
+        }
+        alertBox.className = `banner ${kind}`;
+        alertBox.textContent = msg;
+      }
+
+      async function api(path, opts = {}) {
+        const res = await fetch(path, {
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+          ...opts,
+        });
+        const text = await res.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+        if (!res.ok) {
+          throw new Error((data && data.error) || `HTTP ${res.status}`);
+        }
+        return data;
+      }
+
+      function renderPolicy(snap) {
+        const p = snap.policy;
+        const paused = Boolean(p.paused);
+        $('statusDot').className = paused ? 'dot paused' : 'dot';
+        $('rolloutBadge').className = paused ? 'pill paused' : 'pill live';
+        $('rolloutBadge').textContent = paused ? 'PAUSED (HTTP 204)' : 'ACTIVE';
+        $('killBtn').disabled = paused;
+        $('resumeBtn').disabled = !paused;
+        $('blockedInput').value = (p.blockedVersions || []).join(', ');
+        $('pinnedInput').value = p.pinnedTag || '';
+        $('reasonInput').value = p.reason || '';
+
+        const sd = snap.sampleDecision;
+        $('previewText').textContent =
+          sd.status === 200
+            ? `Client sees: HTTP 200 -> v${sd.offeredVersion}`
+            : `Client sees: HTTP ${sd.status} (${sd.reason || 'blocked'})`;
+      }
+
+      function renderReports(reports) {
+        const container = $('reportsList');
+        container.textContent = '';
+        $('reportCount').textContent = String(reports.length);
+        if (reports.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'sub';
+          empty.style.marginTop = '10px';
+          empty.textContent = 'No diagnostic reports submitted yet.';
+          container.appendChild(empty);
+          return;
+        }
+        for (const rep of reports) {
+          const box = document.createElement('div');
+          box.className = 'report';
+
+          const top = document.createElement('div');
+          top.className = 'row';
+          top.style.justifyContent = 'space-between';
+
+          const meta = document.createElement('div');
+          const idBadge = document.createElement('span');
+          idBadge.className = 'pill';
+          idBadge.textContent = rep.reportId;
+          const info = document.createElement('span');
+          info.className = 'sub';
+          info.style.marginLeft = '8px';
+          info.textContent = `v${rep.appVersion} · ${rep.os}${rep.osVersion ? ' ' + rep.osVersion : ''} · ${new Date(rep.createdAt).toLocaleString()}`;
+          meta.appendChild(idBadge);
+          meta.appendChild(info);
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.textContent = 'Delete';
+          delBtn.onclick = async () => {
+            try {
+              await api(`/api/admin/reports?id=${encodeURIComponent(rep.reportId)}`, { method: 'DELETE' });
+              await loadDashboard();
+            } catch (e) {
+              showAlert(e.message, 'error');
+            }
+          };
+
+          top.appendChild(meta);
+          top.appendChild(delBtn);
+          box.appendChild(top);
+
+          if (rep.summary) {
+            const note = document.createElement('div');
+            note.style.marginTop = '8px';
+            note.style.fontSize = '13px';
+            note.textContent = rep.summary;
+            box.appendChild(note);
+          }
+
+          if (Array.isArray(rep.logs) && rep.logs.length > 0) {
+            const pre = document.createElement('pre');
+            pre.textContent = rep.logs
+              .map((l) => `[${l.level}] [${l.source}] ${l.message}`)
+              .join('\n');
+            box.appendChild(pre);
+          }
+          container.appendChild(box);
+        }
+      }
+
+      async function loadDashboard() {
+        const [polSnap, repSnap] = await Promise.all([
+          api('/api/admin/policy'),
+          api('/api/admin/reports'),
+        ]);
+        renderPolicy(polSnap);
+        renderReports(repSnap.reports || []);
+      }
+
+      async function savePolicy(overrides = {}) {
+        const blockedVersions = $('blockedInput')
+          .value.split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const payload = {
+          paused: overrides.paused !== undefined ? overrides.paused : $('rolloutBadge').textContent.includes('PAUSED'),
+          blockedVersions,
+          pinnedTag: $('pinnedInput').value.trim() || null,
+          reason: $('reasonInput').value.trim() || null,
+        };
+        const snap = await api('/api/admin/policy', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        renderPolicy(snap);
+        showAlert(snap.policy.paused ? 'All version downloads stopped (HTTP 204 active).' : 'Rollout policy updated.');
+      }
+
+      $('loginForm').onsubmit = async (e) => {
+        e.preventDefault();
+        showAlert('');
+        try {
+          await api('/api/admin/login', {
+            method: 'POST',
+            body: JSON.stringify({ secret: $('secretInput').value }),
+          });
+          $('secretInput').value = '';
+          await boot();
+        } catch (err) {
+          showAlert(err.message, 'error');
+        }
+      };
+
+      logoutBtn.onclick = async () => {
+        await api('/api/admin/login', { method: 'DELETE' });
+        await boot();
+      };
+
+      $('killBtn').onclick = () => savePolicy({ paused: true }).catch((e) => showAlert(e.message, 'error'));
+      $('resumeBtn').onclick = () => savePolicy({ paused: false }).catch((e) => showAlert(e.message, 'error'));
+      $('savePolicyBtn').onclick = () => savePolicy().catch((e) => showAlert(e.message, 'error'));
+      $('refreshAllBtn').onclick = () => loadDashboard().catch((e) => showAlert(e.message, 'error'));
+
+      async function boot() {
+        try {
+          const auth = await api('/api/admin/login');
+          $('storageBadge').textContent = auth.persistentStorage ? 'KV Persistent' : 'Memory Fallback';
+          $('storageBadge').className = auth.persistentStorage ? 'pill live' : 'pill paused';
+          $('storageWarn').classList.toggle('hidden', auth.persistentStorage);
+
+          if (!auth.adminConfigured) {
+            showAlert('Set ADMIN_SECRET in your Vercel project Environment Variables first.', 'error');
+          }
+
+          if (auth.authenticated) {
+            loginCard.classList.add('hidden');
+            dashboard.classList.remove('hidden');
+            dashboard.style.display = 'grid';
+            logoutBtn.classList.remove('hidden');
+            await loadDashboard();
+          } else {
+            loginCard.classList.remove('hidden');
+            dashboard.classList.add('hidden');
+            dashboard.style.display = 'none';
+            logoutBtn.classList.add('hidden');
+          }
+        } catch (err) {
+          showAlert(err.message, 'error');
+        }
+      }
+
+      boot();
+    </script>
+  </body>
+</html>
