@@ -5,6 +5,7 @@ pub mod pipeline;
 pub mod platform;
 pub mod skills;
 pub mod stt;
+pub mod updater;
 pub mod window_coordinator;
 
 use ai::providers::verify_provider_api_key;
@@ -31,6 +32,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing::{error, info, warn};
 use tracing_subscriber::prelude::*;
+use updater::{AppUpdateState, UpdaterRuntime};
 use window_coordinator::{HudVisibilitySnapshot, WindowCoordinator, stealth_hw_changed};
 
 #[cfg(target_os = "windows")]
@@ -46,6 +48,7 @@ pub struct AppState {
     pub download_control: DownloadControl,
     pub active_download: AtomicBool,
     pub panic_generation: AtomicU64,
+    pub updater: UpdaterRuntime,
     #[cfg(target_os = "windows")]
     pub typer: WindowsKeyTyper,
 }
@@ -416,7 +419,11 @@ fn toggle_settings_window(
     app: AppHandle,
     state: State<AppState>,
     open: Option<bool>,
+    tab: Option<String>,
 ) -> Result<(), String> {
+    if let Some(target_tab) = tab.filter(|t| !t.trim().is_empty()) {
+        let _ = app.emit_to("settings", "hud:settings-tab", target_tab);
+    }
     toggle_settings_surface(&app, &state, open)
 }
 
@@ -1471,6 +1478,38 @@ fn quit_app(app: AppHandle, state: State<AppState>) {
     app.exit(0);
 }
 
+#[tauri::command]
+fn get_update_state(state: State<AppState>) -> AppUpdateState {
+    state.updater.snapshot()
+}
+
+#[tauri::command]
+async fn check_for_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppUpdateState, String> {
+    Ok(state.updater.check_for_update(&app, false).await)
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppUpdateState, String> {
+    let pipeline = Arc::clone(&state.pipeline);
+    state
+        .updater
+        .install_update(&app, move || {
+            let _ = pipeline.stop_listening();
+        })
+        .await
+}
+
+#[tauri::command]
+fn cancel_app_update(app: AppHandle, state: State<AppState>) -> AppUpdateState {
+    state.updater.cancel_download(&app)
+}
+
 fn register_global_shortcuts(app: &AppHandle) {
     let gs = app.global_shortcut();
     let specs: &[(&str, &str)] = &[
@@ -1585,6 +1624,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let loaded = load_settings(app.handle());
             let profile = load_profile(app.handle());
@@ -1613,6 +1653,7 @@ pub fn run() {
                 download_control: DownloadControl::default(),
                 active_download: AtomicBool::new(false),
                 panic_generation: AtomicU64::new(0),
+                updater: UpdaterRuntime::new(env!("CARGO_PKG_VERSION")),
                 #[cfg(target_os = "windows")]
                 typer: WindowsKeyTyper::default(),
             });
@@ -1624,6 +1665,9 @@ pub fn run() {
                 let current = st.settings.lock().map(|s| s.clone()).unwrap_or_default();
                 st.coordinator
                     .ensure_startup_surfaces(&startup_handle, &current);
+
+                tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+                let _ = st.updater.check_for_update(&startup_handle, true).await;
             });
             info!("@OpenCluely V2 HUD & Native Core active");
             Ok(())
@@ -1695,7 +1739,11 @@ pub fn run() {
             pause_auto_type,
             resume_auto_type,
             cancel_auto_type,
-            quit_app
+            quit_app,
+            get_update_state,
+            check_for_update,
+            install_app_update,
+            cancel_app_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenCluely");
