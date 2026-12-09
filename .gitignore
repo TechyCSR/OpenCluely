@@ -1,0 +1,10 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/schemas/
+.env
+.env.*
+dist/
+.vercel/
+.wrangler/
+.DS_Store
+Thumbs.db
