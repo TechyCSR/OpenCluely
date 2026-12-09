@@ -1016,4 +1016,213 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     unmount(activeTapDeck);
     target.remove();
   });
+
+  it('surfaces update indicator in CommandPill, Settings header, and About section', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onOpenUpdateSettings = vi.fn();
+    const pill = mount(CommandPill, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        listening: false,
+        answerOpen: false,
+        updateState: {
+          currentVersion: '2.0.3',
+          status: 'available',
+          availableVersion: '2.0.4',
+          releaseNotes: 'Auto-updater improvements',
+          downloadedBytes: 0,
+          totalBytes: null,
+          percent: 0,
+          canCancel: false,
+        },
+        onSnap: vi.fn(),
+        onSnip: vi.fn(),
+        onToggleMic: vi.fn(),
+        onCycleAudioMode: vi.fn(),
+        onSelectSkill: vi.fn(),
+        onSelectLanguage: vi.fn(),
+        onToggleAnswer: vi.fn(),
+        onToggleClickThrough: vi.fn(),
+        onOpenSettings: vi.fn(),
+        onOpenUpdateSettings,
+        onHideAll: vi.fn(),
+        onPopoverStateChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const pillUpdateBtn = target.querySelector(
+      'button[title*="New version v2.0.4 available"]'
+    ) as HTMLButtonElement | null;
+    expect(pillUpdateBtn).not.toBeNull();
+    pillUpdateBtn!.click();
+    expect(onOpenUpdateSettings).toHaveBeenCalledTimes(1);
+
+    unmount(pill);
+    target.innerHTML = '';
+
+    const onCheckForUpdate = vi.fn();
+    const onInstallUpdate = vi.fn();
+    const onCancelUpdate = vi.fn();
+    const settingsInstance = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        updateState: {
+          currentVersion: '2.0.3',
+          status: 'available',
+          availableVersion: '2.0.4',
+          releaseNotes: 'Auto-updater improvements',
+          downloadedBytes: 0,
+          totalBytes: null,
+          percent: 0,
+          canCancel: false,
+        },
+        requestedTab: { tab: 'about', tick: 1 },
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onCheckForUpdate,
+        onInstallUpdate,
+        onCancelUpdate,
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const headerInstall = target.querySelector(
+      'button[title*="New version available"]'
+    ) as HTMLButtonElement | null;
+    expect(headerInstall).not.toBeNull();
+    expect(headerInstall!.textContent).toContain('Install v2.0.4');
+    headerInstall!.click();
+    expect(onInstallUpdate).toHaveBeenCalledTimes(1);
+
+    expect(target.textContent).toContain('App Updates');
+    expect(target.textContent).toContain('Auto-updater improvements');
+    const checkBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Check for Updates')
+    ) as HTMLButtonElement | undefined;
+    expect(checkBtn).toBeDefined();
+    checkBtn!.click();
+    expect(onCheckForUpdate).toHaveBeenCalledTimes(1);
+
+    unmount(settingsInstance);
+    target.innerHTML = '';
+
+    const downloadingSettings = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        updateState: {
+          currentVersion: '2.0.3',
+          status: 'downloading',
+          availableVersion: '2.0.4',
+          downloadedBytes: 5 * 1024 * 1024,
+          totalBytes: 10 * 1024 * 1024,
+          percent: 50,
+          canCancel: true,
+        },
+        requestedTab: { tab: 'about', tick: 2 },
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onCheckForUpdate,
+        onInstallUpdate,
+        onCancelUpdate,
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    expect(target.textContent).toContain('Updating 50%');
+    const cancelBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Cancel Download')
+    ) as HTMLButtonElement | undefined;
+    expect(cancelBtn).toBeDefined();
+    cancelBtn!.click();
+    expect(onCancelUpdate).toHaveBeenCalledTimes(1);
+
+    unmount(downloadingSettings);
+    target.innerHTML = '';
+
+    const idleSettings = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        updateState: {
+          currentVersion: '2.0.3',
+          status: 'idle',
+          downloadedBytes: 0,
+          totalBytes: null,
+          percent: 0,
+          canCancel: false,
+        },
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onCheckForUpdate,
+        onInstallUpdate,
+        onCancelUpdate,
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const headerCheckBtn = target.querySelector(
+      'button[title="Check for the latest OpenCluely version"]'
+    ) as HTMLButtonElement | null;
+    expect(headerCheckBtn).not.toBeNull();
+    expect(headerCheckBtn!.textContent).toContain('Check Updates');
+    headerCheckBtn!.click();
+    expect(onCheckForUpdate).toHaveBeenCalledTimes(2);
+
+    unmount(idleSettings);
+    target.remove();
+  });
 });

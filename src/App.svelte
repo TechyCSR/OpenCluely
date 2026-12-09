@@ -8,6 +8,7 @@
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
   import type {
     AppSettings,
+    AppUpdateState,
     AudioSourceMode,
     CandidateProfile,
     CaptureRect,
@@ -91,6 +92,8 @@
     typedChars: 0,
     totalChars: 0,
   });
+  let updateState = $state<AppUpdateState | null>(null);
+  let requestedSettingsTab = $state<{ tab: 'about'; tick: number } | null>(null);
   let dropFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let bootLoaded = $state(false);
   let voiceRuntimeError = $state<string | null>(null);
@@ -377,6 +380,14 @@
       hud.onOnboardingReset(() => {
         onboardingResetTick += 1;
       }),
+      hud.onUpdateState((nextUpdate) => {
+        updateState = nextUpdate;
+      }),
+      hud.onSettingsTab((tab) => {
+        if (tab === 'about') {
+          requestedSettingsTab = { tab: 'about', tick: (requestedSettingsTab?.tick ?? 0) + 1 };
+        }
+      }),
       hud.onAnswerInit((init) => {
         const next = upsertAnswerInit(chatSessions, activeChatId, init);
         chatSessions = next.sessions;
@@ -475,6 +486,11 @@
             githubStats = stats;
           }).catch(() => {});
         }
+        if (surface === 'pill' || surface === 'settings') {
+          void hud.getUpdateState().then((st) => {
+            updateState = st;
+          }).catch(() => {});
+        }
       } catch {
         // Pure browser preview fallback
       }
@@ -567,6 +583,7 @@
     {fileDragActive}
     {dropFeedback}
     {collapsePopoversTick}
+    {updateState}
     onSnap={() => void handleSnapAction()}
     onSnip={() => void handleSnipAction()}
     onToggleMic={() => void toggleMicListening()}
@@ -580,6 +597,7 @@
     }}
     onToggleClickThrough={() => void hud.toggleClickThrough()}
     onOpenSettings={() => void hud.toggleSettings()}
+    onOpenUpdateSettings={() => void hud.toggleSettings(true, 'about')}
     onHideAll={() => void hud.toggleVisibility()}
     onPopoverStateChange={(open) => void hud.setPillPopover(open)}
     onDismissFeedback={dismissFeedback}
@@ -645,9 +663,14 @@
     {downloadProgress}
     {profile}
     {githubStats}
+    {updateState}
+    requestedTab={requestedSettingsTab}
     logs={appLogs}
     {fileDragActive}
     {dropFeedback}
+    onCheckForUpdate={() => void hud.checkForUpdate().then((st) => (updateState = st)).catch(() => {})}
+    onInstallUpdate={() => void hud.installAppUpdate().then((st) => (updateState = st)).catch(() => {})}
+    onCancelUpdate={() => void hud.cancelAppUpdate().then((st) => (updateState = st)).catch(() => {})}
     onSave={saveSettings}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}

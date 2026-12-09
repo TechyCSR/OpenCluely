@@ -4,6 +4,7 @@ import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview';
 import type {
   AnswerInitPayload,
   AppSettings,
+  AppUpdateState,
   CandidateProfile,
   CaptureRect,
   ChatSession,
@@ -115,8 +116,11 @@ export function createHudClient() {
     async closeSnipper(): Promise<void> {
       return invoke('close_snipper');
     },
-    async toggleSettings(open?: boolean): Promise<void> {
-      return invoke('toggle_settings_window', { open: open ?? null });
+    async toggleSettings(open?: boolean, tab?: string): Promise<void> {
+      return invoke('toggle_settings_window', {
+        open: open ?? null,
+        tab: tab ?? null,
+      });
     },
     async isSettingsShortcutRegistered(): Promise<boolean> {
       return invoke<boolean>('is_settings_shortcut_registered');
@@ -251,6 +255,24 @@ export function createHudClient() {
     },
     async quitApp(): Promise<void> {
       return invoke('quit_app');
+    },
+    async getUpdateState(): Promise<AppUpdateState> {
+      return invoke<AppUpdateState>('get_update_state');
+    },
+    async checkForUpdate(): Promise<AppUpdateState> {
+      return invoke<AppUpdateState>('check_for_update');
+    },
+    async installAppUpdate(): Promise<AppUpdateState> {
+      return invoke<AppUpdateState>('install_app_update');
+    },
+    async cancelAppUpdate(): Promise<AppUpdateState> {
+      return invoke<AppUpdateState>('cancel_app_update');
+    },
+    onUpdateState(cb: (state: AppUpdateState) => void) {
+      return listen<AppUpdateState>('hud:update-state', (e) => cb(e.payload));
+    },
+    onSettingsTab(cb: (tab: string) => void) {
+      return listen<string>('hud:settings-tab', (e) => cb(e.payload));
     },
     onSettingsUpdated(cb: (settings: AppSettings) => void) {
       return listen<AppSettings>('hud:settings-updated', (e) => cb(e.payload));

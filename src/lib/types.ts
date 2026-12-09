@@ -176,6 +176,28 @@ export interface TyperStatusPayload {
   remainingSecs?: number | null;
 }
 
+export type AppUpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up_to_date'
+  | 'downloading'
+  | 'installing'
+  | 'error';
+
+export interface AppUpdateState {
+  currentVersion: string;
+  status: AppUpdateStatus;
+  availableVersion?: string | null;
+  releaseNotes?: string | null;
+  pubDate?: string | null;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent: number;
+  error?: string | null;
+  canCancel: boolean;
+}
+
 export interface AppSettings {
   codingLanguage: string;
   activeSkill: string;

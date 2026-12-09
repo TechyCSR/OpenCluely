@@ -6,6 +6,7 @@
     Crop,
     EyeOff,
     GripVertical,
+    Info,
     MessageSquare,
     Mic,
     MicOff,
@@ -18,7 +19,7 @@
   import { BUILTIN_SKILLS, CODING_LANGUAGES, findSkill } from '../lib/catalog';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { errorNeedsSettingsAction } from '../lib/readiness';
-  import type { AppSettings, AudioSourceMode, StealthStatus } from '../lib/types';
+  import type { AppSettings, AppUpdateState, AudioSourceMode, StealthStatus } from '../lib/types';
 
   interface Props {
     settings: AppSettings;
@@ -30,6 +31,7 @@
     fileDragActive?: boolean;
     dropFeedback?: string | null;
     collapsePopoversTick?: number;
+    updateState?: AppUpdateState | null;
     onSnap: () => void;
     onSnip: () => void;
     onToggleMic: () => void;
@@ -39,6 +41,7 @@
     onToggleAnswer: () => void;
     onToggleClickThrough: () => void;
     onOpenSettings: () => void;
+    onOpenUpdateSettings?: () => void;
     onHideAll: () => void;
     onPopoverStateChange: (open: boolean) => void;
     onDismissFeedback?: () => void;
@@ -54,6 +57,7 @@
     fileDragActive = false,
     dropFeedback = null,
     collapsePopoversTick = 0,
+    updateState = null,
     onSnap,
     onSnip,
     onToggleMic,
@@ -63,6 +67,7 @@
     onToggleAnswer,
     onToggleClickThrough,
     onOpenSettings,
+    onOpenUpdateSettings = onOpenSettings,
     onHideAll,
     onPopoverStateChange,
     onDismissFeedback = () => {},
@@ -76,6 +81,18 @@
   const effectiveCollapseSignal = $derived(collapsePopoversTick + manualCollapseCount);
 
   const activeSkillMeta = $derived(findSkill(settings.activeSkill));
+  const hasUpdateNotice = $derived(
+    updateState?.status === 'available' ||
+      updateState?.status === 'downloading' ||
+      updateState?.status === 'installing'
+  );
+  const updateTooltip = $derived(
+    updateState?.status === 'downloading'
+      ? `Downloading update v${updateState.availableVersion ?? ''} (${updateState.percent}%) — click to open Settings`
+      : updateState?.status === 'installing'
+        ? `Installing update v${updateState.availableVersion ?? ''}...`
+        : `New version v${updateState?.availableVersion ?? ''} available — check Settings`
+  );
   const surfaceStyle = $derived(
     settings.stealth.opaqueMode
       ? ''
@@ -298,6 +315,21 @@
       >
         <MessageSquare class="w-3.5 h-3.5" />
       </button>
+
+      {#if hasUpdateNotice}
+        <button
+          type="button"
+          onclick={() => {
+            collapseAllMenus();
+            onOpenUpdateSettings();
+          }}
+          class="relative rounded-lg p-1.5 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-400/30 transition-colors cursor-pointer"
+          title={updateTooltip}
+        >
+          <Info class="w-3.5 h-3.5" />
+          <span class="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-400 led-pulse"></span>
+        </button>
+      {/if}
 
       <button
         type="button"

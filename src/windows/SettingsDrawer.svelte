@@ -31,6 +31,7 @@
   } from '../lib/catalog';
   import type {
     AppSettings,
+    AppUpdateState,
     CandidateProfile,
     GitHubRepoStats,
     LlmProviderId,
@@ -49,6 +50,8 @@
     downloadProgress: ModelDownloadProgress | null;
     profile: CandidateProfile;
     githubStats?: GitHubRepoStats | null;
+    updateState?: AppUpdateState | null;
+    requestedTab?: { tab: 'about'; tick: number } | null;
     logs?: LogEntry[];
     fileDragActive?: boolean;
     dropFeedback?: string | null;
@@ -59,6 +62,9 @@
     onPauseDownload?: () => void;
     onResumeDownload?: () => void;
     onCancelDownload?: () => void;
+    onCheckForUpdate?: () => void;
+    onInstallUpdate?: () => void;
+    onCancelUpdate?: () => void;
     onRefreshLogs?: () => void;
     onClearLogs?: () => void;
     onCopyText?: (text: string) => void;
@@ -78,6 +84,8 @@
     downloadProgress,
     profile,
     githubStats = null,
+    updateState = null,
+    requestedTab = null,
     logs = [],
     fileDragActive = false,
     dropFeedback = null,
@@ -88,6 +96,9 @@
     onPauseDownload,
     onResumeDownload,
     onCancelDownload,
+    onCheckForUpdate,
+    onInstallUpdate,
+    onCancelUpdate,
     onRefreshLogs,
     onClearLogs,
     onCopyText,
@@ -123,6 +134,14 @@
   let verifyingProvider = $state<string | null>(null);
   let lastSettingsJson = '';
   let lastProfileJson = '';
+  let lastTabTick = 0;
+
+  $effect(() => {
+    if (requestedTab && requestedTab.tick !== lastTabTick) {
+      lastTabTick = requestedTab.tick;
+      activeTab = requestedTab.tab;
+    }
+  });
 
   function normalizeRoutes(routes: AppSettings['routes']): AppSettings['routes'] {
     const out = clonePlain(routes);
@@ -242,6 +261,58 @@
       </div>
 
       <div class="flex items-center gap-1.5">
+        {#if updateState?.status === 'available' && onInstallUpdate}
+          <button
+            type="button"
+            onclick={() => onInstallUpdate?.()}
+            class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 px-2 py-1 text-[10px] font-medium text-emerald-100 transition-colors cursor-pointer"
+            title="New version available — click to download, install, and restart"
+          >
+            <Download class="w-3 h-3 text-emerald-300" />
+            <span>Install v{updateState.availableVersion}</span>
+          </button>
+        {:else if updateState?.status === 'downloading'}
+          <div class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 px-2 py-1 text-[10px] font-mono text-emerald-200">
+            <span>Updating {updateState.percent}%</span>
+            {#if updateState.canCancel && onCancelUpdate}
+              <button
+                type="button"
+                onclick={() => onCancelUpdate?.()}
+                class="rounded p-0.5 hover:bg-white/15 text-slate-300 hover:text-white cursor-pointer"
+                title="Cancel update download"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            {/if}
+          </div>
+        {:else if updateState?.status === 'installing'}
+          <span class="inline-flex items-center rounded-lg bg-emerald-500/15 border border-emerald-400/30 px-2 py-1 text-[10px] font-mono text-emerald-200 shrink-0">
+            Installing...
+          </span>
+        {:else if onCheckForUpdate}
+          <button
+            type="button"
+            disabled={updateState?.status === 'checking'}
+            onclick={() => onCheckForUpdate?.()}
+            class="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 px-2 py-1 text-[10px] font-medium text-slate-200 transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
+            title={updateState?.status === 'error'
+              ? (updateState.error ?? 'Update check failed — click to retry')
+              : updateState?.status === 'up_to_date'
+                ? `On latest version (v${updateState.currentVersion}) — click to check again`
+                : 'Check for the latest OpenCluely version'}
+          >
+            <RefreshCw class="w-3 h-3 {updateState?.status === 'checking' ? 'animate-spin' : ''}" />
+            <span>
+              {#if updateState?.status === 'checking'}
+                Checking...
+              {:else if updateState?.status === 'up_to_date'}
+                Up to date
+              {:else}
+                Check Updates
+              {/if}
+            </span>
+          </button>
+        {/if}
         {#if onResetDefaults}
           <button
             type="button"
@@ -274,6 +345,17 @@
     {#if resetBanner}
       <div class="px-4 py-1.5 bg-emerald-500/15 border-b border-emerald-400/30 text-[11px] text-emerald-200 flex items-center justify-between shrink-0">
         <span>{resetBanner}</span>
+      </div>
+    {:else if updateState?.status === 'error' && updateState.error && activeTab !== 'about'}
+      <div class="px-4 py-1.5 bg-amber-500/10 border-b border-amber-400/25 text-[11px] text-amber-200 flex items-center justify-between gap-2 shrink-0">
+        <span class="truncate" title={updateState.error}>{updateState.error}</span>
+        <button
+          type="button"
+          onclick={() => (activeTab = 'about')}
+          class="shrink-0 rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[10px] font-medium text-white cursor-pointer"
+        >
+          About
+        </button>
       </div>
     {/if}
 
@@ -1315,6 +1397,9 @@
                   <div class="flex items-center gap-2">
                     <h2 class="text-sm font-semibold text-white">@OpenCluely V2</h2>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
+                      v{updateState?.currentVersion ?? '2.0.3'}
+                    </span>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
                       Windows x64
                     </span>
                   </div>
@@ -1351,6 +1436,80 @@
                 <span class="font-medium text-white">Offline Voice & Screen:</span> Local Whisper audio + fast Windows OCR + Code Sidebar & Play/Pause typing.
               </div>
             </div>
+          </div>
+
+          <!-- Software Updates -->
+          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div class="text-xs font-semibold text-white">App Updates</div>
+                <div class="text-[11px] text-slate-400">
+                  {#if updateState?.status === 'available'}
+                    New version <span class="font-mono text-emerald-300">v{updateState.availableVersion}</span> is ready to install.
+                  {:else if updateState?.status === 'downloading'}
+                    Downloading <span class="font-mono text-emerald-300">v{updateState.availableVersion}</span> ({updateState.percent}% · {(updateState.downloadedBytes / (1024 * 1024)).toFixed(1)}{updateState.totalBytes ? ` / ${(updateState.totalBytes / (1024 * 1024)).toFixed(1)}` : ''} MB)
+                  {:else if updateState?.status === 'installing'}
+                    Installing <span class="font-mono text-emerald-300">v{updateState.availableVersion}</span> and restarting...
+                  {:else if updateState?.status === 'up_to_date'}
+                    You are on the latest version (<span class="font-mono text-slate-200">v{updateState.currentVersion}</span>).
+                  {:else if updateState?.status === 'checking'}
+                    Checking GitHub Releases for a newer version...
+                  {:else if updateState?.status === 'error'}
+                    <span class="text-rose-300">{updateState.error}</span>
+                  {:else}
+                    Installed version <span class="font-mono text-slate-200">v{updateState?.currentVersion ?? '2.0.3'}</span>.
+                  {/if}
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                {#if updateState?.status === 'available' && onInstallUpdate}
+                  <button
+                    type="button"
+                    onclick={() => onInstallUpdate?.()}
+                    class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 px-3 py-1.5 text-[11px] font-medium text-emerald-100 cursor-pointer"
+                  >
+                    <Download class="w-3.5 h-3.5 text-emerald-300" />
+                    Install v{updateState.availableVersion} & Restart
+                  </button>
+                {:else if updateState?.status === 'downloading' && updateState.canCancel && onCancelUpdate}
+                  <button
+                    type="button"
+                    onclick={() => onCancelUpdate?.()}
+                    class="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 px-3 py-1.5 text-[11px] font-medium text-rose-200 cursor-pointer"
+                  >
+                    <X class="w-3.5 h-3.5" />
+                    Cancel Download
+                  </button>
+                {/if}
+                {#if onCheckForUpdate}
+                  <button
+                    type="button"
+                    disabled={updateState?.status === 'checking' || updateState?.status === 'downloading' || updateState?.status === 'installing'}
+                    onclick={() => onCheckForUpdate?.()}
+                    class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 px-3 py-1.5 text-[11px] font-medium text-slate-100 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw class="w-3.5 h-3.5 {updateState?.status === 'checking' ? 'animate-spin' : ''}" />
+                    {updateState?.status === 'checking' ? 'Checking...' : 'Check for Updates'}
+                  </button>
+                {/if}
+              </div>
+            </div>
+
+            {#if updateState?.status === 'downloading'}
+              <div class="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  class="h-full bg-emerald-400 transition-all duration-150"
+                  style="width: {updateState.percent}%"
+                ></div>
+              </div>
+            {/if}
+
+            {#if updateState?.status === 'available' && updateState.releaseNotes}
+              <div class="rounded-lg border border-white/10 bg-black/30 p-2.5 text-[11px] text-slate-300 whitespace-pre-wrap max-h-28 overflow-y-auto">
+                {updateState.releaseNotes}
+              </div>
+            {/if}
           </div>
 
           <!-- Author Card (@TechyCSR) -->
