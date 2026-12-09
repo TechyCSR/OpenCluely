@@ -31,6 +31,7 @@ reqwest = { version = "0.13", features = ["json", "stream", "multipart"] }
 eventsource-stream = "0.2"
 futures-util = "0.3"
 whisper-rs = "0.16"
+tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.27"

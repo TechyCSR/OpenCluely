@@ -123,6 +123,9 @@ jobs:
       # ---------- Build ----------
       - name: Build Tauri NSIS installer
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --bundles nsis
 
       # ---------- Gather artifacts ----------
@@ -137,6 +140,11 @@ jobs:
           $staging = "release-artifacts"
           New-Item -ItemType Directory -Force $staging | Out-Null
           Copy-Item $exe.FullName "$staging/"
+
+          $sigPath = "$($exe.FullName).sig"
+          if (Test-Path $sigPath) {
+            Copy-Item $sigPath "$staging/"
+          }
 
           # SHA-256 checksums
           $hashFile = "$staging/SHA256SUMS.txt"
@@ -184,6 +192,23 @@ jobs:
 
           [System.IO.File]::WriteAllText("$PWD/RELEASE_NOTES.md", ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
 
+          $sigFile = "$env:STAGING/$env:EXE_NAME.sig"
+          if (Test-Path $sigFile) {
+            $sig = (Get-Content $sigFile -Raw).Trim()
+            $manifest = @{
+              version   = $env:VERSION
+              notes     = ($lines -join "`n")
+              pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = @{
+                "windows-x86_64" = @{
+                  signature = $sig
+                  url       = "https://github.com/TechyCSR/OpenCluely/releases/download/$env:GITHUB_REF_NAME/$env:EXE_NAME"
+                }
+              }
+            } | ConvertTo-Json -Depth 4
+            [System.IO.File]::WriteAllText("$PWD/$env:STAGING/latest.json", $manifest, [System.Text.UTF8Encoding]::new($false))
+          }
+
       # ---------- Upload build artifact (always) ----------
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -203,7 +228,6 @@ jobs:
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            ${{ env.STAGING }}/${{ env.EXE_NAME }}
-            ${{ env.STAGING }}/SHA256SUMS.txt
+            ${{ env.STAGING }}/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

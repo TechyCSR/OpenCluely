@@ -99,6 +99,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "publisher": "TechyCSR",
     "copyright": "MIT License - TechyCSR",
     "icon": [
@@ -115,6 +116,15 @@
         "installMode": "currentUser",
         "installerHooks": "windows/hooks.nsh"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENCNkRGQjgxRDNGQ0M3QTQKUldTa3gvelRnZnR0eXhyQ0hmYlpvMUVYYmZiS3J2ZXB5Tjk5WHEvYVhtZFcxTWNvczN4STBycy8K",
+      "endpoints": [
+        "https://server.opencluely.techycsr.dev/api/updater/{{target}}/{{arch}}/{{current_version}}",
+        "https://github.com/TechyCSR/OpenCluely/releases/latest/download/latest.json"
+      ]
     }
   }
 }

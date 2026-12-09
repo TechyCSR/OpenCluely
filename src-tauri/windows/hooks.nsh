@@ -1,6 +1,6 @@
 ; @OpenCluely V2 NSIS installer hooks
 ; 1. Cleanly stops prior instances and removes legacy v1 installs before overwrite.
-; 2. Verifies WebView2 runtime, Windows UI fonts (using system fonts when present), and resets onboarding state.
+; 2. Verifies WebView2 runtime and Windows UI fonts while preserving existing user settings on update.
 
 !macro NSIS_HOOK_PREINSTALL
   ; Stop any running app instances so files can always be overwritten cleanly
@@ -25,7 +25,5 @@
     ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   DetailPrint "WebView2 Runtime version: $0"
 
-  ; Always start fresh from Onboarding -> Overlay on every install/update
-  Delete "$APPDATA\dev.opencluely.app\settings.json"
-  Delete "$APPDATA\opencluely\settings.json"
+  ; Keep existing user settings, keys, and onboarding state across app updates.
 !macroend
