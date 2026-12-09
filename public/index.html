@@ -105,7 +105,8 @@
         white-space: pre-wrap;
         word-break: break-word;
       }
-      .hidden { display: none; }
+      .dash-grid { display: grid; gap: 16px; }
+      .hidden { display: none !important; }
     </style>
   </head>
   <body>
@@ -129,7 +130,11 @@
       </div>
       <div id="alertBox" class="banner hidden"></div>
 
-      <section id="loginCard" class="card">
+      <section id="loadingCard" class="card">
+        <div class="sub">Checking maintainer session...</div>
+      </section>
+
+      <section id="loginCard" class="card hidden">
         <h2>Maintainer Sign-In</h2>
         <form id="loginForm" class="row">
           <div style="flex: 1; min-width: 240px;">
@@ -140,7 +145,7 @@
         </form>
       </section>
 
-      <div id="dashboard" class="hidden" style="display: grid; gap: 16px;">
+      <div id="dashboard" class="dash-grid hidden">
         <section class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
             <div>
@@ -189,6 +194,7 @@
       const $ = (id) => document.getElementById(id);
       const alertBox = $('alertBox');
       const loginCard = $('loginCard');
+      const loadingCard = $('loadingCard');
       const dashboard = $('dashboard');
       const logoutBtn = $('logoutBtn');
 
@@ -366,19 +372,20 @@
             showAlert('Set ADMIN_SECRET in your Vercel project Environment Variables first.', 'error');
           }
 
+          loadingCard.classList.add('hidden');
           if (auth.authenticated) {
             loginCard.classList.add('hidden');
             dashboard.classList.remove('hidden');
-            dashboard.style.display = 'grid';
             logoutBtn.classList.remove('hidden');
             await loadDashboard();
           } else {
             loginCard.classList.remove('hidden');
             dashboard.classList.add('hidden');
-            dashboard.style.display = 'none';
             logoutBtn.classList.add('hidden');
           }
         } catch (err) {
+          loadingCard.classList.add('hidden');
+          loginCard.classList.remove('hidden');
           showAlert(err.message, 'error');
         }
       }
