@@ -1,0 +1,395 @@
+pub use crate::platform::audio_common::{normalize_f32_to_16khz_mono, normalize_pcm_to_16khz_mono};
+use crate::platform::macos::permissions::has_screen_recording_access;
+use crate::platform::traits::{AudioCapture, AudioChunk, AudioSourceKind};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{SampleFormat, StreamConfig};
+use screencapturekit::cm::CMSampleBuffer;
+use screencapturekit::shareable_content::SCShareableContent;
+use screencapturekit::stream::SCStream;
+use screencapturekit::stream::configuration::SCStreamConfiguration;
+use screencapturekit::stream::content_filter::SCContentFilter;
+use screencapturekit::stream::output_trait::SCStreamOutputTrait;
+use screencapturekit::stream::output_type::SCStreamOutputType;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
+use tracing::{info, warn};
+
+const VIRTUAL_LOOPBACK_HINTS: &[&str] = &["blackhole", "loopback", "soundflower", "vb-cable"];
+
+struct RunningWorkers {
+    stop: Arc<AtomicBool>,
+    handles: Vec<JoinHandle<()>>,
+}
+
+/// Dual-channel CoreAudio (`cpal`) mic + ScreenCaptureKit (`SCStream`) system audio capture for macOS.
+pub struct MacosAudioCapture {
+    tx: UnboundedSender<AudioChunk>,
+    err_tx: Option<UnboundedSender<(AudioSourceKind, String)>>,
+    workers: Mutex<Option<RunningWorkers>>,
+}
+
+impl MacosAudioCapture {
+    pub fn new(tx: UnboundedSender<AudioChunk>) -> Self {
+        Self {
+            tx,
+            err_tx: None,
+            workers: Mutex::new(None),
+        }
+    }
+
+    pub fn with_error_channel(
+        tx: UnboundedSender<AudioChunk>,
+        err_tx: UnboundedSender<(AudioSourceKind, String)>,
+    ) -> Self {
+        Self {
+            tx,
+            err_tx: Some(err_tx),
+            workers: Mutex::new(None),
+        }
+    }
+}
+
+fn spawn_cpal_input_worker(
+    device: cpal::Device,
+    source_kind: AudioSourceKind,
+    stop: Arc<AtomicBool>,
+    tx: UnboundedSender<AudioChunk>,
+    err_tx: Option<UnboundedSender<(AudioSourceKind, String)>>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let default_cfg = match device.default_input_config() {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                if let Some(etx) = err_tx {
+                    let _ = etx.send((source_kind, format!("input config error: {err}")));
+                }
+                return;
+            }
+        };
+
+        let sample_rate = default_cfg.sample_rate().0 as usize;
+        let channels = default_cfg.channels() as usize;
+        let sample_format = default_cfg.sample_format();
+        let stream_cfg: StreamConfig = default_cfg.into();
+
+        let err_tx_stream = err_tx.clone();
+        let stop_stream = Arc::clone(&stop);
+        let err_fn = move |err: cpal::StreamError| {
+            warn!(?source_kind, error = %err, "cpal input stream error");
+            if !stop_stream.load(Ordering::Acquire)
+                && let Some(etx) = &err_tx_stream
+            {
+                let _ = etx.send((source_kind, format!("audio stream error: {err}")));
+            }
+        };
+
+        let tx_data = tx.clone();
+        let build_result = match sample_format {
+            SampleFormat::F32 => device.build_input_stream(
+                &stream_cfg,
+                move |data: &[f32], _| {
+                    let normalized = normalize_f32_to_16khz_mono(data, channels, sample_rate);
+                    if !normalized.is_empty() {
+                        let _ = tx_data.send(AudioChunk {
+                            source: source_kind,
+                            sample_rate: 16_000,
+                            samples: normalized,
+                        });
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            SampleFormat::I16 => device.build_input_stream(
+                &stream_cfg,
+                move |data: &[i16], _| {
+                    let floats: Vec<f32> = data.iter().map(|&s| f32::from(s) / 32768.0).collect();
+                    let normalized = normalize_f32_to_16khz_mono(&floats, channels, sample_rate);
+                    if !normalized.is_empty() {
+                        let _ = tx_data.send(AudioChunk {
+                            source: source_kind,
+                            sample_rate: 16_000,
+                            samples: normalized,
+                        });
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            SampleFormat::U16 => device.build_input_stream(
+                &stream_cfg,
+                move |data: &[u16], _| {
+                    let floats: Vec<f32> = data
+                        .iter()
+                        .map(|&s| (f32::from(s) - 32768.0) / 32768.0)
+                        .collect();
+                    let normalized = normalize_f32_to_16khz_mono(&floats, channels, sample_rate);
+                    if !normalized.is_empty() {
+                        let _ = tx_data.send(AudioChunk {
+                            source: source_kind,
+                            sample_rate: 16_000,
+                            samples: normalized,
+                        });
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            other => {
+                if let Some(etx) = err_tx {
+                    let _ =
+                        etx.send((source_kind, format!("unsupported sample format: {other:?}")));
+                }
+                return;
+            }
+        };
+
+        let stream = match build_result {
+            Ok(s) => s,
+            Err(err) => {
+                if let Some(etx) = err_tx {
+                    let _ = etx.send((source_kind, format!("failed opening audio stream: {err}")));
+                }
+                return;
+            }
+        };
+
+        if let Err(err) = stream.play() {
+            if let Some(etx) = err_tx {
+                let _ = etx.send((source_kind, format!("failed starting audio stream: {err}")));
+            }
+            return;
+        }
+
+        info!(
+            ?source_kind,
+            sample_rate, channels, "macOS cpal capture started"
+        );
+        while !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(60));
+        }
+        drop(stream);
+    })
+}
+
+struct ScAudioHandler {
+    tx: UnboundedSender<AudioChunk>,
+}
+
+impl SCStreamOutputTrait for ScAudioHandler {
+    fn did_output_sample_buffer(&self, sample: CMSampleBuffer, of_type: SCStreamOutputType) {
+        if of_type != SCStreamOutputType::Audio {
+            return;
+        }
+        let Ok(buffer_list) = sample.audio_buffer_list() else {
+            return;
+        };
+
+        // ScreenCaptureKit may deliver multiple planar mono Float32 buffers or one interleaved buffer.
+        let mut channel_slices: Vec<&[u8]> = Vec::new();
+        for buf in buffer_list.iter() {
+            let bytes = buf.data();
+            if !bytes.is_empty() {
+                channel_slices.push(bytes);
+            }
+        }
+        if channel_slices.is_empty() {
+            return;
+        }
+
+        let samples = if channel_slices.len() == 1 {
+            normalize_pcm_to_16khz_mono(channel_slices[0], 1, 32, true, 16_000)
+        } else {
+            let ch_count = channel_slices.len();
+            let frame_count = channel_slices
+                .iter()
+                .map(|s| s.len() / 4)
+                .min()
+                .unwrap_or(0);
+            let mut mono = Vec::with_capacity(frame_count);
+            for frame_idx in 0..frame_count {
+                let off = frame_idx * 4;
+                let mut sum = 0.0f32;
+                for slice in &channel_slices {
+                    sum += f32::from_le_bytes([
+                        slice[off],
+                        slice[off + 1],
+                        slice[off + 2],
+                        slice[off + 3],
+                    ]);
+                }
+                mono.push((sum / ch_count as f32).clamp(-1.0, 1.0));
+            }
+            mono
+        };
+
+        if !samples.is_empty() {
+            let _ = self.tx.send(AudioChunk {
+                source: AudioSourceKind::Loopback,
+                sample_rate: 16_000,
+                samples,
+            });
+        }
+    }
+}
+
+fn find_virtual_loopback_device() -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    let devices = host.input_devices().ok()?;
+    for dev in devices {
+        if let Ok(name) = dev.name() {
+            let lower = name.to_ascii_lowercase();
+            if VIRTUAL_LOOPBACK_HINTS
+                .iter()
+                .any(|hint| lower.contains(hint))
+            {
+                return Some(dev);
+            }
+        }
+    }
+    None
+}
+
+fn spawn_system_audio_worker(
+    stop: Arc<AtomicBool>,
+    tx: UnboundedSender<AudioChunk>,
+    err_tx: Option<UnboundedSender<(AudioSourceKind, String)>>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        if !has_screen_recording_access() {
+            if let Some(virtual_dev) = find_virtual_loopback_device() {
+                let handle = spawn_cpal_input_worker(
+                    virtual_dev,
+                    AudioSourceKind::Loopback,
+                    stop,
+                    tx,
+                    err_tx,
+                );
+                let _ = handle.join();
+                return;
+            }
+            if let Some(etx) = err_tx {
+                let _ = etx.send((
+                    AudioSourceKind::Loopback,
+                    "Enable Screen & System Audio Recording permission (or BlackHole) to capture speaker audio on macOS."
+                        .to_string(),
+                ));
+            }
+            return;
+        }
+
+        let content = match SCShareableContent::get() {
+            Ok(c) => c,
+            Err(err) => {
+                if let Some(etx) = err_tx {
+                    let _ = etx.send((
+                        AudioSourceKind::Loopback,
+                        format!("SCShareableContent failed: {err:?}"),
+                    ));
+                }
+                return;
+            }
+        };
+        let displays = content.displays();
+        let Some(display) = displays.first() else {
+            if let Some(etx) = err_tx {
+                let _ = etx.send((
+                    AudioSourceKind::Loopback,
+                    "No macOS displays found for system audio capture".to_string(),
+                ));
+            }
+            return;
+        };
+
+        let filter = SCContentFilter::create()
+            .with_display(display)
+            .with_excluding_windows(&[])
+            .build();
+
+        let mut config = SCStreamConfiguration::new();
+        config.set_captures_audio(true);
+        config.set_excludes_current_process_audio(true);
+        config.set_sample_rate(16_000);
+        config.set_channel_count(1);
+        config.set_width(2);
+        config.set_height(2);
+
+        let mut stream = SCStream::new(&filter, &config);
+        stream.add_output_handler(ScAudioHandler { tx }, SCStreamOutputType::Audio);
+        if let Err(err) = stream.start_capture() {
+            if let Some(etx) = err_tx {
+                let _ = etx.send((
+                    AudioSourceKind::Loopback,
+                    format!("ScreenCaptureKit audio start failed: {err:?}"),
+                ));
+            }
+            return;
+        }
+
+        info!("macOS ScreenCaptureKit loopback audio started");
+        while !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(60));
+        }
+        let _ = stream.stop_capture();
+    })
+}
+
+impl AudioCapture for MacosAudioCapture {
+    fn start(&self, enable_mic: bool, enable_loopback: bool) -> Result<(), String> {
+        let _ = self.stop();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut handles = Vec::new();
+
+        if enable_mic {
+            let host = cpal::default_host();
+            let device = host.default_input_device().ok_or_else(|| {
+                "No macOS microphone input device available — check System Settings > Sound & Privacy."
+                    .to_string()
+            })?;
+            handles.push(spawn_cpal_input_worker(
+                device,
+                AudioSourceKind::Microphone,
+                Arc::clone(&stop),
+                self.tx.clone(),
+                self.err_tx.clone(),
+            ));
+        }
+
+        if enable_loopback {
+            handles.push(spawn_system_audio_worker(
+                Arc::clone(&stop),
+                self.tx.clone(),
+                self.err_tx.clone(),
+            ));
+        }
+
+        if let Ok(mut guard) = self.workers.lock() {
+            *guard = Some(RunningWorkers { stop, handles });
+        }
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        let taken = self
+            .workers
+            .lock()
+            .map_err(|_| "macOS audio worker lock poisoned".to_string())?
+            .take();
+        if let Some(workers) = taken {
+            workers.stop.store(true, Ordering::Release);
+            for handle in workers.handles {
+                let _ = handle.join();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for MacosAudioCapture {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}

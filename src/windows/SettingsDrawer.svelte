@@ -23,10 +23,10 @@
   import DropdownMenu from '../components/DropdownMenu.svelte';
   import { clonePlain } from '../lib/clone';
   import { handleDragRegionMouseDown } from '../lib/drag';
+  import { getGlobalShortcutsForOs, getOsLabels, type MacosPermissionsStatus } from '../lib/platform';
   import {
     BUILTIN_SKILLS,
     CODING_LANGUAGES,
-    GLOBAL_SHORTCUTS,
     PROVIDER_PRESETS,
   } from '../lib/catalog';
   import type {
@@ -43,6 +43,8 @@
   } from '../lib/types';
 
   interface Props {
+    platformOs?: string;
+    macosPermissions?: MacosPermissionsStatus | null;
     settings: AppSettings;
     stealth: StealthStatus;
     apiKeysConfigured: Record<string, boolean>;
@@ -55,6 +57,8 @@
     logs?: LogEntry[];
     fileDragActive?: boolean;
     dropFeedback?: string | null;
+    onRequestMacosPermission?: (kind: 'screen' | 'accessibility' | 'microphone') => void;
+    onRefreshMacosPermissions?: () => void;
     onSave: (next: AppSettings) => void;
     onSaveKey: (provider: string, key: string) => void;
     onVerifyKey?: (provider: LlmProviderId, key?: string, baseUrl?: string) => Promise<string>;
@@ -77,6 +81,8 @@
   }
 
   let {
+    platformOs = 'windows',
+    macosPermissions = null,
     settings,
     stealth,
     apiKeysConfigured,
@@ -89,6 +95,8 @@
     logs = [],
     fileDragActive = false,
     dropFeedback = null,
+    onRequestMacosPermission,
+    onRefreshMacosPermissions,
     onSave,
     onSaveKey,
     onVerifyKey,
@@ -111,6 +119,8 @@
   }: Props = $props();
 
   let activeTab = $state<'models' | 'voice' | 'skills' | 'stealth' | 'logs' | 'about'>('models');
+  const osLabels = $derived(getOsLabels(platformOs));
+  const osShortcuts = $derived(getGlobalShortcutsForOs(platformOs));
   let logFilter = $state<'ALL' | 'ERROR' | 'WARN' | 'INFO'>('ALL');
   let openInfoKey = $state<string | null>(null);
   let resetBanner = $state<string | null>(null);
@@ -186,7 +196,7 @@
     onSaveKey(provider, raw);
     keyInputs[provider] = '';
     keyStatusError = false;
-    keyStatus = `Saved ${label} key in Windows Credential Manager`;
+    keyStatus = `Saved ${label} key in ${osLabels.credStore}`;
     setTimeout(() => {
       keyStatus = null;
     }, 3200);
@@ -402,7 +412,7 @@
         <div class="space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <p class="text-[11px] text-slate-400">
-              Enable ordered fallback providers. Keys save directly into Windows Credential Manager.
+              Enable ordered fallback providers. Keys save directly into {osLabels.credStore}.
             </p>
             {#if keyStatus}
               <span class="text-[10px] font-medium truncate max-w-[320px] {keyStatusError ? 'text-rose-300' : 'text-emerald-300'}">{keyStatus}</span>
@@ -948,7 +958,7 @@
             </div>
             {#if openInfoKey === 'liveWatch'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                How it works: every 2.5s it captures your full desktop, computes a fast sampled pixel hash, and triggers OCR/AI whenever pixels differ from the last frame. Can fire when switching tabs or flickering — manual Snap (Ctrl+Shift+S) or Snip (Ctrl+Shift+A) stays exact.
+                How it works: every 2.5s it captures your full desktop, computes a fast sampled pixel hash, and triggers OCR/AI whenever pixels differ from the last frame. Can fire when switching tabs or flickering — manual Snap ({osLabels.snapKey}) or Snip ({osLabels.snipKey}) stays exact.
               </p>
             {/if}
           </div>
@@ -1073,7 +1083,7 @@
             </div>
             {#if openInfoKey === 'tapType'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                How it works: when enabled and ticked on a snippet in the Code Sidebar, Windows installs a temporary low-level keyboard hook that intercepts printable letters, numbers, and Space (ignoring Ctrl/Alt/Win shortcuts) and types one character of the selected snippet per tap — matching your exact hand pace and pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
+                How it works: when enabled and ticked on a snippet in the Code Sidebar, OpenCluely installs a temporary {osLabels.isMac ? 'CGEventTap keyboard hook' : 'low-level keyboard hook'} that intercepts printable keys (ignoring system modifier chords) and types one character of the selected snippet per tap — matching your exact hand pace and pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
               </p>
             {/if}
           </div>
@@ -1225,7 +1235,7 @@
               </div>
               {#if openInfoKey === 'clickThrough'}
                 <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                  Lets you click buttons behind OpenCluely without moving it. Press Alt+A anytime to turn clicks back on. Settings stays clickable.
+                  Lets you click buttons behind OpenCluely without moving it. Press {osLabels.clickThroughKey} anytime to turn clicks back on. Settings stays clickable.
                 </p>
               {/if}
             </div>
@@ -1266,7 +1276,7 @@
               Global Shortcuts
             </div>
             <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-              {#each GLOBAL_SHORTCUTS as sc (sc.keys)}
+              {#each osShortcuts as sc (sc.keys)}
                 <div class="flex items-center justify-between">
                   <span class="text-slate-300">{sc.action}</span>
                   <kbd class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-emerald-200">{sc.keys}</kbd>
@@ -1284,8 +1294,8 @@
             <ol class="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
               <li><strong class="text-white">Set an AI Key</strong> in <em>AI Models</em> (Gemini <span class="font-mono">AIza...</span>, Groq <span class="font-mono">gsk_...</span>, OpenRouter, or offline Ollama) and click <strong class="text-white">Test</strong>.</li>
               <li><strong class="text-white">Pick Answer Style & Language</strong> directly on the floating toolbar; drag empty spaces on the toolbar to move it anywhere.</li>
-              <li><strong class="text-white">Whole Screen (<kbd class="font-mono">Ctrl+Shift+S</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">Ctrl+Shift+A</kbd>)</strong> — opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
-              <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">Alt+R</kbd> or Mic icon in Chat)</strong> — opens Answer Box with live captions & voice dictation in the same session.</li>
+              <li><strong class="text-white">Whole Screen (<kbd class="font-mono">{osLabels.snapKey}</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">{osLabels.snipKey}</kbd>)</strong> — opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
+              <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">{osLabels.micKey}</kbd> or Mic icon in Chat)</strong> — opens Answer Box with live captions & voice dictation in the same session.</li>
               <li><strong class="text-white">One Connected Session</strong> — screen, snips, voice, dropped files, and follow-ups stay in the selected chat until deleted; switch chats with <strong class="text-white">&lt; &gt;</strong>.</li>
               <li><strong class="text-white">Auto-Type Controls</strong> — click <strong class="text-white">Type</strong> in the Code Sidebar and control it with <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>).</li>
             </ol>
@@ -1397,10 +1407,10 @@
                   <div class="flex items-center gap-2">
                     <h2 class="text-sm font-semibold text-white">@OpenCluely V2</h2>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
-                      v{updateState?.currentVersion ?? '2.0.3'}
+                      v{updateState?.currentVersion ?? '2.0.4'}
                     </span>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
-                      Windows x64
+                      {osLabels.osBadge}
                     </span>
                   </div>
                   <p class="text-[11px] text-slate-300 mt-0.5">
@@ -1433,7 +1443,7 @@
                 <span class="font-medium text-white">Invisible Overlay:</span> Hidden from Zoom, Meet, Teams, Discord & OBS without stealing window focus.
               </div>
               <div class="rounded-lg border border-white/10 bg-black/25 px-3 py-2">
-                <span class="font-medium text-white">Offline Voice & Screen:</span> Local Whisper audio + fast Windows OCR + Code Sidebar & Play/Pause typing.
+                <span class="font-medium text-white">Offline Voice & Screen:</span> Local Whisper audio + fast {osLabels.ocrEngineName} + Code Sidebar & Play/Pause typing.
               </div>
             </div>
           </div>
@@ -1556,16 +1566,60 @@
             </div>
           </div>
 
-          <!-- Windows Compatibility Notes -->
-          <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1.5 text-[11px] text-slate-400">
-            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">Windows Notes</div>
-            <p>
-              <strong class="text-slate-200">Administrator Windows:</strong> Windows blocks standard apps from auto-typing into apps running as Administrator. If blocked, OpenCluely copies your snippet to clipboard automatically so you can press <kbd class="font-mono text-slate-200">Ctrl+V</kbd>.
-            </p>
-            <p>
-              <strong class="text-slate-200">SmartScreen on Direct Downloads:</strong> Unsigned public builds show <em>More info → Run anyway</em> on first install until signed with an Authenticode certificate.
-            </p>
-          </div>
+          {#if osLabels.isMac}
+            <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2 text-[11px] text-slate-400">
+              <div class="flex items-center justify-between">
+                <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">macOS Permissions & Notes</div>
+                {#if onRefreshMacosPermissions}
+                  <button type="button" onclick={() => onRefreshMacosPermissions?.()} class="text-[10px] text-cyan-300 hover:underline cursor-pointer">
+                    Refresh Status
+                  </button>
+                {/if}
+              </div>
+              {#if macosPermissions}
+                <div class="flex flex-wrap gap-2 text-[10px]">
+                  <button
+                    type="button"
+                    onclick={() => onRequestMacosPermission?.('screen')}
+                    class="rounded-lg border border-white/10 bg-black/30 px-2.5 py-1 hover:border-cyan-400/40 cursor-pointer"
+                  >
+                    Screen Recording: <span class={macosPermissions.screenRecording ? 'text-emerald-300' : 'text-amber-300'}>{macosPermissions.screenRecording ? 'Granted' : 'Enable'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => onRequestMacosPermission?.('microphone')}
+                    class="rounded-lg border border-white/10 bg-black/30 px-2.5 py-1 hover:border-cyan-400/40 cursor-pointer"
+                  >
+                    Microphone: <span class={macosPermissions.microphone === 'granted' ? 'text-emerald-300' : 'text-amber-300'}>{macosPermissions.microphone === 'granted' ? 'Granted' : macosPermissions.microphone}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => onRequestMacosPermission?.('accessibility')}
+                    class="rounded-lg border border-white/10 bg-black/30 px-2.5 py-1 hover:border-cyan-400/40 cursor-pointer"
+                  >
+                    Accessibility (Auto-Type): <span class={macosPermissions.accessibility ? 'text-emerald-300' : 'text-amber-300'}>{macosPermissions.accessibility ? 'Granted' : 'Enable'}</span>
+                  </button>
+                </div>
+              {/if}
+              <p>
+                <strong class="text-slate-200">Accessibility Fallback:</strong> If Accessibility is not enabled for Auto-Type, OpenCluely copies your snippet automatically so you can press <kbd class="font-mono text-slate-200">Cmd+V</kbd>.
+              </p>
+              <p>
+                <strong class="text-slate-200">Gatekeeper on Direct Builds:</strong> If an unsigned <code class="font-mono">.dmg</code> build shows a Gatekeeper warning, right-click Open or run <code class="font-mono text-slate-200">xattr -cr /Applications/OpenCluely.app</code>.
+              </p>
+            </div>
+          {:else}
+            <!-- Windows Compatibility Notes -->
+            <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1.5 text-[11px] text-slate-400">
+              <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-300">Windows Notes</div>
+              <p>
+                <strong class="text-slate-200">Administrator Windows:</strong> Windows blocks standard apps from auto-typing into apps running as Administrator. If blocked, OpenCluely copies your snippet to clipboard automatically so you can press <kbd class="font-mono text-slate-200">Ctrl+V</kbd>.
+              </p>
+              <p>
+                <strong class="text-slate-200">SmartScreen on Direct Downloads:</strong> Unsigned public builds show <em>More info → Run anyway</em> on first install until signed with an Authenticode certificate.
+              </p>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>

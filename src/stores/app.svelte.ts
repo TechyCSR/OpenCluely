@@ -21,6 +21,7 @@ import type {
   WhisperModelId,
   WhisperModelSpec,
 } from '../lib/types';
+import type { MacosPermissionsStatus } from '../lib/platform';
 
 export interface AppBootstrapPayload {
   os: string;
@@ -252,6 +253,12 @@ export function createHudClient() {
     },
     async startTapType(text: string): Promise<void> {
       return invoke('start_tap_type', { text });
+    },
+    async checkMacosPermissions(): Promise<MacosPermissionsStatus> {
+      return invoke<MacosPermissionsStatus>('check_macos_permissions');
+    },
+    async requestMacosPermission(kind: 'screen' | 'accessibility' | 'microphone'): Promise<MacosPermissionsStatus> {
+      return invoke<MacosPermissionsStatus>('request_macos_permission', { kind });
     },
     async quitApp(): Promise<void> {
       return invoke('quit_app');

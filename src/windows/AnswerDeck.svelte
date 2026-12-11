@@ -24,12 +24,14 @@
     X,
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
+  import { getOsLabels } from '../lib/platform';
   import { renderAssistantMarkdown } from '../lib/markdown';
   import { errorNeedsSettingsAction } from '../lib/readiness';
   import { stripReasoningTags } from '../lib/sanitizer';
   import type { AnswerEntry, AppSettings, ChatSession, TranscriptLine, TyperStatusPayload } from '../lib/types';
 
   interface Props {
+    platformOs?: string;
     settings: AppSettings;
     sessions?: ChatSession[];
     activeSessionId?: string;
@@ -66,6 +68,7 @@
   }
 
   let {
+    platformOs = 'windows',
     settings,
     sessions = [],
     activeSessionId = '',
@@ -774,8 +777,8 @@
           title={!listening && voiceBlockedReason
             ? voiceBlockedReason
             : listening
-              ? 'Stop voice listening (Alt+R)'
-              : 'Voice input into chat (Alt+R)'}
+              ? `Stop voice listening (${getOsLabels(platformOs).micKey})`
+              : `Voice input into chat (${getOsLabels(platformOs).micKey})`}
         >
           {#if listening}
             <Mic class="w-3.5 h-3.5 text-cyan-300" />

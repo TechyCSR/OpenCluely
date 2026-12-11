@@ -19,15 +19,20 @@
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { clonePlain } from '../lib/clone';
+  import { getOsLabels, type MacosPermissionsStatus } from '../lib/platform';
   import type { AppSettings, GitHubRepoStats, LlmProviderId, StealthStatus } from '../lib/types';
 
   interface Props {
+    platformOs?: string;
+    macosPermissions?: MacosPermissionsStatus | null;
     settings: AppSettings;
     stealth: StealthStatus;
     apiKeysConfigured?: Record<string, boolean>;
     githubStats?: GitHubRepoStats | null;
     resetTick?: number;
     skipLoader?: boolean;
+    onRequestMacosPermission?: (kind: 'screen' | 'accessibility' | 'microphone') => void;
+    onRefreshMacosPermissions?: () => void;
     onSaveKey?: (provider: string, key: string) => void;
     onVerifyKey?: (provider: LlmProviderId, key?: string) => Promise<string>;
     onOpenUrl?: (url: string) => void;
@@ -35,17 +40,22 @@
   }
 
   let {
+    platformOs = 'windows',
+    macosPermissions = null,
     settings,
     stealth,
     apiKeysConfigured = {},
     githubStats = null,
     resetTick = 0,
     skipLoader = false,
+    onRequestMacosPermission,
+    onRefreshMacosPermissions,
     onSaveKey,
     onVerifyKey,
     onOpenUrl,
     onFinish,
   }: Props = $props();
+  const osLabels = $derived(getOsLabels(platformOs));
 
   let showLoader = $state(untrack(() => !skipLoader));
   let loadProgress = $state(0);
@@ -131,7 +141,7 @@
     onSaveKey(activeProvider, trimmed);
     apiKeyDraft = '';
     verifyState = null;
-    keySavedNotice = `Saved ${activeProvider.toUpperCase()} key to Windows Credential Manager`;
+    keySavedNotice = `Saved ${activeProvider.toUpperCase()} key to ${osLabels.credStore}`;
     setTimeout(() => {
       keySavedNotice = null;
     }, 3000);
@@ -389,7 +399,7 @@
                 <div>
                   <h1 class="text-lg font-semibold text-white">Connect Your AI Engine</h1>
                   <p class="text-xs text-slate-400 mt-0.5">
-                    Pick a default provider & paste your key, or switch anytime among 7 providers in Settings (<kbd class="font-mono text-slate-200">Ctrl+,</kbd>).
+                    Pick a default provider & paste your key, or switch anytime among 7 providers in Settings (<kbd class="font-mono text-slate-200">{osLabels.settingsKey}</kbd>).
                   </p>
                 </div>
                 <div class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/30">
@@ -478,13 +488,13 @@
                   </div>
                   <p class="text-[10px] text-slate-400">
                     {#if activeProvider === 'gemini'}
-                      Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">AIza...</span>
+                      Stored locally in {osLabels.credStore} · Starts with <span class="font-mono text-slate-300">AIza...</span>
                     {:else if activeProvider === 'groq'}
-                      Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">gsk_...</span>
+                      Stored locally in {osLabels.credStore} · Starts with <span class="font-mono text-slate-300">gsk_...</span>
                     {:else if activeProvider === 'openrouter'}
-                      Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">sk-or-...</span>
+                      Stored locally in {osLabels.credStore} · Starts with <span class="font-mono text-slate-300">sk-or-...</span>
                     {:else}
-                      Stored locally in Windows Credential Manager · Optional URL & extra options in Settings
+                      Stored locally in {osLabels.credStore} · Optional URL & extra options in Settings
                     {/if}
                   </p>
                   {#if keySavedNotice}
@@ -540,21 +550,67 @@
               <div class="rounded-xl border border-white/10 bg-black/30 p-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[10px]">
                 <div class="flex items-center justify-between">
                   <span class="text-slate-400">Whole Screen</span>
-                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-emerald-200">Ctrl+Shift+S</kbd>
+                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-emerald-200">{osLabels.snapKey}</kbd>
                 </div>
                 <div class="flex items-center justify-between">
                   <span class="text-slate-400">Select Area</span>
-                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-emerald-200">Ctrl+Shift+A</kbd>
+                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-emerald-200">{osLabels.snipKey}</kbd>
                 </div>
                 <div class="flex items-center justify-between">
                   <span class="text-slate-400">Listen Audio</span>
-                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-cyan-200">Alt+R</kbd>
+                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-cyan-200">{osLabels.micKey}</kbd>
                 </div>
                 <div class="flex items-center justify-between">
                   <span class="text-slate-400">Settings</span>
-                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-200">Ctrl+,</kbd>
+                  <kbd class="font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-200">{osLabels.settingsKey}</kbd>
                 </div>
               </div>
+
+              {#if osLabels.isMac && macosPermissions}
+                <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2 text-[10px]">
+                  <div class="flex items-center justify-between">
+                    <span class="font-semibold text-slate-200">macOS Permissions Required for Full Features</span>
+                    {#if onRefreshMacosPermissions}
+                      <button
+                        type="button"
+                        onclick={() => onRefreshMacosPermissions?.()}
+                        class="text-cyan-300 hover:underline cursor-pointer"
+                      >
+                        Refresh
+                      </button>
+                    {/if}
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <div class="rounded-lg border border-white/10 bg-black/30 p-2 flex flex-col gap-1">
+                      <span class="text-slate-300 font-medium">Screen & Audio</span>
+                      <span class="{macosPermissions.screenRecording ? 'text-emerald-300' : 'text-amber-300'}">
+                        {macosPermissions.screenRecording ? 'Granted' : 'Needs Access'}
+                      </span>
+                      {#if !macosPermissions.screenRecording && onRequestMacosPermission}
+                        <button type="button" onclick={() => onRequestMacosPermission?.('screen')} class="text-left text-cyan-300 hover:underline cursor-pointer">Open Settings</button>
+                      {/if}
+                    </div>
+                    <div class="rounded-lg border border-white/10 bg-black/30 p-2 flex flex-col gap-1">
+                      <span class="text-slate-300 font-medium">Microphone</span>
+                      <span class="{macosPermissions.microphone === 'granted' ? 'text-emerald-300' : 'text-amber-300'}">
+                        {macosPermissions.microphone === 'granted' ? 'Granted' : 'Prompt on Use'}
+                      </span>
+                      {#if macosPermissions.microphone !== 'granted' && onRequestMacosPermission}
+                        <button type="button" onclick={() => onRequestMacosPermission?.('microphone')} class="text-left text-cyan-300 hover:underline cursor-pointer">Open Settings</button>
+                      {/if}
+                    </div>
+                    <div class="rounded-lg border border-white/10 bg-black/30 p-2 flex flex-col gap-1">
+                      <span class="text-slate-300 font-medium">Accessibility</span>
+                      <span class="{macosPermissions.accessibility ? 'text-emerald-300' : 'text-slate-400'}">
+                        {macosPermissions.accessibility ? 'Granted' : 'Optional (Auto-Type)'}
+                      </span>
+                      {#if !macosPermissions.accessibility && onRequestMacosPermission}
+                        <button type="button" onclick={() => onRequestMacosPermission?.('accessibility')} class="text-left text-cyan-300 hover:underline cursor-pointer">Open Settings</button>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
+              {/if}
             </div>
           {/if}
         </div>

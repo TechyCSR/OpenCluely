@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/macos-v2]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   frontend:
@@ -50,3 +51,31 @@ jobs:
       - name: Test
         working-directory: src-tauri
         run: cargo test
+
+  rust-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: macos-v2
+      - run: npm ci
+      - name: Check formatting
+        working-directory: src-tauri
+        run: cargo fmt --all --check
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test
+      - name: Verify Tauri macOS bundle (no release)
+        run: npx tauri build --bundles app

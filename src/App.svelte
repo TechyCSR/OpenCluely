@@ -5,6 +5,7 @@
   import { createHudClient, defaultSettings } from './stores/app.svelte';
   import { clonePlain } from './lib/clone';
   import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
+  import type { MacosPermissionsStatus } from './lib/platform';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
   import type {
     AppSettings,
@@ -48,12 +49,14 @@
   const surface = resolveSurface();
   const hud = createHudClient();
 
+  let platformOs = $state<string>('windows');
+  let macosPermissions = $state<MacosPermissionsStatus | null>(null);
   let settings = $state<AppSettings>(clonePlain(defaultSettings));
   let stealth = $state<StealthStatus>({
     captureExcluded: true,
     nonActivating: true,
     layeredStripped: false,
-    summary: 'Initializing Windows stealth...',
+    summary: 'Initializing OS stealth...',
   });
   let apiKeysConfigured = $state<Record<string, boolean>>({});
   let whisperModels = $state<WhisperModelSpec[]>([]);
@@ -467,6 +470,7 @@
       await unlistenPromise.catch(() => []);
       try {
         const boot = await hud.bootstrap();
+        platformOs = boot.os || 'windows';
         settings = boot.settings;
         stealth = boot.stealth;
         answerOpen = boot.visibility.answerOpen;
@@ -474,6 +478,9 @@
         syncChatsFromBackend(boot.chats, boot.activeChatId);
         bootLoaded = true;
         globalSettingsHotkeyRegistered = await hud.isSettingsShortcutRegistered();
+        if (platformOs === 'macos' && (surface === 'settings' || surface === 'onboarding')) {
+          macosPermissions = await hud.checkMacosPermissions().catch(() => null);
+        }
         if (surface === 'pill' || surface === 'answer' || surface === 'settings') {
           whisperModels = await hud.listWhisperModels();
         }
@@ -574,6 +581,7 @@
 
 {#if surface === 'pill'}
   <CommandPill
+    {platformOs}
     {settings}
     {stealth}
     {listening}
@@ -604,6 +612,7 @@
   />
 {:else if surface === 'answer'}
   <AnswerDeck
+    {platformOs}
     {settings}
     sessions={chatSessions}
     activeSessionId={activeChatId}
@@ -656,6 +665,8 @@
   />
 {:else if surface === 'settings'}
   <SettingsDrawer
+    {platformOs}
+    {macosPermissions}
     {settings}
     {stealth}
     {apiKeysConfigured}
@@ -668,6 +679,10 @@
     logs={appLogs}
     {fileDragActive}
     {dropFeedback}
+    onRequestMacosPermission={(kind) =>
+      void hud.requestMacosPermission(kind).then((p) => (macosPermissions = p)).catch(() => {})}
+    onRefreshMacosPermissions={() =>
+      void hud.checkMacosPermissions().then((p) => (macosPermissions = p)).catch(() => {})}
     onCheckForUpdate={() => void hud.checkForUpdate().then((st) => (updateState = st)).catch(() => {})}
     onInstallUpdate={() => void hud.installAppUpdate().then((st) => (updateState = st)).catch(() => {})}
     onCancelUpdate={() => void hud.cancelAppUpdate().then((st) => (updateState = st)).catch(() => {})}
@@ -710,11 +725,17 @@
   />
 {:else}
   <Onboarding
+    {platformOs}
+    {macosPermissions}
     {settings}
     {stealth}
     {apiKeysConfigured}
     {githubStats}
     resetTick={onboardingResetTick}
+    onRequestMacosPermission={(kind) =>
+      void hud.requestMacosPermission(kind).then((p) => (macosPermissions = p)).catch(() => {})}
+    onRefreshMacosPermissions={() =>
+      void hud.checkMacosPermissions().then((p) => (macosPermissions = p)).catch(() => {})}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
     onVerifyKey={(provider, key) => hud.verifyProviderKey(provider, key)}

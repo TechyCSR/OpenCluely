@@ -1,4 +1,5 @@
 use crate::platform::traits::{KeyTyper, TyperOptions};
+pub use crate::platform::typer_common::{TyperStep, build_typer_steps, prepare_typer_text};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread;
@@ -16,41 +17,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
     WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
-
-/// Normalizes CRLF line endings while preserving every line's exact leading indentation.
-pub fn prepare_typer_text(raw: &str, _trim_auto_indent: bool) -> String {
-    raw.replace("\r\n", "\n")
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TyperStep {
-    Char(char),
-    Newline { indent: String },
-}
-
-/// Tokenizes code into characters and atomic `Newline { indent }` steps so indentation stays exact across all languages.
-pub fn build_typer_steps(raw: &str) -> Vec<TyperStep> {
-    let normalized = prepare_typer_text(raw, false);
-    let mut lines = normalized.split('\n');
-    let mut steps = Vec::new();
-
-    if let Some(first) = lines.next() {
-        for ch in first.chars() {
-            steps.push(TyperStep::Char(ch));
-        }
-    }
-
-    for line in lines {
-        let indent_end = line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len());
-        let indent = line[..indent_end].to_string();
-        steps.push(TyperStep::Newline { indent });
-        for ch in line[indent_end..].chars() {
-            steps.push(TyperStep::Char(ch));
-        }
-    }
-
-    steps
-}
 
 // Lock-free global state for the active Windows low-level keyboard hook (`WH_KEYBOARD_LL`).
 static TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
