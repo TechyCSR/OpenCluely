@@ -253,32 +253,31 @@ impl PipelineRuntime {
                     }
                 };
                 // Keep independent VAD and TurnDetector state per channel so Dual mode never mixes sources.
-                let mut mic_scorer = load_scorer();
-                let mut loop_scorer = load_scorer();
-                let mut mic_detector = TurnDetector::new(16_000, settings.vad_silence_ms);
-                let mut loop_detector = TurnDetector::new(16_000, settings.vad_silence_ms);
-                let mut mic_buf = Vec::<f32>::with_capacity(1024);
-                let mut loop_buf = Vec::<f32>::with_capacity(1024);
+                let mut mic = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
+                let mut loopback = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
                 let mut last_err_emit = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(10))
                     .unwrap_or_else(std::time::Instant::now);
+                let mut drained_turns: Vec<(AudioSourceKind, Vec<f32>)> = Vec::new();
 
                 loop {
                     tokio::select! {
                         maybe_chunk = rx.recv() => {
                             let Some(chunk) = maybe_chunk else { break; };
-                            let (buf, scorer, detector) = match chunk.source {
-                                AudioSourceKind::Microphone => (&mut mic_buf, &mut mic_scorer, &mut mic_detector),
-                                AudioSourceKind::Loopback => (&mut loop_buf, &mut loop_scorer, &mut loop_detector),
+                            let channel = match chunk.source {
+                                AudioSourceKind::Microphone => &mut mic,
+                                AudioSourceKind::Loopback => &mut loopback,
                             };
-                            buf.extend_from_slice(&chunk.samples);
-
-                            while buf.len() >= 512 {
-                                let frame: Vec<f32> = buf.drain(..512).collect();
-                                let prob = scorer.speech_probability(&frame);
-                                match detector.push_frame(chunk.source, &frame, prob) {
+                            for action in channel.push(chunk.source, &chunk.samples) {
+                                match action {
                                     TurnAction::None => {}
                                     TurnAction::EmitPartial { source, samples } => {
+                                        // A caption re-reads the whole utterance and blocks this loop.
+                                        // Skip it while older audio waits, so captions never make
+                                        // the worker fall further behind; final turns always run.
+                                        if caption_backlog_too_long(rx.len(), chunk.samples.len()) {
+                                            continue;
+                                        }
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
                                         match transcribe_turn(&whisper, &http, &settings, samples).await {
                                             Ok(text) if !text.is_empty() => {
@@ -342,44 +341,34 @@ impl PipelineRuntime {
                             }
                         }
                         _ = &mut stop_rx => {
-                            // Drain any remaining queued chunks without blocking, then flush active utterances.
-                            while let Ok(chunk) = rx.try_recv() {
-                                let (buf, scorer, detector) = match chunk.source {
-                                    AudioSourceKind::Microphone => (&mut mic_buf, &mut mic_scorer, &mut mic_detector),
-                                    AudioSourceKind::Loopback => (&mut loop_buf, &mut loop_scorer, &mut loop_detector),
-                                };
-                                buf.extend_from_slice(&chunk.samples);
-                                while buf.len() >= 512 {
-                                    let frame: Vec<f32> = buf.drain(..512).collect();
-                                    let prob = scorer.speech_probability(&frame);
-                                    let _ = detector.push_frame(chunk.source, &frame, prob);
-                                }
-                            }
+                            // Feed the audio still queued without blocking, and keep every turn
+                            // that ends inside it.
+                            let queued = std::iter::from_fn(|| rx.try_recv().ok());
+                            drained_turns = drain_queued_audio(queued, &mut mic, &mut loopback);
                             break;
                         }
                     }
                 }
 
                 // Flush trailing buffered speech immediately on both channels when stopping.
-                for detector in [&mut mic_detector, &mut loop_detector] {
-                    if let TurnAction::FinalizeTurn { source, samples } = detector.drain() {
-                        let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
-                        match transcribe_turn(&whisper, &http, &settings, samples).await {
-                            Ok(text) if !text.is_empty() => {
-                                let _ = app.emit(
-                                    "hud:transcript-line",
-                                    TranscriptEventPayload {
-                                        id: format!("turn-{turn_seq}"),
-                                        speaker: speaker_label(source),
-                                        text,
-                                        is_final: true,
-                                        timestamp: now_ms(),
-                                    },
-                                );
-                            }
-                            Err(err) => warn!(error = %err, "drain transcription warning"),
-                            _ => {}
+                drained_turns.extend(flush_open_turns(&mut mic, &mut loopback));
+                for (source, samples) in drained_turns {
+                    let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
+                    match transcribe_turn(&whisper, &http, &settings, samples).await {
+                        Ok(text) if !text.is_empty() => {
+                            let _ = app.emit(
+                                "hud:transcript-line",
+                                TranscriptEventPayload {
+                                    id: format!("turn-{turn_seq}"),
+                                    speaker: speaker_label(source),
+                                    text,
+                                    is_final: true,
+                                    timestamp: now_ms(),
+                                },
+                            );
                         }
+                        Err(err) => warn!(error = %err, "drain transcription warning"),
+                        _ => {}
                     }
                 }
             });
@@ -721,6 +710,90 @@ async fn transcribe_turn(
     }
 }
 
+/// VAD frame size in samples (32 ms at 16 kHz).
+const VAD_FRAME_SAMPLES: usize = 512;
+/// When more queued audio than this (300 ms) waits, live captions are skipped until the voice
+/// worker catches up. Final turns are never skipped.
+const MAX_CAPTION_BACKLOG_SAMPLES: usize = 16_000 * 3 / 10;
+
+/// True when the audio still queued is too long to spend time on a live caption now.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn caption_backlog_too_long(queued_chunks: usize, chunk_samples: usize) -> bool {
+    queued_chunks.saturating_mul(chunk_samples.max(1)) > MAX_CAPTION_BACKLOG_SAMPLES
+}
+
+/// One audio source in the voice worker: its unread samples, its VAD and its turn detector.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+struct VoiceChannel {
+    buf: Vec<f32>,
+    scorer: Box<dyn VadScorer>,
+    detector: TurnDetector,
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+impl VoiceChannel {
+    fn new(scorer: Box<dyn VadScorer>, vad_silence_ms: u32) -> Self {
+        Self {
+            buf: Vec::with_capacity(1024),
+            scorer,
+            detector: TurnDetector::new(16_000, vad_silence_ms),
+        }
+    }
+
+    /// Feeds samples through the VAD in full frames and returns the turn actions they cause.
+    fn push(&mut self, source: AudioSourceKind, samples: &[f32]) -> Vec<TurnAction> {
+        self.buf.extend_from_slice(samples);
+        let mut actions = Vec::new();
+        while self.buf.len() >= VAD_FRAME_SAMPLES {
+            let frame: Vec<f32> = self.buf.drain(..VAD_FRAME_SAMPLES).collect();
+            let prob = self.scorer.speech_probability(&frame);
+            match self.detector.push_frame(source, &frame, prob) {
+                TurnAction::None => {}
+                action => actions.push(action),
+            }
+        }
+        actions
+    }
+}
+
+/// Stop drain: feeds the audio still queued and returns every turn that ends inside it. The
+/// old drain dropped these turns, and the detector reset then hid them from `drain()` too.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn drain_queued_audio(
+    queued: impl IntoIterator<Item = AudioChunk>,
+    mic: &mut VoiceChannel,
+    loopback: &mut VoiceChannel,
+) -> Vec<(AudioSourceKind, Vec<f32>)> {
+    let mut turns = Vec::new();
+    for chunk in queued {
+        let channel = match chunk.source {
+            AudioSourceKind::Microphone => &mut *mic,
+            AudioSourceKind::Loopback => &mut *loopback,
+        };
+        for action in channel.push(chunk.source, &chunk.samples) {
+            if let TurnAction::FinalizeTurn { source, samples } = action {
+                turns.push((source, samples));
+            }
+        }
+    }
+    turns
+}
+
+/// Ends the utterances that are still open on both channels.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn flush_open_turns(
+    mic: &mut VoiceChannel,
+    loopback: &mut VoiceChannel,
+) -> Vec<(AudioSourceKind, Vec<f32>)> {
+    [mic, loopback]
+        .into_iter()
+        .filter_map(|channel| match channel.detector.drain() {
+            TurnAction::FinalizeTurn { source, samples } => Some((source, samples)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn speaker_label(source: AudioSourceKind) -> &'static str {
     match source {
         AudioSourceKind::Microphone => "you",
@@ -738,6 +811,78 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Marks a frame as speech when it is loud, so tests can draw speech and silence.
+    struct LoudIsSpeech;
+
+    impl VadScorer for LoudIsSpeech {
+        fn speech_probability(&mut self, frame_16khz: &[f32]) -> f32 {
+            let peak = frame_16khz.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            if peak > 0.1 { 0.95 } else { 0.02 }
+        }
+        fn reset(&mut self) {}
+    }
+
+    fn channel() -> VoiceChannel {
+        VoiceChannel::new(Box::new(LoudIsSpeech), 1800)
+    }
+
+    fn chunk(source: AudioSourceKind, ms: usize, amplitude: f32) -> AudioChunk {
+        AudioChunk {
+            source,
+            sample_rate: 16_000,
+            samples: vec![amplitude; 16 * ms],
+        }
+    }
+
+    #[test]
+    fn stop_drain_keeps_a_turn_that_ends_inside_the_queued_audio() {
+        let (mut mic, mut loopback) = (channel(), channel());
+        // The worker fell behind: one second of speech and the full pause wait time are still
+        // queued when the user stops listening.
+        let queued = [
+            chunk(AudioSourceKind::Microphone, 1000, 0.3),
+            chunk(AudioSourceKind::Microphone, 2000, 0.0),
+        ];
+        let mut turns = drain_queued_audio(queued, &mut mic, &mut loopback);
+        turns.extend(flush_open_turns(&mut mic, &mut loopback));
+        assert_eq!(turns.len(), 1, "the finished turn must not be dropped");
+        assert_eq!(turns[0].0, AudioSourceKind::Microphone);
+        assert!(turns[0].1.len() >= 16_000);
+    }
+
+    #[test]
+    fn stop_drain_flushes_open_turns_on_both_sources() {
+        let (mut mic, mut loopback) = (channel(), channel());
+        let queued = [
+            chunk(AudioSourceKind::Loopback, 800, 0.3),
+            chunk(AudioSourceKind::Microphone, 600, 0.3),
+        ];
+        assert!(drain_queued_audio(queued, &mut mic, &mut loopback).is_empty());
+        let open = flush_open_turns(&mut mic, &mut loopback);
+        let sources: Vec<AudioSourceKind> = open.iter().map(|(s, _)| *s).collect();
+        assert_eq!(
+            sources,
+            [AudioSourceKind::Microphone, AudioSourceKind::Loopback]
+        );
+    }
+
+    #[test]
+    fn captions_wait_while_older_audio_is_queued() {
+        // About 10 ms chunks at 16 kHz.
+        assert!(!caption_backlog_too_long(0, 160));
+        assert!(!caption_backlog_too_long(30, 160));
+        assert!(caption_backlog_too_long(31, 160));
+        assert!(caption_backlog_too_long(3, 3200));
+        // The speech that starts a caption still reaches the turn detector.
+        let mut mic = channel();
+        let actions = mic.push(AudioSourceKind::Microphone, &vec![0.3; 16 * 1000]);
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, TurnAction::EmitPartial { .. }))
+        );
+    }
 
     #[test]
     fn classify_dropped_file_accepts_text_and_images_case_insensitively() {
