@@ -40,13 +40,11 @@ impl OcrEngine for MacosOcrEngine {
         let options: Retained<NSDictionary<VNImageOption, objc2::runtime::AnyObject>> =
             NSDictionary::new();
 
-        let handler = unsafe {
-            VNImageRequestHandler::initWithData_options(
-                VNImageRequestHandler::alloc(),
-                &data,
-                &options,
-            )
-        };
+        let handler = VNImageRequestHandler::initWithData_options(
+            VNImageRequestHandler::alloc(),
+            &data,
+            &options,
+        );
 
         let request = VNRecognizeTextRequest::new();
         request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);

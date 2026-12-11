@@ -304,10 +304,22 @@ fn spawn_system_audio_worker(
             return;
         };
 
-        let filter = SCContentFilter::create()
+        let filter = match SCContentFilter::create()
             .with_display(display)
             .with_excluding_windows(&[])
-            .build();
+            .build()
+        {
+            Ok(f) => f,
+            Err(err) => {
+                if let Some(etx) = err_tx {
+                    let _ = etx.send((
+                        AudioSourceKind::Loopback,
+                        format!("SCContentFilter build failed: {err:?}"),
+                    ));
+                }
+                return;
+            }
+        };
 
         let mut config = SCStreamConfiguration::new();
         config.set_captures_audio(true);
@@ -317,8 +329,29 @@ fn spawn_system_audio_worker(
         config.set_width(2);
         config.set_height(2);
 
-        let mut stream = SCStream::new(&filter, &config);
-        stream.add_output_handler(ScAudioHandler { tx }, SCStreamOutputType::Audio);
+        let mut stream = match SCStream::new(&filter, &config) {
+            Ok(s) => s,
+            Err(err) => {
+                if let Some(etx) = err_tx {
+                    let _ = etx.send((
+                        AudioSourceKind::Loopback,
+                        format!("ScreenCaptureKit stream init failed: {err:?}"),
+                    ));
+                }
+                return;
+            }
+        };
+        if let Err(err) =
+            stream.add_output_handler(ScAudioHandler { tx }, SCStreamOutputType::Audio)
+        {
+            if let Some(etx) = err_tx {
+                let _ = etx.send((
+                    AudioSourceKind::Loopback,
+                    format!("ScreenCaptureKit output handler attach failed: {err:?}"),
+                ));
+            }
+            return;
+        }
         if let Err(err) = stream.start_capture() {
             if let Some(etx) = err_tx {
                 let _ = etx.send((

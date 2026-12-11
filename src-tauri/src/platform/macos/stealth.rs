@@ -1,7 +1,7 @@
 use crate::platform::traits::{StealthConfig, StealthOverlay, StealthStatus};
-use core_graphics::event::{CGEvent, CGMouseButton};
+use core_graphics::event::CGEvent;
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
-use objc2_app_kit::{NSColor, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType};
+use objc2_app_kit::{NSColor, NSEvent, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType};
 use std::ffi::c_void;
 use tauri::WebviewWindow;
 
@@ -107,7 +107,7 @@ fn apply_ns_window_properties(
     } else {
         NSWindowSharingType(1)
     };
-    unsafe { ns_window.setSharingType(sharing) };
+    ns_window.setSharingType(sharing);
 
     let alpha = if config.opaque_mode {
         1.0
@@ -186,13 +186,7 @@ pub fn cursor_position_macos() -> Option<(i32, i32)> {
 }
 
 pub fn is_mouse_button_down_macos() -> bool {
-    CGEventSource::button_state(
-        CGEventSourceStateID::CombinedSessionState,
-        CGMouseButton::Left,
-    ) || CGEventSource::button_state(
-        CGEventSourceStateID::CombinedSessionState,
-        CGMouseButton::Right,
-    )
+    NSEvent::pressedMouseButtons() != 0
 }
 
 pub fn is_window_actually_visible_macos(window: &WebviewWindow) -> bool {
