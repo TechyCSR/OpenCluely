@@ -9,7 +9,7 @@ use core_graphics::event::{
     CGEventType, CallbackResult, EventField, KeyCode,
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -17,12 +17,69 @@ use std::time::Duration;
 const OPENCLUELY_INJECTED_TAG: i64 = 0x4F43_4C59;
 const VK_LEFT_ARROW: u16 = 123;
 const VK_ESCAPE: u16 = 53;
+const VK_LEFT_SHIFT: u16 = 56;
+const VK_RIGHT_SHIFT: u16 = 60;
+const CG_EVENT_SOURCE_HID_SYSTEM_STATE: u32 = 1;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceKeyState(state_id: u32, key: u16) -> bool;
+}
 
 static TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TAP_SWALLOWED_KEYS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static TAP_SIGNAL_TX: RwLock<Option<mpsc::SyncSender<()>>> = RwLock::new(None);
 static TAP_CANCEL_REF: RwLock<Option<Arc<AtomicBool>>> = RwLock::new(None);
 static TAP_RUNLOOP: RwLock<Option<CFRunLoop>> = RwLock::new(None);
 static TAP_SESSION_LOCK: Mutex<()> = Mutex::new(());
+
+fn mark_key_swallowed(kc: u16, swallowed: bool) {
+    let kc = usize::from(kc);
+    if kc >= 128 {
+        return;
+    }
+    let idx = kc / 64;
+    let bit = 1u64 << (kc % 64);
+    if swallowed {
+        TAP_SWALLOWED_KEYS[idx].fetch_or(bit, Ordering::SeqCst);
+    } else {
+        TAP_SWALLOWED_KEYS[idx].fetch_and(!bit, Ordering::SeqCst);
+    }
+}
+
+fn take_key_swallowed(kc: u16) -> bool {
+    let kc = usize::from(kc);
+    if kc >= 128 {
+        return false;
+    }
+    let idx = kc / 64;
+    let bit = 1u64 << (kc % 64);
+    (TAP_SWALLOWED_KEYS[idx].fetch_and(!bit, Ordering::SeqCst) & bit) != 0
+}
+
+fn clear_swallowed_keys() {
+    for word in &TAP_SWALLOWED_KEYS {
+        word.store(0, Ordering::SeqCst);
+    }
+}
+
+/// Whitelists printable macOS virtual keycodes (letters, digits, punctuation, space, numpad)
+/// so navigation/editing keys (Backspace, Return, Tab, Arrows, Delete, F-keys) pass through.
+fn is_tap_printable_mac_keycode(kc: u16) -> bool {
+    matches!(
+        kc,
+        0..=47      // ANSI letters, numbers, OEM punctuation
+        | 49        // Space
+        | 50        // Grave/Backtick
+        | 65        // Numpad Decimal
+        | 67        // Numpad Multiply
+        | 69        // Numpad Plus
+        | 75        // Numpad Divide
+        | 78        // Numpad Minus
+        | 81..=89   // Numpad 0-7
+        | 91..=92   // Numpad 8-9
+    )
+}
 
 fn stop_active_runloop() {
     if let Ok(mut guard) = TAP_RUNLOOP.write()
@@ -32,8 +89,23 @@ fn stop_active_runloop() {
     }
 }
 
+fn release_physical_shift_macos() {
+    let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
+        return;
+    };
+    for vk in [VK_LEFT_SHIFT, VK_RIGHT_SHIFT] {
+        if unsafe { CGEventSourceKeyState(CG_EVENT_SOURCE_HID_SYSTEM_STATE, vk) }
+            && let Ok(up) = CGEvent::new_keyboard_event(source.clone(), vk, false)
+        {
+            up.set_flags(CGEventFlags::empty());
+            up.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, OPENCLUELY_INJECTED_TAG);
+            up.post(CGEventTapLocation::HID);
+        }
+    }
+}
+
 fn send_key_with_flags(keycode: u16, flags: CGEventFlags) -> Result<(), String> {
-    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+    let source = CGEventSource::new(CGEventSourceStateID::Private)
         .map_err(|_| "failed creating CGEventSource".to_string())?;
     let down = CGEvent::new_keyboard_event(source.clone(), keycode, true)
         .map_err(|_| "failed creating keydown CGEvent".to_string())?;
@@ -50,11 +122,38 @@ fn send_key_with_flags(keycode: u16, flags: CGEventFlags) -> Result<(), String> 
     Ok(())
 }
 
+/// Maps US-ANSI delimiter characters to real macOS virtual keycodes so Monaco/VS Code
+/// `autoClosingOvertype` works natively without leaving duplicate closing brackets/quotes.
+fn mac_ansi_delimiter_keycode(ch: char) -> Option<(u16, bool)> {
+    match ch {
+        '(' => Some((25, true)),  // Shift+9
+        ')' => Some((29, true)),  // Shift+0
+        '[' => Some((33, false)), // [
+        ']' => Some((30, false)), // ]
+        '{' => Some((33, true)),  // Shift+[
+        '}' => Some((30, true)),  // Shift+]
+        '"' => Some((39, true)),  // Shift+'
+        '\'' => Some((39, false)),
+        _ => None,
+    }
+}
+
 fn send_unicode_char(ch: char) -> Result<(), String> {
     if ch == '\t' {
+        release_physical_shift_macos();
         return send_key_with_flags(KeyCode::TAB, CGEventFlags::empty());
     }
-    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+    if let Some((kc, need_shift)) = mac_ansi_delimiter_keycode(ch) {
+        release_physical_shift_macos();
+        let flags = if need_shift {
+            CGEventFlags::CGEventFlagShift
+        } else {
+            CGEventFlags::empty()
+        };
+        return send_key_with_flags(kc, flags);
+    }
+
+    let source = CGEventSource::new(CGEventSourceStateID::Private)
         .map_err(|_| "failed creating CGEventSource".to_string())?;
     let mut utf16 = [0u16; 2];
     let slice = ch.encode_utf16(&mut utf16);
@@ -77,14 +176,15 @@ fn send_unicode_char(ch: char) -> Result<(), String> {
 }
 
 fn clear_line_auto_indent() -> Result<(), String> {
-    // macOS editors select to start of current soft-line with Cmd+Shift+Left, then Delete cleanly clears auto-indent.
+    release_physical_shift_macos();
+    // macOS editors select to start of current line with Cmd+Shift+Left, then Space+Delete cleanly clears auto-indent.
     send_key_with_flags(
         VK_LEFT_ARROW,
         CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift,
     )?;
-    thread::sleep(Duration::from_millis(5));
+    thread::sleep(Duration::from_millis(6));
     send_key_with_flags(KeyCode::SPACE, CGEventFlags::empty())?;
-    thread::sleep(Duration::from_millis(4));
+    thread::sleep(Duration::from_millis(5));
     send_key_with_flags(KeyCode::DELETE, CGEventFlags::empty())?;
     thread::sleep(Duration::from_millis(5));
     Ok(())
@@ -137,16 +237,25 @@ impl MacosKeyTyper {
     }
 
     pub fn is_aborted(&self) -> bool {
-        self.flags.cancel_flag.load(Ordering::Acquire)
+        if self.flags.cancel_flag.load(Ordering::Acquire) {
+            return true;
+        }
+        let esc_down =
+            unsafe { CGEventSourceKeyState(CG_EVENT_SOURCE_HID_SYSTEM_STATE, VK_ESCAPE) };
+        if esc_down {
+            self.flags.cancel_flag.store(true, Ordering::SeqCst);
+        }
+        esc_down
     }
 
     fn execute_step(step: &TyperStep, trim_auto_indent: bool) -> Result<(), String> {
         match step {
             TyperStep::Char(ch) => send_unicode_char(*ch),
             TyperStep::Newline { indent } => {
+                release_physical_shift_macos();
                 send_key_with_flags(KeyCode::RETURN, CGEventFlags::empty())?;
                 if trim_auto_indent {
-                    thread::sleep(Duration::from_millis(12));
+                    thread::sleep(Duration::from_millis(18));
                     clear_line_auto_indent()?;
                 }
                 for ch in indent.chars() {
@@ -278,6 +387,7 @@ impl MacosKeyTyper {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let expected_gen = self.reset();
+        clear_swallowed_keys();
 
         let (sig_tx, sig_rx) = mpsc::sync_channel::<()>(128);
         if let Ok(mut guard) = TAP_SIGNAL_TX.write() {
@@ -293,11 +403,9 @@ impl MacosKeyTyper {
                 CGEventTapLocation::HID,
                 CGEventTapPlacement::HeadInsertEventTap,
                 CGEventTapOptions::Default,
-                vec![CGEventType::KeyDown],
+                vec![CGEventType::KeyDown, CGEventType::KeyUp],
                 |_proxy, event_type, event| {
-                    if !matches!(event_type, CGEventType::KeyDown)
-                        || !TAP_ACTIVE.load(Ordering::Acquire)
-                    {
+                    if !TAP_ACTIVE.load(Ordering::Acquire) {
                         return CallbackResult::Keep;
                     }
                     let tag = event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
@@ -307,38 +415,45 @@ impl MacosKeyTyper {
 
                     let keycode =
                         event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
-                    if keycode == VK_ESCAPE {
-                        TAP_ACTIVE.store(false, Ordering::SeqCst);
-                        if let Ok(guard) = TAP_CANCEL_REF.try_read()
-                            && let Some(flag) = guard.as_ref()
-                        {
-                            flag.store(true, Ordering::SeqCst);
-                        }
-                        if let Ok(guard) = TAP_SIGNAL_TX.try_read()
-                            && let Some(tx) = guard.as_ref()
-                        {
-                            let _ = tx.try_send(());
-                        }
-                        stop_active_runloop();
-                        return CallbackResult::Keep;
-                    }
 
-                    let flags = event.get_flags();
-                    let modifier_held = flags.intersects(
-                        CGEventFlags::CGEventFlagCommand
-                            | CGEventFlags::CGEventFlagControl
-                            | CGEventFlags::CGEventFlagAlternate,
-                    );
-                    if modifier_held {
-                        return CallbackResult::Keep;
-                    }
+                    match event_type {
+                        CGEventType::KeyDown => {
+                            if keycode == VK_ESCAPE {
+                                TAP_ACTIVE.store(false, Ordering::SeqCst);
+                                if let Ok(guard) = TAP_CANCEL_REF.try_read()
+                                    && let Some(flag) = guard.as_ref()
+                                {
+                                    flag.store(true, Ordering::SeqCst);
+                                }
+                                if let Ok(guard) = TAP_SIGNAL_TX.try_read()
+                                    && let Some(tx) = guard.as_ref()
+                                {
+                                    let _ = tx.try_send(());
+                                }
+                                stop_active_runloop();
+                                return CallbackResult::Keep;
+                            }
 
-                    if let Ok(guard) = TAP_SIGNAL_TX.try_read()
-                        && let Some(tx) = guard.as_ref()
-                    {
-                        let _ = tx.try_send(());
+                            let flags = event.get_flags();
+                            let modifier_held = flags.intersects(
+                                CGEventFlags::CGEventFlagCommand
+                                    | CGEventFlags::CGEventFlagControl
+                                    | CGEventFlags::CGEventFlagAlternate,
+                            );
+                            if !modifier_held && is_tap_printable_mac_keycode(keycode) {
+                                mark_key_swallowed(keycode, true);
+                                if let Ok(guard) = TAP_SIGNAL_TX.try_read()
+                                    && let Some(tx) = guard.as_ref()
+                                {
+                                    let _ = tx.try_send(());
+                                }
+                                return CallbackResult::Drop;
+                            }
+                            CallbackResult::Keep
+                        }
+                        CGEventType::KeyUp if take_key_swallowed(keycode) => CallbackResult::Drop,
+                        _ => CallbackResult::Keep,
                     }
-                    CallbackResult::Drop
                 },
             );
 
@@ -426,6 +541,7 @@ impl MacosKeyTyper {
         TAP_ACTIVE.store(false, Ordering::SeqCst);
         stop_active_runloop();
         let _ = hook_thread.join();
+        clear_swallowed_keys();
         if let Ok(mut guard) = TAP_SIGNAL_TX.write() {
             *guard = None;
         }
@@ -457,5 +573,30 @@ impl KeyTyper for MacosKeyTyper {
         {
             let _ = tx.try_send(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printable_whitelist_skips_navigation_and_editing_keys() {
+        assert!(is_tap_printable_mac_keycode(0)); // 'a'
+        assert!(is_tap_printable_mac_keycode(49)); // Space
+        assert!(!is_tap_printable_mac_keycode(36)); // Return
+        assert!(!is_tap_printable_mac_keycode(48)); // Tab
+        assert!(!is_tap_printable_mac_keycode(51)); // Backspace
+        assert!(!is_tap_printable_mac_keycode(53)); // Esc
+        assert!(!is_tap_printable_mac_keycode(123)); // Left arrow
+    }
+
+    #[test]
+    fn delimiter_keycode_mapping_covers_paired_brackets_and_quotes() {
+        assert_eq!(mac_ansi_delimiter_keycode('('), Some((25, true)));
+        assert_eq!(mac_ansi_delimiter_keycode('['), Some((33, false)));
+        assert_eq!(mac_ansi_delimiter_keycode('{'), Some((33, true)));
+        assert_eq!(mac_ansi_delimiter_keycode('"'), Some((39, true)));
+        assert_eq!(mac_ansi_delimiter_keycode('x'), None);
     }
 }

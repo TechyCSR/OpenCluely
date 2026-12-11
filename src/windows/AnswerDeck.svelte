@@ -792,6 +792,7 @@
           type="text"
           bind:value={followUp}
           onkeydown={handleKeyDown}
+          onpointerdown={() => onInputFocusChange(true)}
           onfocus={() => onInputFocusChange(true)}
           onblur={() => onInputFocusChange(false)}
           placeholder={aiBlockedReason

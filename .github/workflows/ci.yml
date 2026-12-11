@@ -78,4 +78,4 @@ jobs:
         working-directory: src-tauri
         run: cargo test
       - name: Verify Tauri macOS bundle (no release)
-        run: npx tauri build --bundles app
+        run: npx tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'

@@ -3481,6 +3481,7 @@ name = "opencluely"
 version = "2.0.4"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "core-foundation 0.10.1",
  "core-graphics",
  "cpal",

@@ -25,47 +25,45 @@ impl MacosScreenGrabber {
     }
 }
 
-fn monitor_bounds_physical(mon: &Monitor) -> CaptureRect {
+/// Returns a monitor's origin & dimensions in Tauri's physical-pixel coordinate convention.
+fn monitor_physical_bounds(mon: &Monitor) -> CaptureRect {
     let scale = f64::from(mon.scale_factor().unwrap_or(1.0)).max(1.0);
     let log_x = mon.x().unwrap_or(0);
     let log_y = mon.y().unwrap_or(0);
-    let img_w = mon.width().unwrap_or(0);
-    let img_h = mon.height().unwrap_or(0);
-    // xcap returns logical origin (x, y) and physical or logical width/height depending on version;
-    // normalize cleanly after capture using the actual captured image dimensions.
+    let log_w = mon.width().unwrap_or(1920).max(1);
+    let log_h = mon.height().unwrap_or(1080).max(1);
     CaptureRect {
         x: (f64::from(log_x) * scale).round() as i32,
         y: (f64::from(log_y) * scale).round() as i32,
-        width: img_w.max(1),
-        height: img_h.max(1),
+        width: (f64::from(log_w) * scale).round().max(1.0) as u32,
+        height: (f64::from(log_h) * scale).round().max(1.0) as u32,
     }
 }
 
-fn find_target_monitor(
-    rect: Option<CaptureRect>,
-    origin_override: Option<(i32, i32)>,
-) -> Result<Monitor, String> {
+fn point_inside(px: i32, py: i32, r: CaptureRect) -> bool {
+    let rx = r.x.saturating_add(r.width as i32);
+    let ry = r.y.saturating_add(r.height as i32);
+    px >= r.x && px < rx && py >= r.y && py < ry
+}
+
+fn find_target_monitor(origin_override: Option<(i32, i32)>) -> Result<Monitor, String> {
     let monitors = Monitor::all().map_err(|e| format!("failed enumerating macOS monitors: {e}"))?;
     if monitors.is_empty() {
         return Err("no macOS displays found".to_string());
     }
 
-    if let Some((ox, oy)) = origin_override
-        && let Some(matched) = monitors
+    if let Some((ox, oy)) = origin_override {
+        // Match by containment inside the display's physical rect so a menu-bar/notch inset still matches cleanly.
+        if let Some(matched) = monitors
             .iter()
-            .find(|m| {
-                let scale = f64::from(m.scale_factor().unwrap_or(1.0)).max(1.0);
-                let px = (f64::from(m.x().unwrap_or(0)) * scale).round() as i32;
-                let py = (f64::from(m.y().unwrap_or(0)) * scale).round() as i32;
-                (px - ox).abs() <= 4 && (py - oy).abs() <= 4
-            })
+            .find(|m| point_inside(ox, oy, monitor_physical_bounds(m)))
             .cloned()
-    {
-        return Ok(matched);
+        {
+            return Ok(matched);
+        }
     }
 
-    if rect.is_none()
-        && let Some((cx, cy)) = cursor_position_macos()
+    if let Some((cx, cy)) = cursor_position_macos()
         && let Ok(mon) = Monitor::from_point(cx, cy)
     {
         return Ok(mon);
@@ -87,36 +85,45 @@ impl ScreenGrabber for MacosScreenGrabber {
             );
         }
 
-        let monitor = find_target_monitor(rect, self.origin_override)?;
+        let monitor = find_target_monitor(self.origin_override)?;
         let raw_img = monitor
             .capture_image()
             .map_err(|e| format!("macOS screen capture failed: {e}"))?;
 
         let full_w = raw_img.width();
         let full_h = raw_img.height();
-        let mon_x_log = monitor.x().unwrap_or(0);
-        let mon_y_log = monitor.y().unwrap_or(0);
         let mon_w_log = monitor.width().unwrap_or(full_w).max(1);
         let inferred_scale = (f64::from(full_w) / f64::from(mon_w_log)).max(1.0);
-        let effective_scale = if self.scale_factor.is_finite() && self.scale_factor > 0.25 {
-            self.scale_factor
+        // Derive DPI scale from the captured monitor itself rather than caller window DPI.
+        let effective_scale = if inferred_scale > 0.25 && inferred_scale.is_finite() {
+            inferred_scale
         } else {
-            f64::from(monitor.scale_factor().unwrap_or(inferred_scale as f32)).max(1.0)
+            f64::from(monitor.scale_factor().unwrap_or(1.0)).max(1.0)
         };
 
         let crop_rect = if let Some(logical) = rect {
-            // Compute local physical crop relative to this display image.
             let local_desktop = CaptureRect {
                 x: 0,
                 y: 0,
                 width: full_w,
                 height: full_h,
             };
-            let _mon_bounds = monitor_bounds_physical(&monitor);
+            let mon_bounds = monitor_physical_bounds(&monitor);
+            let local_origin = self
+                .origin_override
+                .filter(|(ox, oy)| point_inside(*ox, *oy, mon_bounds))
+                .map(|(ox, oy)| {
+                    (
+                        ox.saturating_sub(mon_bounds.x),
+                        oy.saturating_sub(mon_bounds.y),
+                    )
+                })
+                .unwrap_or((0, 0));
+
             resolve_physical_rect_with_origin(
                 Some(logical),
                 local_desktop,
-                Some((0, 0)),
+                Some(local_origin),
                 effective_scale,
             )
         } else {
@@ -145,7 +152,6 @@ impl ScreenGrabber for MacosScreenGrabber {
             .to_image()
         };
 
-        let _ = (mon_x_log, mon_y_log);
         Ok(CapturedFrame {
             width: final_img.width(),
             height: final_img.height(),

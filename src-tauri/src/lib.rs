@@ -1639,8 +1639,17 @@ fn register_global_shortcuts(app: &AppHandle) {
                     let _ = app_handle.emit("hud:shortcut-mic", ());
                 }
                 "chat_focus" => {
-                    let gap = state.settings.lock().map(|s| s.window_gap_px).unwrap_or(10);
-                    let _ = state.coordinator.open_answer_deck(app_handle, gap);
+                    let settings_clone =
+                        state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+                    let _ = state
+                        .coordinator
+                        .open_answer_deck(app_handle, settings_clone.window_gap_px);
+                    let _ = state.coordinator.set_input_focus_unlock(
+                        app_handle,
+                        "answer",
+                        &settings_clone,
+                        true,
+                    );
                     let _ = app_handle.emit("hud:focus-followup", ());
                 }
                 "settings" => {
@@ -1815,6 +1824,23 @@ pub fn run() {
             install_app_update,
             cancel_app_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenCluely");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenCluely")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event
+                && let Some(state) = app.try_state::<AppState>()
+            {
+                let stealth = state
+                    .settings
+                    .lock()
+                    .map(|s| s.stealth.clone())
+                    .unwrap_or_default();
+                let _ = state
+                    .coordinator
+                    .ensure_hud_visible_on_relaunch(app, &stealth);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

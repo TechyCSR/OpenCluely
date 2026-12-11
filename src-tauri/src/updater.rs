@@ -386,6 +386,10 @@ impl UpdaterRuntime {
             }));
         }
 
+        // On macOS/Linux, update.install replaces the app bundle on disk and returns without exiting.
+        #[cfg(not(target_os = "windows"))]
+        app.request_restart();
+
         Ok(self.snapshot())
     }
 }
@@ -417,6 +421,13 @@ pub fn format_check_error(err: &UpdaterError) -> String {
     match err {
         UpdaterError::ReleaseNotFound => {
             "No published update manifest was found yet. Updates become active once a signed release with latest.json is published."
+                .to_string()
+        }
+        UpdaterError::TargetNotFound(target) => {
+            format!("No update package is published yet for `{target}`.")
+        }
+        UpdaterError::TempDirNotOnSameMountPoint => {
+            "Move OpenCluely into /Applications (writable volume) before installing updates."
                 .to_string()
         }
         other => format!("Could not check for updates: {other}"),

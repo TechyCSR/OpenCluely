@@ -348,7 +348,6 @@
         listening = nextListening;
       }),
       hud.onAudioError((msg) => {
-        listening = false;
         voiceRuntimeError = msg;
         showDropFeedback(msg);
       }),
@@ -376,8 +375,12 @@
       hud.onFocusFollowup(() => {
         if (surface === 'answer') {
           answerOpen = true;
-          focusFollowupTick += 1;
-          void hud.setFocusUnlock('answer', true);
+          void hud
+            .setFocusUnlock('answer', true)
+            .catch(() => {})
+            .finally(() => {
+              focusFollowupTick += 1;
+            });
         }
       }),
       hud.onOnboardingReset(() => {

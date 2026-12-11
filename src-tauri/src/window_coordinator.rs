@@ -19,8 +19,11 @@ use crate::platform::windows::stealth::{
 
 #[cfg(target_os = "macos")]
 use crate::platform::macos::stealth::{
-    MacosStealth, cursor_position_macos, hide_window_instant_macos, is_mouse_button_down_macos,
-    show_window_focused_macos, show_window_no_activate_macos,
+    MacosStealth, begin_window_drag_macos, cursor_inside_window_macos, cursor_position_macos,
+    focus_window_synced_macos, frontmost_pid_macos, hide_window_instant_macos,
+    is_mouse_button_down_macos, is_window_actually_visible_macos, set_window_focusable_style_macos,
+    set_window_rect_logical_no_activate_macos, show_window_focused_macos,
+    show_window_no_activate_macos, window_logical_rect_macos,
 };
 
 pub const ALL_OVERLAY_LABELS: [&str; 5] = ["pill", "answer", "snipper", "settings", "onboarding"];
@@ -137,7 +140,11 @@ impl WindowCoordinator {
                 .map(|raw| is_window_visible_raw(raw.0 as usize))
                 .unwrap_or_else(|| win.is_visible().unwrap_or(false))
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        {
+            is_window_actually_visible_macos(&win)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             win.is_visible().unwrap_or(false)
         }
@@ -407,9 +414,10 @@ impl WindowCoordinator {
         }
         #[cfg(target_os = "macos")]
         if expanded {
+            let initial_pid = frontmost_pid_macos();
             let app_handle = app.clone();
             tauri::async_runtime::spawn(async move {
-                watch_popover_outside_interaction_macos(app_handle, watch_gen).await;
+                watch_popover_outside_interaction_macos(app_handle, initial_pid, watch_gen).await;
             });
         }
         Ok(())
@@ -475,23 +483,101 @@ impl WindowCoordinator {
             target_y = target_y.clamp(mon_pos.y, max_y);
         }
 
-        let focus_allowed = self.state.lock().map(|g| g.focus_unlocked).unwrap_or(false);
-        set_focusable_flag(&answer, focus_allowed);
-        set_rect_no_activate(
-            &answer,
-            target_x,
-            target_y,
-            width_physical,
-            answer_h_physical,
-        )?;
-        show_no_activate(&answer, true)?;
+        #[cfg(target_os = "macos")]
+        {
+            let _ = answer;
+            let focus_allowed = self.state.lock().map(|g| g.focus_unlocked).unwrap_or(false);
+            let pill_scale = pill.scale_factor().unwrap_or(1.0).max(0.5);
+            let answer_scale = answer.scale_factor().unwrap_or(pill_scale).max(0.5);
+            let (pill_lx, pill_ly) = window_logical_rect_macos(&pill)
+                .map(|(lx, ly, _, _)| (lx, ly))
+                .unwrap_or_else(|| {
+                    pill.outer_position()
+                        .map(|p| (f64::from(p.x) / pill_scale, f64::from(p.y) / pill_scale))
+                        .unwrap_or((100.0, 48.0))
+                });
+            let pill_lh = if banner_open {
+                f64::from(PILL_HEIGHT_BANNER)
+            } else {
+                f64::from(PILL_HEIGHT_COLLAPSED)
+            };
+            let pill_lw = f64::from(PILL_WIDTH_LOGICAL);
+            let gap_l = f64::from(gap_px);
 
-        if let Ok(mut guard) = self.state.lock() {
-            guard.answer_open = true;
-            guard.hud_visible = true;
+            let (ans_lw, ans_lh) = window_logical_rect_macos(&answer)
+                .map(|(_, _, lw, lh)| {
+                    if lw >= 520.0 && lh >= 280.0 {
+                        (lw, lh)
+                    } else {
+                        (760.0, 480.0)
+                    }
+                })
+                .unwrap_or_else(|| match answer.outer_size() {
+                    Ok(sz) => {
+                        let lw = f64::from(sz.width) / answer_scale;
+                        let lh = f64::from(sz.height) / answer_scale;
+                        if lw >= 520.0 && lh >= 280.0 {
+                            (lw, lh)
+                        } else {
+                            (760.0, 480.0)
+                        }
+                    }
+                    _ => (760.0, 480.0),
+                });
+
+            let mut target_lx = pill_lx - (ans_lw - pill_lw) / 2.0;
+            let mut target_ly = pill_ly + pill_lh + gap_l;
+            if let Ok(Some(mon)) = pill.current_monitor() {
+                let m_scale = mon.scale_factor().max(0.5);
+                let area = mon.work_area();
+                let min_lx = f64::from(area.position.x) / m_scale;
+                let min_ly = f64::from(area.position.y) / m_scale;
+                let area_lw = f64::from(area.size.width) / m_scale;
+                let area_lh = f64::from(area.size.height) / m_scale;
+                let max_lx = min_lx + (area_lw - ans_lw).max(0.0);
+                let max_ly = min_ly + (area_lh - ans_lh).max(0.0);
+                target_lx = target_lx.clamp(min_lx, max_lx);
+                if target_ly > max_ly {
+                    let above_ly = pill_ly - ans_lh - gap_l;
+                    target_ly = if above_ly >= min_ly { above_ly } else { max_ly };
+                }
+                target_ly = target_ly.clamp(min_ly, max_ly);
+            }
+
+            set_focusable_flag(&answer, focus_allowed);
+            set_window_rect_logical_no_activate_macos(
+                &answer, target_lx, target_ly, ans_lw, ans_lh,
+            )?;
+            show_no_activate(&answer, true)?;
+
+            if let Ok(mut guard) = self.state.lock() {
+                guard.answer_open = true;
+                guard.hud_visible = true;
+            }
+            self.emit_visibility(app);
+            return Ok(());
         }
-        self.emit_visibility(app);
-        Ok(())
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let focus_allowed = self.state.lock().map(|g| g.focus_unlocked).unwrap_or(false);
+            set_focusable_flag(&answer, focus_allowed);
+            set_rect_no_activate(
+                &answer,
+                target_x,
+                target_y,
+                width_physical,
+                answer_h_physical,
+            )?;
+            show_no_activate(&answer, true)?;
+
+            if let Ok(mut guard) = self.state.lock() {
+                guard.answer_open = true;
+                guard.hud_visible = true;
+            }
+            self.emit_visibility(app);
+            Ok(())
+        }
     }
 
     pub fn close_answer_deck(&self, app: &AppHandle) -> Result<(), String> {
@@ -564,15 +650,31 @@ impl WindowCoordinator {
             })
             .or_else(|| snipper.primary_monitor().ok().flatten());
         if let Some(m) = monitor {
-            let pos = m.position();
-            let size = m.size();
-            set_rect_no_activate(
-                &snipper,
-                pos.x,
-                pos.y,
-                size.width as i32,
-                size.height as i32,
-            )?;
+            #[cfg(target_os = "macos")]
+            {
+                let m_scale = m.scale_factor().max(0.5);
+                let pos = m.position();
+                let size = m.size();
+                set_window_rect_logical_no_activate_macos(
+                    &snipper,
+                    f64::from(pos.x) / m_scale,
+                    f64::from(pos.y) / m_scale,
+                    f64::from(size.width) / m_scale,
+                    f64::from(size.height) / m_scale,
+                )?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let pos = m.position();
+                let size = m.size();
+                set_rect_no_activate(
+                    &snipper,
+                    pos.x,
+                    pos.y,
+                    size.width as i32,
+                    size.height as i32,
+                )?;
+            }
         }
         let _ = app.emit_to("snipper", "hud:snipper-opened", ());
         self.set_window_visible(app, "snipper", true, true, stealth)
@@ -663,7 +765,9 @@ impl WindowCoordinator {
         if unlocked {
             #[cfg(target_os = "windows")]
             let _ = focus_window_synced(&win);
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(target_os = "macos")]
+            let _ = focus_window_synced_macos(&win);
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             let _ = win.set_focus();
         }
         Ok(status)
@@ -674,7 +778,11 @@ impl WindowCoordinator {
         {
             begin_window_drag_windows(window)
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        {
+            begin_window_drag_macos(window)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             window.start_dragging().map_err(|e| e.to_string())
         }
@@ -691,48 +799,71 @@ impl WindowCoordinator {
             .map_err(|e| e.to_string())?
             .or_else(|| pill.primary_monitor().ok().flatten());
 
-        let (mon_x, mon_y, mon_w, scale) = if let Some(m) = monitor {
-            #[cfg(target_os = "macos")]
-            {
+        #[cfg(target_os = "macos")]
+        {
+            let (area_lx, area_ly, area_lw, scale) = if let Some(m) = monitor {
+                let s = m.scale_factor().max(0.5);
                 let area = m.work_area();
                 (
-                    area.position.x,
-                    area.position.y,
-                    area.size.width as i32,
-                    m.scale_factor(),
+                    f64::from(area.position.x) / s,
+                    f64::from(area.position.y) / s,
+                    f64::from(area.size.width) / s,
+                    s,
                 )
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
+            } else {
+                (0.0, 28.0, 1440.0, 1.0)
+            };
+
+            let lw = f64::from(PILL_WIDTH_LOGICAL);
+            let lh = f64::from(logical_h);
+            let existing = if preserve_origin {
+                window_logical_rect_macos(pill).map(|(x, y, _, _)| (x, y))
+            } else {
+                None
+            };
+            let lx = existing
+                .map(|(x, _)| x)
+                .unwrap_or_else(|| area_lx + (area_lw - lw) / 2.0);
+            let ly = existing
+                .map(|(_, y)| y)
+                .unwrap_or(area_ly + f64::from(TOP_MARGIN_LOGICAL));
+
+            set_window_rect_logical_no_activate_macos(pill, lx, ly, lw, lh)?;
+            return Ok(((lx * scale).round() as i32, (ly * scale).round() as i32));
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let (mon_x, mon_y, mon_w, scale) = if let Some(m) = monitor {
                 let pos = m.position();
                 let size = m.size();
                 (pos.x, pos.y, size.width as i32, m.scale_factor())
-            }
-        } else {
-            (0, 0, 1920, 1.0)
-        };
+            } else {
+                (0, 0, 1920, 1.0)
+            };
 
-        let physical_w = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
-        let physical_h = (f64::from(logical_h) * scale).round() as i32;
-        let top_offset = (f64::from(TOP_MARGIN_LOGICAL) * scale).round() as i32;
+            let physical_w = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
+            let physical_h = (f64::from(logical_h) * scale).round() as i32;
+            let top_offset = (f64::from(TOP_MARGIN_LOGICAL) * scale).round() as i32;
 
-        // Preserve user horizontal drag once placed, keeping top anchor consistent.
-        let current_x = pill
-            .outer_position()
-            .map(|p| p.x)
-            .ok()
-            .filter(|_| preserve_origin);
+            // Preserve user horizontal drag once placed, keeping top anchor consistent.
+            let current_x = pill
+                .outer_position()
+                .map(|p| p.x)
+                .ok()
+                .filter(|_| preserve_origin);
 
-        let x = current_x.unwrap_or_else(|| mon_x + (mon_w - physical_w) / 2);
-        let y = pill
-            .outer_position()
-            .map(|p| p.y)
-            .ok()
-            .filter(|_| preserve_origin)
-            .unwrap_or(mon_y + top_offset);
+            let x = current_x.unwrap_or_else(|| mon_x + (mon_w - physical_w) / 2);
+            let y = pill
+                .outer_position()
+                .map(|p| p.y)
+                .ok()
+                .filter(|_| preserve_origin)
+                .unwrap_or(mon_y + top_offset);
 
-        set_rect_no_activate(pill, x, y, physical_w, physical_h)?;
-        Ok((x, y))
+            set_rect_no_activate(pill, x, y, physical_w, physical_h)?;
+            Ok((x, y))
+        }
     }
 }
 
@@ -815,7 +946,18 @@ fn set_rect_no_activate(
     {
         set_window_rect_no_activate(window, x, y, w, h)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let s = window.scale_factor().unwrap_or(1.0).max(0.5);
+        set_window_rect_logical_no_activate_macos(
+            window,
+            f64::from(x) / s,
+            f64::from(y) / s,
+            f64::from(w) / s,
+            f64::from(h) / s,
+        )
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         use tauri::{PhysicalPosition, PhysicalSize};
         window
@@ -843,7 +985,11 @@ fn set_focusable_flag(window: &WebviewWindow, focusable: bool) {
     {
         let _ = set_window_focusable_style(window, focusable);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = set_window_focusable_style_macos(window, focusable);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = window.set_focusable(focusable);
     }
@@ -906,7 +1052,11 @@ async fn watch_popover_outside_interaction(
 }
 
 #[cfg(target_os = "macos")]
-async fn watch_popover_outside_interaction_macos(app: AppHandle, generation: u64) {
+async fn watch_popover_outside_interaction_macos(
+    app: AppHandle,
+    initial_pid: Option<i32>,
+    generation: u64,
+) {
     tokio::time::sleep(Duration::from_millis(240)).await;
     let mut saw_mouse_down = is_mouse_button_down_macos();
     loop {
@@ -917,32 +1067,18 @@ async fn watch_popover_outside_interaction_macos(app: AppHandle, generation: u64
         let Some(pill) = app.get_webview_window("pill") else {
             break;
         };
-        if !pill.is_visible().unwrap_or(false) {
+        if !is_window_actually_visible_macos(&pill) {
             break;
         }
+        let current_pid = frontmost_pid_macos();
+        let switched_app = initial_pid.is_some()
+            && current_pid.is_some()
+            && current_pid != initial_pid
+            && current_pid != Some(std::process::id() as i32);
         let mouse_down = is_mouse_button_down_macos();
-        let clicked_outside = mouse_down && !saw_mouse_down && {
-            if let (Some((cx, cy)), Ok(pos), Ok(size), Ok(scale)) = (
-                cursor_position_macos(),
-                pill.outer_position(),
-                pill.outer_size(),
-                pill.scale_factor(),
-            ) {
-                let s = scale.max(1.0);
-                let lx = f64::from(pos.x) / s;
-                let ly = f64::from(pos.y) / s;
-                let lw = f64::from(size.width) / s;
-                let lh = f64::from(size.height) / s;
-                !(f64::from(cx) >= lx
-                    && f64::from(cx) < lx + lw
-                    && f64::from(cy) >= ly
-                    && f64::from(cy) < ly + lh)
-            } else {
-                false
-            }
-        };
+        let clicked_outside = mouse_down && !saw_mouse_down && !cursor_inside_window_macos(&pill);
         saw_mouse_down = mouse_down;
-        if clicked_outside {
+        if switched_app || clicked_outside {
             break;
         }
     }
@@ -952,25 +1088,20 @@ async fn watch_popover_outside_interaction_macos(app: AppHandle, generation: u64
     }
     let _ = app.emit_to("pill", "hud:collapse-popovers", ());
     if let Some(pill) = app.get_webview_window("pill") {
-        let app_clone = app.clone();
-        let _ = pill.run_on_main_thread(move || {
-            if POPOVER_WATCH_GEN.load(Ordering::Acquire) != generation {
-                return;
-            }
-            if let Some(pill_win) = app_clone.get_webview_window("pill") {
-                let scale = pill_win.scale_factor().unwrap_or(1.0);
-                let w = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
-                let logical_h = if PILL_BANNER_OPEN.load(Ordering::Acquire) {
-                    PILL_HEIGHT_BANNER
-                } else {
-                    PILL_HEIGHT_COLLAPSED
-                };
-                let h = (f64::from(logical_h) * scale).round() as i32;
-                if let Ok(pos) = pill_win.outer_position() {
-                    let _ = set_rect_no_activate(&pill_win, pos.x, pos.y, w, h);
-                }
-            }
-        });
+        let logical_h = if PILL_BANNER_OPEN.load(Ordering::Acquire) {
+            PILL_HEIGHT_BANNER
+        } else {
+            PILL_HEIGHT_COLLAPSED
+        };
+        if let Some((lx, ly, _, _)) = window_logical_rect_macos(&pill) {
+            let _ = set_window_rect_logical_no_activate_macos(
+                &pill,
+                lx,
+                ly,
+                f64::from(PILL_WIDTH_LOGICAL),
+                f64::from(logical_h),
+            );
+        }
     }
 }
 

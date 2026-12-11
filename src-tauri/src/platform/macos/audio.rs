@@ -1,5 +1,10 @@
-pub use crate::platform::audio_common::{normalize_f32_to_16khz_mono, normalize_pcm_to_16khz_mono};
-use crate::platform::macos::permissions::has_screen_recording_access;
+pub use crate::platform::audio_common::{
+    TARGET_SAMPLE_RATE, normalize_f32_to_16khz_mono, normalize_pcm_to_16khz_mono,
+    resample_mono_to_16khz,
+};
+use crate::platform::macos::permissions::{
+    has_screen_recording_access, microphone_authorization_status, request_microphone_access,
+};
 use crate::platform::traits::{AudioCapture, AudioChunk, AudioSourceKind};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
@@ -18,6 +23,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};
 
 const VIRTUAL_LOOPBACK_HINTS: &[&str] = &["blackhole", "loopback", "soundflower", "vb-cable"];
+const SC_REQUESTED_RATE: usize = 48_000;
 
 struct RunningWorkers {
     stop: Arc<AtomicBool>,
@@ -95,7 +101,23 @@ fn spawn_cpal_input_worker(
                     if !normalized.is_empty() {
                         let _ = tx_data.send(AudioChunk {
                             source: source_kind,
-                            sample_rate: 16_000,
+                            sample_rate: TARGET_SAMPLE_RATE as u32,
+                            samples: normalized,
+                        });
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            SampleFormat::F64 => device.build_input_stream(
+                &stream_cfg,
+                move |data: &[f64], _| {
+                    let floats: Vec<f32> = data.iter().map(|&s| s as f32).collect();
+                    let normalized = normalize_f32_to_16khz_mono(&floats, channels, sample_rate);
+                    if !normalized.is_empty() {
+                        let _ = tx_data.send(AudioChunk {
+                            source: source_kind,
+                            sample_rate: TARGET_SAMPLE_RATE as u32,
                             samples: normalized,
                         });
                     }
@@ -111,7 +133,26 @@ fn spawn_cpal_input_worker(
                     if !normalized.is_empty() {
                         let _ = tx_data.send(AudioChunk {
                             source: source_kind,
-                            sample_rate: 16_000,
+                            sample_rate: TARGET_SAMPLE_RATE as u32,
+                            samples: normalized,
+                        });
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            SampleFormat::I32 => device.build_input_stream(
+                &stream_cfg,
+                move |data: &[i32], _| {
+                    let floats: Vec<f32> = data
+                        .iter()
+                        .map(|&s| (f64::from(s) / 2_147_483_648.0) as f32)
+                        .collect();
+                    let normalized = normalize_f32_to_16khz_mono(&floats, channels, sample_rate);
+                    if !normalized.is_empty() {
+                        let _ = tx_data.send(AudioChunk {
+                            source: source_kind,
+                            sample_rate: TARGET_SAMPLE_RATE as u32,
                             samples: normalized,
                         });
                     }
@@ -130,7 +171,7 @@ fn spawn_cpal_input_worker(
                     if !normalized.is_empty() {
                         let _ = tx_data.send(AudioChunk {
                             source: source_kind,
-                            sample_rate: 16_000,
+                            sample_rate: TARGET_SAMPLE_RATE as u32,
                             samples: normalized,
                         });
                     }
@@ -188,32 +229,40 @@ impl SCStreamOutputTrait for ScAudioHandler {
             return;
         };
 
-        // ScreenCaptureKit may deliver multiple planar mono Float32 buffers or one interleaved buffer.
-        let mut channel_slices: Vec<&[u8]> = Vec::new();
+        let mut channel_slices: Vec<(u32, &[u8])> = Vec::new();
         for buf in buffer_list.iter() {
             let bytes = buf.data();
             if !bytes.is_empty() {
-                channel_slices.push(bytes);
+                channel_slices.push((buf.number_channels, bytes));
             }
         }
         if channel_slices.is_empty() {
             return;
         }
 
+        // We explicitly request 48kHz (Apple's native ScreenCaptureKit hardware rate) and resample
+        // cleanly to 16kHz mono so macOS never delivers unexpected non-rescaled pitch.
         let samples = if channel_slices.len() == 1 {
-            normalize_pcm_to_16khz_mono(channel_slices[0], 1, 32, true, 16_000)
+            let (ch_count, bytes) = channel_slices[0];
+            normalize_pcm_to_16khz_mono(
+                bytes,
+                usize::try_from(ch_count).unwrap_or(1).max(1),
+                32,
+                true,
+                SC_REQUESTED_RATE,
+            )
         } else {
             let ch_count = channel_slices.len();
             let frame_count = channel_slices
                 .iter()
-                .map(|s| s.len() / 4)
+                .map(|(_, s)| s.len() / 4)
                 .min()
                 .unwrap_or(0);
             let mut mono = Vec::with_capacity(frame_count);
             for frame_idx in 0..frame_count {
                 let off = frame_idx * 4;
                 let mut sum = 0.0f32;
-                for slice in &channel_slices {
+                for (_, slice) in &channel_slices {
                     sum += f32::from_le_bytes([
                         slice[off],
                         slice[off + 1],
@@ -223,13 +272,13 @@ impl SCStreamOutputTrait for ScAudioHandler {
                 }
                 mono.push((sum / ch_count as f32).clamp(-1.0, 1.0));
             }
-            mono
+            resample_mono_to_16khz(mono, SC_REQUESTED_RATE)
         };
 
         if !samples.is_empty() {
             let _ = self.tx.send(AudioChunk {
                 source: AudioSourceKind::Loopback,
-                sample_rate: 16_000,
+                sample_rate: TARGET_SAMPLE_RATE as u32,
                 samples,
             });
         }
@@ -324,7 +373,7 @@ fn spawn_system_audio_worker(
         let mut config = SCStreamConfiguration::new();
         config.set_captures_audio(true);
         config.set_excludes_current_process_audio(true);
-        config.set_sample_rate(16_000);
+        config.set_sample_rate(SC_REQUESTED_RATE as i32);
         config.set_channel_count(1);
         config.set_width(2);
         config.set_height(2);
@@ -362,7 +411,7 @@ fn spawn_system_audio_worker(
             return;
         }
 
-        info!("macOS ScreenCaptureKit loopback audio started");
+        info!("macOS ScreenCaptureKit loopback audio started (48kHz -> 16kHz mono)");
         while !stop.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(60));
         }
@@ -377,6 +426,20 @@ impl AudioCapture for MacosAudioCapture {
         let mut handles = Vec::new();
 
         if enable_mic {
+            let status = microphone_authorization_status();
+            if status == "not_determined" && !request_microphone_access() {
+                return Err(
+                    "macOS Microphone permission denied. Allow OpenCluely in System Settings > Privacy & Security > Microphone."
+                        .to_string(),
+                );
+            }
+            if status == "denied" {
+                return Err(
+                    "macOS Microphone permission denied. Enable OpenCluely in System Settings > Privacy & Security > Microphone."
+                        .to_string(),
+                );
+            }
+
             let host = cpal::default_host();
             let device = host.default_input_device().ok_or_else(|| {
                 "No macOS microphone input device available — check System Settings > Sound & Privacy."

@@ -1,12 +1,15 @@
+use block2::RcBlock;
 use core_foundation::base::TCFType;
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
-use objc2::class;
-use objc2::msg_send;
+use objc2::runtime::Bool as ObjcBool;
+use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 use serde::{Deserialize, Serialize};
 use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -62,6 +65,30 @@ pub fn microphone_authorization_status() -> String {
     }
 }
 
+/// Triggers the native macOS TCC Microphone dialog when status is `not_determined`.
+pub fn request_microphone_access() -> bool {
+    match microphone_authorization_status().as_str() {
+        "granted" => return true,
+        "denied" => return false,
+        _ => {}
+    }
+
+    let media_type = NSString::from_str("soun");
+    let cls = class!(AVCaptureDevice);
+    let (tx, rx) = mpsc::sync_channel::<bool>(1);
+    let block = RcBlock::new(move |granted: ObjcBool| {
+        let _ = tx.send(granted.as_bool());
+    });
+    unsafe {
+        let _: () = msg_send![
+            cls,
+            requestAccessForMediaType: &*media_type,
+            completionHandler: &*block
+        ];
+    }
+    rx.recv_timeout(Duration::from_secs(20)).unwrap_or(false)
+}
+
 pub fn check_permissions() -> MacosPermissions {
     MacosPermissions {
         screen_recording: has_screen_recording_access(),
@@ -100,8 +127,11 @@ pub fn request_permission(kind: &str) -> Result<MacosPermissions, String> {
             }
         }
         "mic" | "microphone" => {
-            let status = microphone_authorization_status();
-            if status != "granted" {
+            if microphone_authorization_status() == "not_determined" {
+                if !request_microphone_access() {
+                    let _ = open_privacy_pane("microphone");
+                }
+            } else if microphone_authorization_status() == "denied" {
                 let _ = open_privacy_pane("microphone");
             }
         }
