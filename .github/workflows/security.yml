@@ -42,10 +42,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          cargo-lock-path: src-tauri/Cargo.lock
+      - uses: taiki-e/install-action@cargo-audit
+      - name: Audit Cargo.lock
+        run: cargo audit --file src-tauri/Cargo.lock
 
   dependency-review:
     name: PR Dependency Review
