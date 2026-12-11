@@ -2,7 +2,8 @@
 name = "opencluely"
 version = "2.0.4"
 description = "Private stealth desktop AI copilot built with Tauri v2 and Rust"
-authors = ["OpenCluely Contributors"]
+authors = ["TechyCSR", "OpenCluely Contributors"]
+license = "MIT"
 edition = "2024"
 rust-version = "1.92"
 
