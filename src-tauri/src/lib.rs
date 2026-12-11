@@ -744,6 +744,7 @@ async fn dispatch_answer_prompt(
     let mut last_model: Option<String> = None;
     let mut last_latency: Option<u64> = None;
     let mut last_error: Option<String> = None;
+    let mut partial_answer = String::new();
 
     let stream_res = state
         .pipeline
@@ -778,6 +779,11 @@ async fn dispatch_answer_prompt(
                 if let Some(err) = &delta.error {
                     last_error = Some(err.clone());
                 }
+                if delta.kind == "chunk"
+                    && let Some(text) = &delta.text
+                {
+                    partial_answer.push_str(text);
+                }
                 let _ = app.emit_to(
                     "answer",
                     "hud:answer-delta",
@@ -796,7 +802,11 @@ async fn dispatch_answer_prompt(
 
     let (final_content, final_error) = match &stream_res {
         Ok(answer) => (Some(answer.clone()), None),
-        Err(err) => (None, last_error.or_else(|| Some(err.clone()))),
+        // Keep the text that already streamed; a stream cut mid-answer used to blank the entry.
+        Err(err) => (
+            (!partial_answer.is_empty()).then_some(partial_answer),
+            last_error.or_else(|| Some(err.clone())),
+        ),
     };
 
     if let Ok(mut chats) = state.chats.lock() {

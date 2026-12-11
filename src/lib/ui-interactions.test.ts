@@ -1226,3 +1226,59 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     target.remove();
   });
 });
+
+describe('AnswerDeck cut answers', () => {
+  it('keeps the streamed text visible above the error', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const instance = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        entries: [
+          {
+            id: 'cut-1',
+            prompt: 'Design a rate limiter',
+            source: 'chat',
+            skillId: 'general',
+            content: 'Use a token bucket per client key.',
+            streaming: false,
+            error: 'SSE stream error: connection reset',
+            createdAt: Date.now(),
+          },
+          {
+            id: 'failed-2',
+            prompt: 'Explain sharding',
+            source: 'chat',
+            skillId: 'general',
+            content: '',
+            streaming: false,
+            error: 'All AI routes failed: gemini: HTTP 429',
+            createdAt: Date.now(),
+          },
+        ],
+        activeIndex: 0,
+        liveTranscript: null,
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const text = target.textContent ?? '';
+    expect(text).toContain('Use a token bucket per client key.');
+    expect(text).toContain('SSE stream error: connection reset');
+    expect(text.indexOf('Use a token bucket')).toBeLessThan(text.indexOf('SSE stream error'));
+    expect(text).toContain('All AI routes failed: gemini: HTTP 429');
+    expect(text).not.toContain('Analyzing context');
+
+    unmount(instance);
+    target.remove();
+  });
+});
