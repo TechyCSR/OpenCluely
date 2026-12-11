@@ -1,0 +1,37 @@
+name: Stale Issues and PRs
+
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v9
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          days-before-issue-stale: 60
+          days-before-issue-close: 14
+          days-before-pr-stale: 30
+          days-before-pr-close: 14
+          stale-issue-label: 'stale'
+          stale-pr-label: 'stale'
+          exempt-issue-labels: 'pinned,security,bug,enhancement,Feature,help wanted,good first issue'
+          exempt-pr-labels: 'pinned,security,dependencies'
+          stale-issue-message: >
+            This issue has had no activity for 60 days and has been marked as stale.
+            Feel free to comment with an update or reproduction steps if it is still relevant; otherwise it will close automatically in 14 days.
+          close-issue-message: >
+            Closing due to inactivity. If this issue still occurs on the latest release, please reopen it or open a fresh report.
+          stale-pr-message: >
+            This pull request has had no activity for 30 days and has been marked as stale.
+            Please rebase or comment if you are still working on it; otherwise it will close automatically in 14 days.
+          close-pr-message: >
+            Closing due to inactivity. Feel free to reopen once it is ready for review.
+          operations-per-run: 30

@@ -1,0 +1,33 @@
+frontend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src/**'
+          - 'index.html'
+          - 'package.json'
+          - 'package-lock.json'
+          - 'svelte.config.js'
+          - 'tsconfig.json'
+          - 'vite.config.ts'
+          - 'vitest.config.ts'
+
+rust:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src-tauri/src/**'
+          - 'src-tauri/Cargo.toml'
+          - 'src-tauri/Cargo.lock'
+          - 'src-tauri/build.rs'
+          - 'src-tauri/tauri.conf.json'
+          - 'src-tauri/windows/**'
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '*.md'
+          - '**/*.md'
+          - 'LICENSE'
