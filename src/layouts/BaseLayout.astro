@@ -7,7 +7,9 @@ import Footer from '../components/Footer.astro';
 interface Props {
   title: string;
   description: string;
+  keywords?: string;
   image?: string;
+  imageAlt?: string;
   type?: 'website' | 'article';
   showLoader?: boolean;
   publishedTime?: string;
@@ -17,7 +19,9 @@ interface Props {
 const {
   title,
   description,
+  keywords = 'OpenCluely, OpenCluely V2, free open source Cluely alternative, invisible AI desktop copilot, screen-share invisible AI overlay, offline Whisper AI interview assistant, Tauri AI copilot, Windows AI interview helper',
   image = '/og-image.png',
+  imageAlt = 'OpenCluely V2 - Free Open-Source Cluely Alternative and Invisible AI Desktop Copilot',
   type = 'website',
   showLoader = false,
   publishedTime,
@@ -36,6 +40,7 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
   <meta name="color-scheme" content="dark" />
   <title>{title}</title>
   <meta name="description" content={description} />
+  <meta name="keywords" content={keywords} />
   <meta name="author" content="TechyCSR" />
   <link rel="canonical" href={canonicalUrl} />
   <link rel="alternate" type="application/rss+xml" title="OpenCluely Blog RSS" href="https://opencluely.techycsr.dev/rss.xml" />
@@ -44,12 +49,16 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
 
+  <meta property="og:locale" content="en_US" />
   <meta property="og:type" content={type} />
   <meta property="og:site_name" content="OpenCluely V2" />
   <meta property="og:title" content={title} />
   <meta property="og:description" content={description} />
   <meta property="og:url" content={canonicalUrl} />
   <meta property="og:image" content={ogImageUrl} />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content={imageAlt} />
   {publishedTime && <meta property="article:published_time" content={publishedTime} />}
 
   <meta name="twitter:card" content="summary_large_image" />
@@ -58,6 +67,7 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
   <meta name="twitter:title" content={title} />
   <meta name="twitter:description" content={description} />
   <meta name="twitter:image" content={ogImageUrl} />
+  <meta name="twitter:image:alt" content={imageAlt} />
 
   {jsonLd.map((block) => (
     <script type="application/ld+json" set:html={JSON.stringify(block)} />

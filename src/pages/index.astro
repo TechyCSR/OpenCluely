@@ -7,18 +7,18 @@ const latestPosts = (await getCollection('blog', ({ data }) => !data.draft))
   .slice(0, 3);
 
 const FALLBACK_RELEASE = {
-  tag_name: 'v2.0.1',
-  published_at: '2026-12-01T19:26:43Z',
+  tag_name: 'v2.0.4',
+  published_at: '2026-12-09T11:50:37Z',
   assets: [
     {
-      name: 'OpenCluely_2.0.1_x64-setup.exe',
+      name: 'OpenCluely_2.0.4_x64-setup.exe',
       size: 6291456,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.1/OpenCluely_2.0.1_x64-setup.exe',
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.4/OpenCluely_2.0.4_x64-setup.exe',
     },
     {
       name: 'SHA256SUMS.txt',
       size: 256,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.1/SHA256SUMS.txt',
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.4/SHA256SUMS.txt',
     },
   ],
 };
@@ -47,22 +47,44 @@ async function loadInitialRelease() {
 }
 
 const initialRelease = await loadInitialRelease();
-const initialVer = (initialRelease.tag_name || 'v2.0.1').replace(/^v/i, '');
-const initialDate = (initialRelease.published_at || '2026-12-01').slice(0, 10);
+const initialVer = (initialRelease.tag_name || 'v2.0.4').replace(/^v/i, '');
+const initialDate = (initialRelease.published_at || '2026-12-09').slice(0, 10);
 
 const jsonLd = [
   {
     '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'OpenCluely V2',
+    alternateName: 'OpenCluely',
+    url: 'https://opencluely.techycsr.dev/',
+    inLanguage: 'en-US',
+    publisher: { '@type': 'Person', name: 'TechyCSR', url: 'https://techycsr.dev' },
+  },
+  {
+    '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
     name: 'OpenCluely V2',
+    alternateName: ['OpenCluely', 'Free Open-Source Cluely Alternative'],
     applicationCategory: 'DeveloperApplication',
-    operatingSystem: 'Windows 10+',
+    applicationSubCategory: 'AI Desktop Copilot',
+    operatingSystem: 'Windows 10, Windows 11',
+    softwareRequirements: 'Windows 10 or Windows 11 (x64)',
     description:
-      'Free, open-source AI desktop copilot invisible to Zoom, Meet, Teams, Discord, and OBS. Features dual mic + speaker voice, screen snipping, 7 BYOK AI providers, dedicated code sidebar with auto-type, and saved chats.',
+      'Free open-source Cluely alternative and invisible AI desktop copilot. Screen-share invisible AI overlay for Zoom, Meet, Teams, Discord, and OBS with offline Whisper AI interview assistant, Live Watch, 7 BYOK AI routes, Tap-to-Type code sidebar, and signed auto-updater.',
     url: 'https://opencluely.techycsr.dev/',
     downloadUrl: 'https://github.com/TechyCSR/OpenCluely/releases/latest',
+    screenshot: 'https://opencluely.techycsr.dev/og-image.png',
     softwareVersion: initialVer,
     dateModified: initialDate,
+    sameAs: ['https://github.com/TechyCSR/OpenCluely', 'https://x.com/OpenCluely'],
+    featureList: [
+      'Screen-share invisible AI overlay on Zoom, Google Meet, Microsoft Teams, Discord, and OBS',
+      'Offline Whisper AI interview assistant with dual mic and WASAPI speaker audio',
+      'Full-screen snap, region snip, and Live Watch screen context',
+      '7 BYOK AI routes: Gemini, OpenAI, Anthropic, Groq, OpenRouter, Ollama, and Custom',
+      'Dedicated Code Sidebar with one-click Copy and humanized Tap-to-Type',
+      'Signed in-app auto-updater and Windows Credential Manager encryption',
+    ],
     author: { '@type': 'Person', name: 'TechyCSR', url: 'https://techycsr.dev' },
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
     license: 'https://opensource.org/licenses/MIT',
@@ -74,7 +96,7 @@ const jsonLd = [
     mainEntity: [
       {
         '@type': 'Question',
-        name: 'Is OpenCluely really hidden on Zoom, Google Meet, Teams, Discord, and OBS?',
+        name: 'Is it actually hidden on Zoom, Google Meet, Teams, Discord, and OBS?',
         acceptedAnswer: {
           '@type': 'Answer',
           text: 'Yes on Windows. OpenCluely V2 tells Windows to skip its windows during screen sharing and recording. You read it clearly on your own monitor while everyone on the call only sees what is behind it.',
@@ -82,26 +104,42 @@ const jsonLd = [
       },
       {
         '@type': 'Question',
-        name: 'Is it really free?',
+        name: 'Is OpenCluely a really free, open-source Cluely alternative?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Yes, 100% free and open source under the MIT license. Plug in your own API keys (Gemini and Groq offer generous free tiers) or run 100% offline with Ollama and Whisper.',
+          text: 'Yes, 100% free and open source under the MIT license. Plug in your own API keys (Google Gemini and Groq both offer generous free tiers) or run completely free offline with Ollama and Whisper.',
         },
       },
       {
         '@type': 'Question',
-        name: 'Does voice recognition work without internet?',
+        name: 'Does the offline Whisper AI voice assistant work without internet?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Yes. OpenCluely V2 includes built-in offline Whisper models inside Settings so speech transcription runs locally on your PC, alongside optional Groq Whisper, Deepgram, and Azure Speech.',
+          text: 'Yes. You can download a built-in Whisper voice model right inside Settings so speech stays on your PC. If you prefer cloud speed, Groq Whisper, Deepgram, and Azure Speech are also built in.',
         },
       },
       {
         '@type': 'Question',
-        name: 'What about macOS and Linux?',
+        name: 'What if I am on macOS or Linux?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'OpenCluely V2 targets Windows 10 and 11 for the strongest native speed and screen-share hiding. Our earlier Electron v1 edition for macOS and Linux remains available on the v1 branch.',
+          text: 'OpenCluely V2 targets Windows 10 and 11 for the strongest native speed and screen-share hiding. If you need macOS or Linux, our earlier v1 Electron release stays available on the v1 archive branch.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Why did Windows SmartScreen show a warning on the installer?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Windows shows Unknown publisher for indie open-source builds without a yearly EV certificate. Every release builds cleanly on GitHub Actions with verifiable SHA256SUMS.txt checksums before clicking More info and Run anyway.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'Does OpenCluely send any data or analytics to anyone?',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'Never. Zero analytics, zero telemetry, zero accounts. Your keys stay encrypted inside Windows Credential Manager and your chats stay saved locally on your computer.',
         },
       },
     ],
@@ -109,8 +147,9 @@ const jsonLd = [
 ];
 ---
 <BaseLayout
-  title="OpenCluely V2 - Free Invisible AI Desktop Copilot"
-  description="OpenCluely V2 is a free, open-source AI desktop copilot that stays invisible on Zoom, Google Meet, Microsoft Teams, Discord, and OBS. Ask by voice or screen snip, plug in your own AI keys, and drop clean code straight into your editor."
+  title="OpenCluely V2 — Free Open-Source Cluely Alternative & Invisible AI Copilot"
+  description="Free open-source Cluely alternative and invisible AI desktop copilot. Screen-share invisible AI overlay for Zoom, Google Meet, Microsoft Teams, Discord, and OBS with offline Whisper AI interview assistant, screen snipping, and Tap-to-Type."
+  keywords="free open source Cluely alternative, invisible AI desktop copilot, offline Whisper AI interview assistant, screen-share invisible AI overlay, OpenCluely V2, Tauri AI assistant Windows"
   showLoader={true}
   jsonLd={jsonLd}
 >
@@ -119,9 +158,9 @@ const jsonLd = [
     <div class="hero-inner">
       <div class="hero-text">
         <span class="status-tag"><span class="pulse-dot"></span> Free forever · Open source · No tracking</span>
-        <h1>Think fast.<br />Stay invisible.</h1>
+        <h1>Invisible AI Copilot.<br />Free Cluely Alternative.</h1>
         <p class="hero-sub">
-          Your private AI desktop buddy for coding interviews, live calls, and tough bugs. Zoom, Google Meet, Teams, Discord, and OBS cannot see it. Ask out loud or snap your screen, get fast answers, and drop clean code straight into your editor.
+          Your screen-share invisible AI overlay and offline Whisper AI interview assistant for coding, live calls, and tough bugs. Hidden on Zoom, Google Meet, Teams, Discord, and OBS—bring your own AI keys or run 100% offline.
         </p>
         <div class="hero-actions">
           <a href="#download" class="btn btn-solid">
@@ -178,7 +217,7 @@ const jsonLd = [
             <div class="answer-head">
               <span class="answer-title">
                 <svg class="ic" viewBox="0 0 64 64"><circle cx="32" cy="32" r="17" fill="none" stroke="currentColor" stroke-width="6" /><circle cx="32" cy="32" r="6" fill="currentColor" /></svg>
-                @OpenCluely V2
+                OpenCluely V2
               </span>
               <div class="chat-nav-mini">
                 <button class="mini-arrow" id="scene-prev" type="button" aria-label="Previous sample chat">&lt;</button>
@@ -243,8 +282,8 @@ const jsonLd = [
     <div class="container">
       <div class="sec-head reveal">
         <span class="eyebrow">Why V2 hits different</span>
-        <h2>Small, fast, and built to stay out of sight</h2>
-        <p>We rebuilt the whole app from scratch so it feels instant, weighs around 6 MB, and works without extra runtime bloat.</p>
+        <h2>Screen-share invisible AI overlay, rebuilt in Rust</h2>
+        <p>Your lightweight invisible AI desktop copilot rebuilt from scratch—around 6 MB with zero Electron bloat.</p>
       </div>
       <div class="grid-3">
         <article class="card spotlight reveal">
@@ -286,8 +325,8 @@ const jsonLd = [
     <div class="container">
       <div class="sec-head reveal">
         <span class="eyebrow">How it works</span>
-        <h2>Three quick steps and you're set</h2>
-        <p>Open it once, add any free API key, and trigger it whenever you need backup.</p>
+        <h2>Offline Whisper AI interview assistant &amp; snap workflow</h2>
+        <p>Open it once, add any free API key (or stay offline with Ollama + Whisper), and trigger backup with one hotkey.</p>
       </div>
       <div class="steps">
         <div class="step reveal">
@@ -423,7 +462,7 @@ const jsonLd = [
     <div class="container narrow">
       <div class="sec-head reveal">
         <span class="eyebrow">FAQ</span>
-        <h2>Straight answers, no fluff</h2>
+        <h2>OpenCluely V2 FAQ: invisibility, offline AI &amp; pricing</h2>
         <p>Quick answers to the questions people ask most before downloading.</p>
       </div>
       <div class="faq reveal">
@@ -432,11 +471,11 @@ const jsonLd = [
           <p>Yes on Windows. OpenCluely V2 tells Windows to skip its windows during screen sharing and recording. You read it clearly on your own monitor while everyone on the call only sees what is behind it.</p>
         </details>
         <details>
-          <summary>Is it really free?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <summary>Is OpenCluely a really free, open-source Cluely alternative?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
           <p>Yes, 100% free and open source under the MIT license. Plug in your own API keys (Google Gemini and Groq both offer generous free tiers) or run completely free offline with Ollama and Whisper.</p>
         </details>
         <details>
-          <summary>Does voice recognition work without internet?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <summary>Does the offline Whisper AI voice assistant work without internet?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
           <p>Yes. You can download a built-in Whisper voice model right inside Settings so speech stays on your PC. If you prefer cloud speed, Groq Whisper, Deepgram, and Azure Speech are also built in.</p>
         </details>
         <details>
@@ -739,7 +778,7 @@ npx tauri build --bundles nsis</code></pre>
         verWrap.innerHTML = '';
         var tag = el('span', 'tag');
         tag.appendChild(el('span', 'dot'));
-        tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.0.1') + ' '));
+        tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.0.4') + ' '));
         if (rel.published_at) tag.appendChild(el('span', 'when', '· released ' + fmtAgo(rel.published_at)));
         verWrap.appendChild(tag);
         verWrap.classList.remove('hidden');
