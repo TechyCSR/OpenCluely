@@ -82,6 +82,17 @@ pub struct AppSettings {
     pub onboarding_completed: bool,
 }
 
+impl AppSettings {
+    /// True when a running voice listener must restart: it reads these settings once at start.
+    pub fn listener_settings_differ(&self, other: &AppSettings) -> bool {
+        self.stt_engine != other.stt_engine
+            || self.whisper_model != other.whisper_model
+            || self.whisper_language != other.whisper_language
+            || self.audio_source_mode != other.audio_source_mode
+            || self.vad_silence_ms != other.vad_silence_ms
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -206,6 +217,28 @@ pub fn save_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listener_restarts_only_for_voice_settings() {
+        let base = AppSettings::default();
+        let voice_changes: [fn(&mut AppSettings); 5] = [
+            |s| s.stt_engine = SttEngineMode::GroqWhisper,
+            |s| s.whisper_model = WhisperModelId::BaseEnQ5,
+            |s| s.whisper_language = "hi".to_string(),
+            |s| s.audio_source_mode = AudioSourceMode::Mic,
+            |s| s.vad_silence_ms = 900,
+        ];
+        for change in voice_changes {
+            let mut next = base.clone();
+            change(&mut next);
+            assert!(base.listener_settings_differ(&next), "{next:?}");
+        }
+        let mut other = base.clone();
+        other.active_skill = "system_design".to_string();
+        other.stealth.opacity = 0.5;
+        other.live_watch_enabled = true;
+        assert!(!base.listener_settings_differ(&other));
+    }
 
     #[test]
     fn settings_round_trip_preserves_stealth_and_routes() {

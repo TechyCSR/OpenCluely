@@ -426,6 +426,18 @@ impl PipelineRuntime {
         Ok(())
     }
 
+    /// True while a voice listener runs (its worker has not ended on its own).
+    pub fn is_listening(&self) -> bool {
+        self.audio_worker
+            .lock()
+            .map(|guard| {
+                guard
+                    .as_ref()
+                    .is_some_and(|worker| !worker.task.inner().is_finished())
+            })
+            .unwrap_or(false)
+    }
+
     pub async fn run_prompt_with_stream<F>(
         &self,
         app: &AppHandle,

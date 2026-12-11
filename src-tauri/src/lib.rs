@@ -260,16 +260,14 @@ fn update_settings(
     next: AppSettings,
 ) -> Result<StealthStatus, String> {
     save_settings(&app, &next)?;
-    let prev_stealth = {
+    let prev = {
         let mut guard = state
             .settings
             .lock()
             .map_err(|_| "settings lock poisoned".to_string())?;
-        let old = guard.stealth.clone();
-        *guard = next.clone();
-        old
+        std::mem::replace(&mut *guard, next.clone())
     };
-    let stealth = if stealth_hw_changed(&prev_stealth, &next.stealth) {
+    let stealth = if stealth_hw_changed(&prev.stealth, &next.stealth) {
         state
             .coordinator
             .apply_stealth_to_all(&app, &next.stealth)?
@@ -281,7 +279,28 @@ fn update_settings(
         status
     };
     let _ = app.emit("hud:settings-updated", &next);
+    if prev.listener_settings_differ(&next) {
+        restart_listener_with(&app, &state, &next);
+    }
     Ok(stealth)
+}
+
+/// A running listener reads its voice settings once at start, so a change made in any window
+/// (engine, model, language, audio source, pause time) restarts it with the new settings.
+fn restart_listener_with(app: &AppHandle, state: &AppState, next: &AppSettings) {
+    if !state.pipeline.is_listening() {
+        return;
+    }
+    // start_listening stops the old listener first (its trailing speech still drains).
+    match state.pipeline.start_listening(app.clone(), next.clone()) {
+        Ok(()) => info!("live audio listening restarted with new voice settings"),
+        Err(err) => {
+            warn!(error = %err, "voice listener restart failed");
+            let _ = state.pipeline.stop_listening();
+            let _ = app.emit("hud:audio-error", &err);
+            let _ = app.emit("hud:listening-changed", false);
+        }
+    }
 }
 
 #[tauri::command]
