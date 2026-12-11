@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report something broken, crashing, or behaving weirdly in OpenCluely V2
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help us fix this fast! Check **Preferences -> Guide & Logs** for sanitized error messages before posting.
+  - type: input
+    id: version
+    attributes:
+      label: OpenCluely Version
+      description: Found in Preferences -> About (e.g. v2.0.4)
+      placeholder: v2.0.4
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows Version
+      placeholder: Windows 11 23H2 / Windows 10
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Tell us what went wrong vs what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open OpenCluely and set provider to...
+        2. Press Ctrl+Shift+S...
+        3. See error...
+    validations:
+      required: true
+  - type: input
+    id: stack
+    attributes:
+      label: AI Provider & Voice Engine (if relevant)
+      placeholder: Gemini + Offline Whisper (base.en.q5_1)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Screenshots (Optional)
+      description: Paste relevant lines from Preferences -> Guide & Logs (keys are automatically redacted, but still double-check before posting).
+      render: text

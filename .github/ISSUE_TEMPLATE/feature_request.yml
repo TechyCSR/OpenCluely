@@ -1,0 +1,24 @@
+name: Feature Request
+description: Pitch an idea or improvement for OpenCluely V2
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Tell us what's annoying or missing right now.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should it do?
+      description: Describe how you picture it working in the HUD / Settings.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Extra context (Optional)
+      description: Mockups, links, or notes on shortcuts / stealth compatibility.
