@@ -1,7 +1,9 @@
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const CREDENTIAL_PREFIX: &str = "OpenCluely:BYOK:";
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "OpenCluely:BYOK";
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn target_name(provider: &str) -> String {
     format!(
         "{CREDENTIAL_PREFIX}{}",
