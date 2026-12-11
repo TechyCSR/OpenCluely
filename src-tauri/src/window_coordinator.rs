@@ -431,62 +431,15 @@ impl WindowCoordinator {
             .get_webview_window("answer")
             .ok_or_else(|| "answer window unavailable".to_string())?;
 
-        let scale = pill.scale_factor().unwrap_or(1.0);
-        let answer_scale = answer.scale_factor().unwrap_or(scale);
-        let pill_pos = pill.outer_position().map_err(|e| e.to_string())?;
-        let pill_w_physical = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
-        let gap_physical = (f64::from(gap_px) * scale).round() as i32;
-        let banner_open = self
+        let (banner_open, focus_allowed) = self
             .state
             .lock()
-            .map(|g| g.pill_banner_open)
-            .unwrap_or(false);
-        let pill_logical_h = if banner_open {
-            PILL_HEIGHT_BANNER
-        } else {
-            PILL_HEIGHT_COLLAPSED
-        };
-        let pill_h_physical = (f64::from(pill_logical_h) * scale).round() as i32;
-        let default_w = (760.0 * scale).round() as i32;
-        let default_h = (480.0 * scale).round() as i32;
-
-        // Convert prior physical size to logical via answer's own DPI before applying Pill's monitor DPI.
-        let (width_physical, answer_h_physical) = match answer.outer_size() {
-            Ok(sz) => {
-                let logical_w = f64::from(sz.width) / answer_scale.max(0.5);
-                let logical_h = f64::from(sz.height) / answer_scale.max(0.5);
-                if logical_w >= 520.0 && logical_h >= 280.0 {
-                    (
-                        (logical_w * scale).round() as i32,
-                        (logical_h * scale).round() as i32,
-                    )
-                } else {
-                    (default_w, default_h)
-                }
-            }
-            _ => (default_w, default_h),
-        };
-
-        let mut target_x = pill_pos.x - (width_physical - pill_w_physical) / 2;
-        let mut target_y = pill_pos.y + pill_h_physical + gap_physical;
-        if let Ok(Some(mon)) = pill.current_monitor() {
-            let mon_pos = mon.position();
-            let mon_w = mon.size().width as i32;
-            let mon_h = mon.size().height as i32;
-            let max_x = mon_pos.x + (mon_w - width_physical).max(0);
-            let max_y = mon_pos.y + (mon_h - answer_h_physical).max(0);
-            target_x = target_x.clamp(mon_pos.x, max_x);
-            if target_y > max_y {
-                let above_y = pill_pos.y - answer_h_physical - gap_physical;
-                target_y = if above_y >= mon_pos.y { above_y } else { max_y };
-            }
-            target_y = target_y.clamp(mon_pos.y, max_y);
-        }
+            .map(|g| (g.pill_banner_open, g.focus_unlocked))
+            .unwrap_or((false, false));
+        set_focusable_flag(&answer, focus_allowed);
 
         #[cfg(target_os = "macos")]
         {
-            let _ = answer;
-            let focus_allowed = self.state.lock().map(|g| g.focus_unlocked).unwrap_or(false);
             let pill_scale = pill.scale_factor().unwrap_or(1.0).max(0.5);
             let answer_scale = answer.scale_factor().unwrap_or(pill_scale).max(0.5);
             let (pill_lx, pill_ly) = window_logical_rect_macos(&pill)
@@ -544,24 +497,60 @@ impl WindowCoordinator {
                 target_ly = target_ly.clamp(min_ly, max_ly);
             }
 
-            set_focusable_flag(&answer, focus_allowed);
             set_window_rect_logical_no_activate_macos(
                 &answer, target_lx, target_ly, ans_lw, ans_lh,
             )?;
-            show_no_activate(&answer, true)?;
-
-            if let Ok(mut guard) = self.state.lock() {
-                guard.answer_open = true;
-                guard.hud_visible = true;
-            }
-            self.emit_visibility(app);
-            return Ok(());
         }
 
         #[cfg(not(target_os = "macos"))]
         {
-            let focus_allowed = self.state.lock().map(|g| g.focus_unlocked).unwrap_or(false);
-            set_focusable_flag(&answer, focus_allowed);
+            let scale = pill.scale_factor().unwrap_or(1.0);
+            let answer_scale = answer.scale_factor().unwrap_or(scale);
+            let pill_pos = pill.outer_position().map_err(|e| e.to_string())?;
+            let pill_w_physical = (f64::from(PILL_WIDTH_LOGICAL) * scale).round() as i32;
+            let gap_physical = (f64::from(gap_px) * scale).round() as i32;
+            let pill_logical_h = if banner_open {
+                PILL_HEIGHT_BANNER
+            } else {
+                PILL_HEIGHT_COLLAPSED
+            };
+            let pill_h_physical = (f64::from(pill_logical_h) * scale).round() as i32;
+            let default_w = (760.0 * scale).round() as i32;
+            let default_h = (480.0 * scale).round() as i32;
+
+            // Convert prior physical size to logical via answer's own DPI before applying Pill's monitor DPI.
+            let (width_physical, answer_h_physical) = match answer.outer_size() {
+                Ok(sz) => {
+                    let logical_w = f64::from(sz.width) / answer_scale.max(0.5);
+                    let logical_h = f64::from(sz.height) / answer_scale.max(0.5);
+                    if logical_w >= 520.0 && logical_h >= 280.0 {
+                        (
+                            (logical_w * scale).round() as i32,
+                            (logical_h * scale).round() as i32,
+                        )
+                    } else {
+                        (default_w, default_h)
+                    }
+                }
+                _ => (default_w, default_h),
+            };
+
+            let mut target_x = pill_pos.x - (width_physical - pill_w_physical) / 2;
+            let mut target_y = pill_pos.y + pill_h_physical + gap_physical;
+            if let Ok(Some(mon)) = pill.current_monitor() {
+                let mon_pos = mon.position();
+                let mon_w = mon.size().width as i32;
+                let mon_h = mon.size().height as i32;
+                let max_x = mon_pos.x + (mon_w - width_physical).max(0);
+                let max_y = mon_pos.y + (mon_h - answer_h_physical).max(0);
+                target_x = target_x.clamp(mon_pos.x, max_x);
+                if target_y > max_y {
+                    let above_y = pill_pos.y - answer_h_physical - gap_physical;
+                    target_y = if above_y >= mon_pos.y { above_y } else { max_y };
+                }
+                target_y = target_y.clamp(mon_pos.y, max_y);
+            }
+
             set_rect_no_activate(
                 &answer,
                 target_x,
@@ -569,15 +558,16 @@ impl WindowCoordinator {
                 width_physical,
                 answer_h_physical,
             )?;
-            show_no_activate(&answer, true)?;
-
-            if let Ok(mut guard) = self.state.lock() {
-                guard.answer_open = true;
-                guard.hud_visible = true;
-            }
-            self.emit_visibility(app);
-            Ok(())
         }
+
+        show_no_activate(&answer, true)?;
+
+        if let Ok(mut guard) = self.state.lock() {
+            guard.answer_open = true;
+            guard.hud_visible = true;
+        }
+        self.emit_visibility(app);
+        Ok(())
     }
 
     pub fn close_answer_deck(&self, app: &AppHandle) -> Result<(), String> {
@@ -829,7 +819,7 @@ impl WindowCoordinator {
                 .unwrap_or(area_ly + f64::from(TOP_MARGIN_LOGICAL));
 
             set_window_rect_logical_no_activate_macos(pill, lx, ly, lw, lh)?;
-            return Ok(((lx * scale).round() as i32, (ly * scale).round() as i32));
+            Ok(((lx * scale).round() as i32, (ly * scale).round() as i32))
         }
 
         #[cfg(not(target_os = "macos"))]
@@ -935,6 +925,7 @@ fn hide_instant(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn set_rect_no_activate(
     window: &WebviewWindow,
     x: i32,
@@ -946,18 +937,7 @@ fn set_rect_no_activate(
     {
         set_window_rect_no_activate(window, x, y, w, h)
     }
-    #[cfg(target_os = "macos")]
-    {
-        let s = window.scale_factor().unwrap_or(1.0).max(0.5);
-        set_window_rect_logical_no_activate_macos(
-            window,
-            f64::from(x) / s,
-            f64::from(y) / s,
-            f64::from(w) / s,
-            f64::from(h) / s,
-        )
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(target_os = "windows"))]
     {
         use tauri::{PhysicalPosition, PhysicalSize};
         window
