@@ -220,7 +220,7 @@ jobs:
       # ---------- Publish GitHub Release (tag push only, unless dry_run) ----------
       - name: Publish GitHub Release
         if: github.ref_type == 'tag' && !inputs.dry_run
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: 'OpenCluely ${{ github.ref_name }} (Windows x64)'
