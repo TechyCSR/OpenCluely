@@ -68,7 +68,8 @@ fn clear_swallowed_keys() {
 fn is_tap_printable_mac_keycode(kc: u16) -> bool {
     matches!(
         kc,
-        0..=47      // ANSI letters, numbers, OEM punctuation
+        0..=35      // ANSI letters, numbers, OEM punctuation (before Return=36)
+        | 37..=47   // Remaining ANSI letters and punctuation (L, J, ', K, ;, \, ,, /, N, M, .)
         | 49        // Space
         | 50        // Grave/Backtick
         | 65        // Numpad Decimal
@@ -76,7 +77,7 @@ fn is_tap_printable_mac_keycode(kc: u16) -> bool {
         | 69        // Numpad Plus
         | 75        // Numpad Divide
         | 78        // Numpad Minus
-        | 81..=89   // Numpad 0-7
+        | 81..=89   // Numpad Equals, 0-7
         | 91..=92   // Numpad 8-9
     )
 }
