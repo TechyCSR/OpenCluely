@@ -237,6 +237,68 @@ fn parse_hwnd(raw: &str) -> Option<usize> {
     }
 }
 
+/// `EnumProcesses` pointer resolved with `GetProcAddress` at run time. This
+/// exercises the payload's `GetProcAddress` hook.
+fn pid_in_enum_processes_via_getproc(pid: u32) -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::{BOOL, s, w};
+
+    type EnumProcessesFn = unsafe extern "system" fn(*mut u32, u32, *mut u32) -> BOOL;
+
+    unsafe {
+        let psapi = GetModuleHandleW(w!("psapi.dll")).unwrap_or_default();
+        let Some(raw) = GetProcAddress(psapi, s!("EnumProcesses")) else {
+            return false;
+        };
+        let enumerate: EnumProcessesFn = std::mem::transmute(raw);
+        let mut buffer = vec![0u32; 8192];
+        let mut needed = 0u32;
+        let bytes = (buffer.len() * 4) as u32;
+        if !enumerate(buffer.as_mut_ptr(), bytes, &mut needed).as_bool() {
+            return false;
+        }
+        let count = (needed / 4) as usize;
+        buffer[..count.min(buffer.len())].contains(&pid)
+    }
+}
+
+/// True when the payload DLL is visible in this process's module list.
+fn self_module_visible() -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
+        TH32CS_SNAPMODULE32,
+    };
+
+    unsafe {
+        let Ok(snapshot) =
+            CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, std::process::id())
+        else {
+            return false;
+        };
+        let mut entry = MODULEENTRY32W {
+            dwSize: size_of::<MODULEENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut visible = false;
+        if Module32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let name = String::from_utf16_lossy(&entry.szModule).to_ascii_lowercase();
+                if name.contains("proctor_guard") || name.contains("oc_guard") {
+                    visible = true;
+                    break;
+                }
+                entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
+                if Module32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        visible
+    }
+}
+
 /// `EnumProcesses` path that the injected payload hooks.
 fn pid_in_enum_processes(pid: u32) -> bool {
     use windows::Win32::System::ProcessStatus::EnumProcesses;
@@ -288,7 +350,11 @@ fn probe(args: &[String]) -> Result<(), String> {
             .unwrap_or(false)
     };
     let proc_enum = pid != 0 && pid_in_enum_processes(pid);
-    let proc_json = format!(",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum}");
+    let self_module = self_module_visible();
+    let proc_enum_getproc = pid != 0 && pid_in_enum_processes_via_getproc(pid);
+    let proc_json = format!(
+        ",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum},\"self_module\":{self_module},\"proc_enum_getproc\":{proc_enum_getproc}"
+    );
 
     if json {
         let visible: Vec<&ProbeRow> = ctx.rows.iter().filter(|row| row.visible).collect();
@@ -338,7 +404,7 @@ fn probe(args: &[String]) -> Result<(), String> {
         );
     } else {
         println!(
-            "hud_pid={pid} windows={} proc_toolhelp={proc_toolhelp} proc_enum={proc_enum}",
+            "hud_pid={pid} windows={} proc_toolhelp={proc_toolhelp} proc_enum={proc_enum} self_module={self_module} proc_enum_getproc={proc_enum_getproc}",
             ctx.rows.len()
         );
         for row in &ctx.rows {
@@ -499,6 +565,8 @@ fn demo() -> Result<(), String> {
     let hwnd = parse_json_u64(&baseline_out, "first_hwnd").unwrap_or(0) as usize;
     let baseline_toolhelp = parse_json_bool(&baseline_out, "proc_toolhelp").unwrap_or(false);
     let baseline_enum = parse_json_bool(&baseline_out, "proc_enum").unwrap_or(false);
+    let baseline_enum_getproc =
+        parse_json_bool(&baseline_out, "proc_enum_getproc").unwrap_or(false);
 
     if baseline_windows == 0 || hwnd == 0 {
         let _ = hud.kill();
@@ -527,6 +595,8 @@ fn demo() -> Result<(), String> {
     let hooked_affinity = parse_json_u64(&hooked_out, "affinity_direct");
     let hooked_toolhelp = parse_json_bool(&hooked_out, "proc_toolhelp").unwrap_or(true);
     let hooked_enum = parse_json_bool(&hooked_out, "proc_enum").unwrap_or(true);
+    let hooked_self_module = parse_json_bool(&hooked_out, "self_module").unwrap_or(true);
+    let hooked_enum_getproc = parse_json_bool(&hooked_out, "proc_enum_getproc").unwrap_or(true);
     let _ = hud.kill();
 
     println!("baseline: {baseline_out}");
@@ -534,22 +604,32 @@ fn demo() -> Result<(), String> {
     if let Err(err) = injected {
         return Err(format!("injection failed: {err}"));
     }
-    let baseline_flagged = baseline_affinity == Some(0x11) && baseline_toolhelp && baseline_enum;
-    let hooked_clean =
-        hooked_windows == 0 && hooked_affinity == Some(0) && !hooked_toolhelp && !hooked_enum;
+    let baseline_flagged = baseline_affinity == Some(0x11)
+        && baseline_toolhelp
+        && baseline_enum
+        && baseline_enum_getproc;
+    let hooked_clean = hooked_windows == 0
+        && hooked_affinity == Some(0)
+        && !hooked_toolhelp
+        && !hooked_enum
+        && !hooked_self_module
+        && !hooked_enum_getproc;
     println!(
-        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} | hooked visible={} affinity={:?} toolhelp={} enum={}",
+        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} enum_getproc={} | hooked visible={} affinity={:?} toolhelp={} enum={} self_module={} enum_getproc={}",
         baseline_windows,
         baseline_affinity.unwrap_or(0),
         baseline_toolhelp,
         baseline_enum,
+        baseline_enum_getproc,
         hooked_windows,
         hooked_affinity,
         hooked_toolhelp,
-        hooked_enum
+        hooked_enum,
+        hooked_self_module,
+        hooked_enum_getproc
     );
     if baseline_flagged && hooked_clean {
-        println!("PASS: capture-affinity marker and window both hidden from the agent view");
+        println!("PASS: window, process, module and run-time GetProcAddress paths all hidden");
         Ok(())
     } else {
         Err("FAIL: hook did not hide the complete detection surface".to_string())

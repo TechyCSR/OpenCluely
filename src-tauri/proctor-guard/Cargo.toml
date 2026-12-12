@@ -30,5 +30,6 @@ windows = { version = "0.62", features = [
   "Win32_System_Threading",
   "Win32_Devices_Communication",
   "Win32_Graphics_Gdi",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }

@@ -15,6 +15,7 @@ use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDL
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, WriteFile,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, VkKeyScanExW};
 use windows::core::HSTRING;
 
 pub const DEFAULT_BAUD: u32 = 115_200;
@@ -29,8 +30,9 @@ pub fn configured_baud() -> u32 {
         .unwrap_or(DEFAULT_BAUD)
 }
 
-/// USB HID keyboard usage page 0x07 scancodes for printable US layout.
-pub fn key_for(ch: char) -> Result<(u8, u8), String> {
+/// USB HID keyboard usage page 0x07 scancodes for the US layout. The active
+/// layout is tried first; this table is the fallback.
+pub fn key_for_us(ch: char) -> Result<(u8, u8), String> {
     let (shift, code) = match ch {
         'a'..='z' => (0u8, 0x04 + (ch as u8 - b'a')),
         'A'..='Z' => (0x02, 0x04 + (ch as u8 - b'A')),
@@ -96,6 +98,56 @@ pub const FRAME_LEN: usize = 14;
 
 fn checksum(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0u8, |acc, byte| acc.wrapping_add(*byte))
+}
+
+/// Maps a virtual-key code to a USB HID usage code.
+fn vk_to_hid(vk: u32) -> Option<u8> {
+    Some(match vk {
+        0x41..=0x5A => 0x04 + (vk as u8 - 0x41), // A-Z
+        0x31..=0x39 => 0x1E + (vk as u8 - 0x31), // 1-9
+        0x30 => 0x27,                            // 0
+        0x0D => 0x28,                            // Enter
+        0x1B => 0x29,                            // Escape
+        0x08 => 0x2A,                            // Backspace
+        0x09 => 0x2B,                            // Tab
+        0x20 => 0x2C,                            // Space
+        0xBD => 0x2D,                            // -
+        0xBB => 0x2E,                            // =
+        0xDB => 0x2F,                            // [
+        0xDD => 0x30,                            // ]
+        0xDC => 0x31,                            // \
+        0xBA => 0x33,                            // ;
+        0xDE => 0x34,                            // '
+        0xC0 => 0x35,                            // `
+        0xBC => 0x36,                            // ,
+        0xBE => 0x37,                            // .
+        0xBF => 0x38,                            // /
+        0xE2 => 0x64,                            // ISO extra key
+        _ => return None,
+    })
+}
+
+/// Resolves a character with the active keyboard layout. `VkKeyScanExW`
+/// returns the virtual key and shift state that produce the character, so the
+/// same text types correctly on AZERTY, QWERTZ and other layouts.
+pub fn key_for(ch: char) -> Result<(u8, u8), String> {
+    let mut buf = [0u16; 2];
+    let encoded = ch.encode_utf16(&mut buf);
+    if encoded.len() == 1 {
+        let layout = unsafe { GetKeyboardLayout(0) };
+        let scan = unsafe { VkKeyScanExW(buf[0], layout) };
+        if scan != -1 {
+            let vk = u32::from(scan as u16 & 0xFF);
+            let shift = ((scan as u16) >> 8) & 0xFF;
+            if shift & !0x01 == 0
+                && let Some(code) = vk_to_hid(vk)
+            {
+                let modifier = if shift & 0x01 != 0 { 0x02 } else { 0 };
+                return Ok((modifier, code));
+            }
+        }
+    }
+    key_for_us(ch)
 }
 
 /// CH9329 keyboard frame. The last byte is the low 8 bits of the sum of the
@@ -300,12 +352,23 @@ mod tests {
 
     #[test]
     fn us_layout_maps_letters_digits_and_shifted_symbols() {
-        assert_eq!(key_for('a').unwrap(), (0, 0x04));
-        assert_eq!(key_for('Z').unwrap(), (0x02, 0x1D));
-        assert_eq!(key_for('0').unwrap(), (0, 0x27));
-        assert_eq!(key_for('!').unwrap(), (0x02, 0x1E));
-        assert_eq!(key_for('\n').unwrap(), (0, 0x28));
-        assert!(key_for('é').is_err());
+        assert_eq!(key_for_us('a').unwrap(), (0, 0x04));
+        assert_eq!(key_for_us('Z').unwrap(), (0x02, 0x1D));
+        assert_eq!(key_for_us('0').unwrap(), (0, 0x27));
+        assert_eq!(key_for_us('!').unwrap(), (0x02, 0x1E));
+        assert_eq!(key_for_us('\n').unwrap(), (0, 0x28));
+        assert!(key_for_us('é').is_err());
+    }
+
+    #[test]
+    fn virtual_keys_map_to_hid_usages() {
+        assert_eq!(vk_to_hid(0x41), Some(0x04)); // A
+        assert_eq!(vk_to_hid(0x5A), Some(0x1D)); // Z
+        assert_eq!(vk_to_hid(0x31), Some(0x1E)); // 1
+        assert_eq!(vk_to_hid(0x30), Some(0x27)); // 0
+        assert_eq!(vk_to_hid(0xBD), Some(0x2D)); // -
+        assert_eq!(vk_to_hid(0xBF), Some(0x38)); // /
+        assert_eq!(vk_to_hid(0x70), None); // F1
     }
 
     #[test]

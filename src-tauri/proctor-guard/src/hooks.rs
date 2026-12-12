@@ -8,21 +8,28 @@
 //! * `GetWindowDisplayAffinity` reports `WDA_NONE` for it
 //! * its class and title read as a normal Chromium widget and an empty string
 //! * the OpenCluely PID is absent from Toolhelp and `EnumProcesses` lists
+//! * the payload DLL itself is absent from module lists and `GetModuleHandleW`
 //!
 //! The code bytes of user32/kernel32 are never modified, so prologue and
-//! integrity scans do not detect the hook. A caller that resolves the APIs
-//! through `GetProcAddress` after injection bypasses IAT patching.
+//! integrity scans do not detect the hook. A caller that resolves an API with
+//! `GetProcAddress` after injection gets the replacement, and a watchdog
+//! re-patches modules that the target loads later.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use windows::Win32::Foundation::{CloseHandle, FALSE, HANDLE, HWND, LPARAM, TRUE};
+use std::sync::{Mutex, OnceLock};
+use windows::Win32::Foundation::{
+    CloseHandle, FALSE, FARPROC, HANDLE, HMODULE, HWND, LPARAM, TRUE,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, PROCESSENTRY32W,
     TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
 };
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetProcessId};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, WNDENUMPROC};
-use windows::core::BOOL;
-use windows::core::PWSTR;
+use windows::core::{BOOL, PCSTR, PCWSTR, PWSTR};
 
 use crate::state;
 
@@ -42,9 +49,23 @@ static ORIG_FIND_WINDOW_EX: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PROCESS32_FIRST: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PROCESS32_NEXT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ENUM_PROCESSES: AtomicUsize = AtomicUsize::new(0);
+static ORIG_K32_ENUM_PROCESSES: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_PROC_ADDRESS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_ENUM_PROCESS_MODULES: AtomicUsize = AtomicUsize::new(0);
+static ORIG_ENUM_PROCESS_MODULES_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_K32_ENUM_PROCESS_MODULES: AtomicUsize = AtomicUsize::new(0);
+static ORIG_K32_ENUM_PROCESS_MODULES_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_MODULE32_FIRST: AtomicUsize = AtomicUsize::new(0);
+static ORIG_MODULE32_NEXT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_MODULE_HANDLE_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_MODULE_FILE_NAME: AtomicUsize = AtomicUsize::new(0);
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+static WATCHDOG: AtomicBool = AtomicBool::new(false);
+static STOP_WATCHDOG: AtomicBool = AtomicBool::new(false);
 static PATCHED_SITES: AtomicUsize = AtomicUsize::new(0);
+static OWN_BASE: AtomicUsize = AtomicUsize::new(0);
 
 type EnumWindowsFn = unsafe extern "system" fn(WNDENUMPROC, LPARAM) -> BOOL;
 type EnumChildWindowsFn = unsafe extern "system" fn(HWND, WNDENUMPROC, LPARAM) -> BOOL;
@@ -53,11 +74,18 @@ type DisplayAffinityFn = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
 type ClassNameFn = unsafe extern "system" fn(HWND, PWSTR, i32) -> i32;
 type WindowTextFn = unsafe extern "system" fn(HWND, PWSTR, i32) -> i32;
 type WindowTextLenFn = unsafe extern "system" fn(HWND) -> i32;
-type FindWindowFn = unsafe extern "system" fn(windows::core::PCWSTR, windows::core::PCWSTR) -> HWND;
-type FindWindowExFn =
-    unsafe extern "system" fn(HWND, HWND, windows::core::PCWSTR, windows::core::PCWSTR) -> HWND;
+type FindWindowFn = unsafe extern "system" fn(PCWSTR, PCWSTR) -> HWND;
+type FindWindowExFn = unsafe extern "system" fn(HWND, HWND, PCWSTR, PCWSTR) -> HWND;
 type Process32Fn = unsafe extern "system" fn(HANDLE, *mut PROCESSENTRY32W) -> BOOL;
 type EnumProcessesFn = unsafe extern "system" fn(*mut u32, u32, *mut u32) -> BOOL;
+type GetProcAddressFn = unsafe extern "system" fn(HMODULE, PCSTR) -> FARPROC;
+type EnumProcessModulesFn = unsafe extern "system" fn(HANDLE, *mut HMODULE, u32, *mut u32) -> BOOL;
+type EnumProcessModulesExFn =
+    unsafe extern "system" fn(HANDLE, *mut HMODULE, u32, *mut u32, u32) -> BOOL;
+type Module32Fn = unsafe extern "system" fn(HANDLE, *mut MODULEENTRY32W) -> BOOL;
+type GetModuleHandleFn = unsafe extern "system" fn(PCWSTR) -> HMODULE;
+type GetModuleHandleExFn = unsafe extern "system" fn(u32, PCWSTR, *mut HMODULE) -> BOOL;
+type GetModuleFileNameFn = unsafe extern "system" fn(HMODULE, PWSTR, u32) -> u32;
 
 #[inline]
 unsafe fn orig<T: Copy>(slot: &AtomicUsize) -> Option<T> {
@@ -286,7 +314,9 @@ unsafe extern "system" fn enum_processes_hook(
     bytes: u32,
     needed: *mut u32,
 ) -> BOOL {
-    let Some(original) = (unsafe { orig::<EnumProcessesFn>(&ORIG_ENUM_PROCESSES) }) else {
+    let Some(original) = (unsafe { orig::<EnumProcessesFn>(&ORIG_ENUM_PROCESSES) })
+        .or_else(|| unsafe { orig::<EnumProcessesFn>(&ORIG_K32_ENUM_PROCESSES) })
+    else {
         return FALSE;
     };
     let ok = unsafe { original(buffer, bytes, needed) };
@@ -308,6 +338,217 @@ unsafe extern "system" fn enum_processes_hook(
     }
     unsafe { *needed = (write * 4) as u32 };
     TRUE
+}
+
+// ---------------------------------------------------------------------------
+// Module hiding
+// ---------------------------------------------------------------------------
+
+/// Base address of this payload in the target process. `VirtualQuery` does not
+/// go through the loader, so it works before any hook is installed and cannot
+/// recurse through the `GetModuleHandleExW` hook.
+fn own_base() -> usize {
+    let cached = OWN_BASE.load(Ordering::Acquire);
+    if cached != 0 {
+        return cached;
+    }
+    let address = OcGuardInstall as *const () as *const std::ffi::c_void;
+    let mut info = MEMORY_BASIC_INFORMATION::default();
+    let written = unsafe {
+        VirtualQuery(
+            Some(address),
+            &mut info,
+            size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if written == 0 {
+        return 0;
+    }
+    let base = info.AllocationBase as usize;
+    if base != 0 {
+        OWN_BASE.store(base, Ordering::Release);
+    }
+    base
+}
+
+fn same_current_process(process: HANDLE) -> bool {
+    unsafe { GetProcessId(process) == GetCurrentProcessId() }
+}
+
+unsafe fn filter_module_array(modules: *mut HMODULE, needed: *mut u32) {
+    let own = own_base();
+    if own == 0 || modules.is_null() || needed.is_null() {
+        return;
+    }
+    let count = (unsafe { *needed } as usize) / size_of::<HMODULE>();
+    let mut write = 0usize;
+    for read in 0..count {
+        let handle = unsafe { *modules.add(read) };
+        if handle.0 as usize != own {
+            unsafe { *modules.add(write) = handle };
+            write += 1;
+        }
+    }
+    unsafe { *needed = (write * size_of::<HMODULE>()) as u32 };
+}
+
+fn is_own_module_entry(entry: *const MODULEENTRY32W, own: usize) -> bool {
+    if entry.is_null() {
+        return false;
+    }
+    unsafe { (*entry).hModule.0 as usize == own || (*entry).modBaseAddr as usize == own }
+}
+
+unsafe extern "system" fn enum_process_modules_hook(
+    process: HANDLE,
+    modules: *mut HMODULE,
+    capacity: u32,
+    needed: *mut u32,
+) -> BOOL {
+    let Some(original) = (unsafe { orig::<EnumProcessModulesFn>(&ORIG_ENUM_PROCESS_MODULES) })
+    else {
+        return FALSE;
+    };
+    let ok = unsafe { original(process, modules, capacity, needed) };
+    if ok.as_bool() && same_current_process(process) {
+        unsafe { filter_module_array(modules, needed) };
+    }
+    ok
+}
+
+unsafe extern "system" fn enum_process_modules_ex_hook(
+    process: HANDLE,
+    modules: *mut HMODULE,
+    capacity: u32,
+    needed: *mut u32,
+    filter: u32,
+) -> BOOL {
+    let Some(original) = (unsafe { orig::<EnumProcessModulesExFn>(&ORIG_ENUM_PROCESS_MODULES_EX) })
+    else {
+        return FALSE;
+    };
+    let ok = unsafe { original(process, modules, capacity, needed, filter) };
+    if ok.as_bool() && same_current_process(process) {
+        unsafe { filter_module_array(modules, needed) };
+    }
+    ok
+}
+
+unsafe extern "system" fn k32_enum_process_modules_hook(
+    process: HANDLE,
+    modules: *mut HMODULE,
+    capacity: u32,
+    needed: *mut u32,
+) -> BOOL {
+    let Some(original) = (unsafe { orig::<EnumProcessModulesFn>(&ORIG_K32_ENUM_PROCESS_MODULES) })
+    else {
+        return FALSE;
+    };
+    let ok = unsafe { original(process, modules, capacity, needed) };
+    if ok.as_bool() && same_current_process(process) {
+        unsafe { filter_module_array(modules, needed) };
+    }
+    ok
+}
+
+unsafe extern "system" fn k32_enum_process_modules_ex_hook(
+    process: HANDLE,
+    modules: *mut HMODULE,
+    capacity: u32,
+    needed: *mut u32,
+    filter: u32,
+) -> BOOL {
+    let Some(original) =
+        (unsafe { orig::<EnumProcessModulesExFn>(&ORIG_K32_ENUM_PROCESS_MODULES_EX) })
+    else {
+        return FALSE;
+    };
+    let ok = unsafe { original(process, modules, capacity, needed, filter) };
+    if ok.as_bool() && same_current_process(process) {
+        unsafe { filter_module_array(modules, needed) };
+    }
+    ok
+}
+
+unsafe extern "system" fn module32_first_hook(
+    snapshot: HANDLE,
+    entry: *mut MODULEENTRY32W,
+) -> BOOL {
+    let Some(original) = (unsafe { orig::<Module32Fn>(&ORIG_MODULE32_FIRST) }) else {
+        return FALSE;
+    };
+    let own = own_base();
+    loop {
+        let ok = unsafe { original(snapshot, entry) };
+        if !ok.as_bool() || own == 0 || !is_own_module_entry(entry, own) {
+            return ok;
+        }
+    }
+}
+
+unsafe extern "system" fn module32_next_hook(snapshot: HANDLE, entry: *mut MODULEENTRY32W) -> BOOL {
+    let Some(original) = (unsafe { orig::<Module32Fn>(&ORIG_MODULE32_NEXT) }) else {
+        return FALSE;
+    };
+    let own = own_base();
+    loop {
+        let ok = unsafe { original(snapshot, entry) };
+        if !ok.as_bool() || own == 0 || !is_own_module_entry(entry, own) {
+            return ok;
+        }
+    }
+}
+
+unsafe extern "system" fn module_handle_hook(name: PCWSTR) -> HMODULE {
+    let Some(original) = (unsafe { orig::<GetModuleHandleFn>(&ORIG_MODULE_HANDLE) }) else {
+        return HMODULE(std::ptr::null_mut());
+    };
+    let found = unsafe { original(name) };
+    if found.0 as usize == own_base() {
+        return HMODULE(std::ptr::null_mut());
+    }
+    found
+}
+
+unsafe extern "system" fn module_handle_ex_hook(
+    flags: u32,
+    name: PCWSTR,
+    module: *mut HMODULE,
+) -> BOOL {
+    let Some(original) = (unsafe { orig::<GetModuleHandleExFn>(&ORIG_MODULE_HANDLE_EX) }) else {
+        return FALSE;
+    };
+    let ok = unsafe { original(flags, name, module) };
+    if ok.as_bool() && !module.is_null() && unsafe { (*module).0 as usize } == own_base() {
+        unsafe { (*module).0 = std::ptr::null_mut() };
+        return FALSE;
+    }
+    ok
+}
+
+unsafe extern "system" fn module_file_name_hook(module: HMODULE, buffer: PWSTR, size: u32) -> u32 {
+    if module.0 as usize == own_base() {
+        return 0;
+    }
+    match unsafe { orig::<GetModuleFileNameFn>(&ORIG_MODULE_FILE_NAME) } {
+        Some(original) => unsafe { original(module, buffer, size) },
+        None => 0,
+    }
+}
+
+/// `GetProcAddress` returns the replacement for a watched export. The real
+/// export is resolved first, so a name the module does not export is unchanged.
+unsafe extern "system" fn get_proc_address_hook(module: HMODULE, name: PCSTR) -> FARPROC {
+    let original = unsafe { orig::<GetProcAddressFn>(&ORIG_GET_PROC_ADDRESS) }?;
+    let resolved = unsafe { original(module, name) };
+    if resolved.is_none() || name.is_null() {
+        return resolved;
+    }
+    let bytes = unsafe { std::ffi::CStr::from_ptr(name.0.cast()) }.to_bytes();
+    if let Some((_, replacement, _)) = find_target(bytes) {
+        return Some(unsafe { std::mem::transmute_copy(&replacement) });
+    }
+    resolved
 }
 
 // ---------------------------------------------------------------------------
@@ -344,8 +585,21 @@ fn pointer_slot_protect(slot: *mut usize, value: usize) -> bool {
     true
 }
 
-unsafe fn patch_iat(base: *mut u8, targets: &[(&[u8], usize, &AtomicUsize)]) -> usize {
-    if base.is_null() {
+struct Target {
+    name: &'static [u8],
+    replacement: usize,
+    original: &'static AtomicUsize,
+}
+
+fn find_target(name: &[u8]) -> Option<(&'static [u8], usize, &'static AtomicUsize)> {
+    target_table()
+        .iter()
+        .find(|target| target.name == name)
+        .map(|target| (target.name, target.replacement, target.original))
+}
+
+unsafe fn patch_iat(base: *mut u8, targets: &[Target]) -> usize {
+    if base.is_null() || base as usize == own_base() {
         return 0;
     }
     let dos_magic = unsafe { *(base as *const u16) };
@@ -406,14 +660,14 @@ unsafe fn patch_iat(base: *mut u8, targets: &[(&[u8], usize, &AtomicUsize)]) -> 
                 let hint_name = unsafe { base.add(name_rva) } as *const u8;
                 let c_name = unsafe { std::ffi::CStr::from_ptr(hint_name.add(2) as *const i8) };
                 let bytes = c_name.to_bytes();
-                if let Some((_, replacement, original)) =
-                    targets.iter().find(|(name, _, _)| *name == bytes)
-                {
+                if let Some(target) = targets.iter().find(|target| target.name == bytes) {
                     let slot = unsafe { slots.add(index) };
                     let current = unsafe { std::ptr::read_unaligned(slot) };
-                    if current != *replacement && pointer_slot_protect(slot, *replacement) {
+                    if current != target.replacement
+                        && pointer_slot_protect(slot, target.replacement)
+                    {
                         record_site(slot as usize, current);
-                        let _ = original.compare_exchange(
+                        let _ = target.original.compare_exchange(
                             0,
                             current,
                             Ordering::AcqRel,
@@ -433,68 +687,123 @@ fn hook_addr(hook: *const ()) -> usize {
     hook as usize
 }
 
-fn target_table() -> [(&'static [u8], usize, &'static AtomicUsize); 12] {
+fn target_table() -> [Target; 23] {
     [
-        (
-            b"EnumWindows",
-            hook_addr(enum_windows_hook as *const ()),
-            &ORIG_ENUM_WINDOWS,
-        ),
-        (
-            b"EnumChildWindows",
-            hook_addr(enum_child_windows_hook as *const ()),
-            &ORIG_ENUM_CHILD_WINDOWS,
-        ),
-        (
-            b"EnumThreadWindows",
-            hook_addr(enum_thread_windows_hook as *const ()),
-            &ORIG_ENUM_THREAD_WINDOWS,
-        ),
-        (
-            b"GetWindowDisplayAffinity",
-            hook_addr(display_affinity_hook as *const ()),
-            &ORIG_DISPLAY_AFFINITY,
-        ),
-        (
-            b"GetClassNameW",
-            hook_addr(class_name_hook as *const ()),
-            &ORIG_CLASS_NAME,
-        ),
-        (
-            b"GetWindowTextW",
-            hook_addr(window_text_hook as *const ()),
-            &ORIG_WINDOW_TEXT,
-        ),
-        (
-            b"GetWindowTextLengthW",
-            hook_addr(window_text_len_hook as *const ()),
-            &ORIG_WINDOW_TEXT_LEN,
-        ),
-        (
-            b"FindWindowW",
-            hook_addr(find_window_hook as *const ()),
-            &ORIG_FIND_WINDOW,
-        ),
-        (
-            b"FindWindowExW",
-            hook_addr(find_window_ex_hook as *const ()),
-            &ORIG_FIND_WINDOW_EX,
-        ),
-        (
-            b"Process32FirstW",
-            hook_addr(process32_first_hook as *const ()),
-            &ORIG_PROCESS32_FIRST,
-        ),
-        (
-            b"Process32NextW",
-            hook_addr(process32_next_hook as *const ()),
-            &ORIG_PROCESS32_NEXT,
-        ),
-        (
-            b"EnumProcesses",
-            hook_addr(enum_processes_hook as *const ()),
-            &ORIG_ENUM_PROCESSES,
-        ),
+        Target {
+            name: b"EnumWindows",
+            replacement: hook_addr(enum_windows_hook as *const ()),
+            original: &ORIG_ENUM_WINDOWS,
+        },
+        Target {
+            name: b"EnumChildWindows",
+            replacement: hook_addr(enum_child_windows_hook as *const ()),
+            original: &ORIG_ENUM_CHILD_WINDOWS,
+        },
+        Target {
+            name: b"EnumThreadWindows",
+            replacement: hook_addr(enum_thread_windows_hook as *const ()),
+            original: &ORIG_ENUM_THREAD_WINDOWS,
+        },
+        Target {
+            name: b"GetWindowDisplayAffinity",
+            replacement: hook_addr(display_affinity_hook as *const ()),
+            original: &ORIG_DISPLAY_AFFINITY,
+        },
+        Target {
+            name: b"GetClassNameW",
+            replacement: hook_addr(class_name_hook as *const ()),
+            original: &ORIG_CLASS_NAME,
+        },
+        Target {
+            name: b"GetWindowTextW",
+            replacement: hook_addr(window_text_hook as *const ()),
+            original: &ORIG_WINDOW_TEXT,
+        },
+        Target {
+            name: b"GetWindowTextLengthW",
+            replacement: hook_addr(window_text_len_hook as *const ()),
+            original: &ORIG_WINDOW_TEXT_LEN,
+        },
+        Target {
+            name: b"FindWindowW",
+            replacement: hook_addr(find_window_hook as *const ()),
+            original: &ORIG_FIND_WINDOW,
+        },
+        Target {
+            name: b"FindWindowExW",
+            replacement: hook_addr(find_window_ex_hook as *const ()),
+            original: &ORIG_FIND_WINDOW_EX,
+        },
+        Target {
+            name: b"Process32FirstW",
+            replacement: hook_addr(process32_first_hook as *const ()),
+            original: &ORIG_PROCESS32_FIRST,
+        },
+        Target {
+            name: b"Process32NextW",
+            replacement: hook_addr(process32_next_hook as *const ()),
+            original: &ORIG_PROCESS32_NEXT,
+        },
+        Target {
+            name: b"EnumProcesses",
+            replacement: hook_addr(enum_processes_hook as *const ()),
+            original: &ORIG_ENUM_PROCESSES,
+        },
+        Target {
+            name: b"K32EnumProcesses",
+            replacement: hook_addr(enum_processes_hook as *const ()),
+            original: &ORIG_K32_ENUM_PROCESSES,
+        },
+        Target {
+            name: b"GetProcAddress",
+            replacement: hook_addr(get_proc_address_hook as *const ()),
+            original: &ORIG_GET_PROC_ADDRESS,
+        },
+        Target {
+            name: b"EnumProcessModules",
+            replacement: hook_addr(enum_process_modules_hook as *const ()),
+            original: &ORIG_ENUM_PROCESS_MODULES,
+        },
+        Target {
+            name: b"EnumProcessModulesEx",
+            replacement: hook_addr(enum_process_modules_ex_hook as *const ()),
+            original: &ORIG_ENUM_PROCESS_MODULES_EX,
+        },
+        Target {
+            name: b"K32EnumProcessModules",
+            replacement: hook_addr(k32_enum_process_modules_hook as *const ()),
+            original: &ORIG_K32_ENUM_PROCESS_MODULES,
+        },
+        Target {
+            name: b"K32EnumProcessModulesEx",
+            replacement: hook_addr(k32_enum_process_modules_ex_hook as *const ()),
+            original: &ORIG_K32_ENUM_PROCESS_MODULES_EX,
+        },
+        Target {
+            name: b"Module32FirstW",
+            replacement: hook_addr(module32_first_hook as *const ()),
+            original: &ORIG_MODULE32_FIRST,
+        },
+        Target {
+            name: b"Module32NextW",
+            replacement: hook_addr(module32_next_hook as *const ()),
+            original: &ORIG_MODULE32_NEXT,
+        },
+        Target {
+            name: b"GetModuleHandleW",
+            replacement: hook_addr(module_handle_hook as *const ()),
+            original: &ORIG_MODULE_HANDLE,
+        },
+        Target {
+            name: b"GetModuleHandleExW",
+            replacement: hook_addr(module_handle_ex_hook as *const ()),
+            original: &ORIG_MODULE_HANDLE_EX,
+        },
+        Target {
+            name: b"GetModuleFileNameW",
+            replacement: hook_addr(module_file_name_hook as *const ()),
+            original: &ORIG_MODULE_FILE_NAME,
+        },
     ]
 }
 
@@ -523,18 +832,90 @@ fn module_bases() -> Vec<*mut u8> {
     }
 }
 
+/// Lowercase Windows and System32 directory prefixes. Modules under either
+/// prefix are Windows images; their import tables stay untouched, so a
+/// forwarded API cannot call a hook inside the system DLL that forwards it.
+fn system_prefixes() -> &'static [String] {
+    static PREFIXES: OnceLock<Vec<String>> = OnceLock::new();
+    PREFIXES.get_or_init(|| {
+        let mut prefixes = Vec::new();
+        let mut buffer = [0u16; 260];
+        unsafe {
+            let len = GetWindowsDirectoryW(Some(&mut buffer)) as usize;
+            if len > 0 {
+                let dir = String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
+                prefixes.push(format!("{}\\", dir.trim_end_matches('\\')).to_ascii_lowercase());
+            }
+            let len = GetSystemDirectoryW(Some(&mut buffer)) as usize;
+            if len > 0 {
+                let dir = String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
+                prefixes.push(format!("{}\\", dir.trim_end_matches('\\')).to_ascii_lowercase());
+            }
+        }
+        prefixes
+    })
+}
+
+fn module_image_path(base: *mut u8) -> Option<String> {
+    let mut buffer = [0u16; 512];
+    let len = unsafe { GetModuleFileNameW(Some(HMODULE(base.cast())), &mut buffer) } as usize;
+    if len == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..len.min(buffer.len())]).to_ascii_lowercase())
+}
+
+fn is_system_module(base: *mut u8) -> bool {
+    let Some(path) = module_image_path(base) else {
+        return false;
+    };
+    system_prefixes()
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
 static RESTORE: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
-/// Patches every module's import table. Idempotent, and retries briefly to
-/// catch a module that the target loads right after injection.
+/// Re-patches modules that the target loads after the first install.
+fn start_watchdog() {
+    if WATCHDOG.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(|| {
+        while !STOP_WATCHDOG.load(Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            if STOP_WATCHDOG.load(Ordering::Acquire) {
+                break;
+            }
+            let targets = target_table();
+            let mut patched = 0usize;
+            for base in module_bases() {
+                if is_system_module(base) {
+                    continue;
+                }
+                patched += unsafe { patch_iat(base, &targets) };
+            }
+            if patched > 0 {
+                PATCHED_SITES.fetch_add(patched, Ordering::AcqRel);
+            }
+        }
+    });
+}
+
+/// Patches every non-system module's import table. Idempotent, and retries
+/// briefly to catch a module that the target loads right after injection.
 pub fn install_hooks() -> usize {
     if INSTALLED.load(Ordering::Acquire) {
         return PATCHED_SITES.load(Ordering::Acquire);
     }
+    own_base();
     let targets = target_table();
     let mut patched = 0usize;
     for attempt in 0..10 {
         for base in module_bases() {
+            if is_system_module(base) {
+                continue;
+            }
             patched += unsafe { patch_iat(base, &targets) };
         }
         if patched > 0 {
@@ -544,10 +925,12 @@ pub fn install_hooks() -> usize {
     }
     INSTALLED.store(true, Ordering::Release);
     PATCHED_SITES.store(patched, Ordering::Release);
+    start_watchdog();
     patched
 }
 
 pub fn uninstall_hooks() -> usize {
+    STOP_WATCHDOG.store(true, Ordering::Release);
     let Ok(mut sites) = RESTORE.lock() else {
         return 0;
     };

@@ -37,7 +37,8 @@ which controls belong to the build and the operator instead of the code.
 - A payload DLL is injected into detected exam browsers. It spoofs
   `GetWindowDisplayAffinity` for the HUD window and hides the HUD from
   `EnumWindows`, `FindWindow`, `GetClassNameW`, `GetWindowTextW`,
-  `Process32FirstW/NextW` and `EnumProcesses`.
+  `Process32FirstW/NextW` and `EnumProcesses`. It also hides itself from
+  module lists and resolves the same replacements through `GetProcAddress`.
 - `proctor_guard::hid` types through a CH9329 board or the Pico bridge in
   `src-tauri/proctor-guard/firmware`. The keys arrive as real USB reports and
   carry no `LLKHF_INJECTED` flag.

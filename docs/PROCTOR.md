@@ -24,9 +24,15 @@ The first three gaps are covered by `src-tauri/proctor-guard`.
    plus any name in `OPENCLUELY_PROCTOR_PATTERNS`).
 3. For each new target it calls `CreateRemoteThread(LoadLibraryW)` with
    `oc_guard.dll`. The DLL finds the shared state, reads the HUD PID and hooks
-   the import tables of every loaded module.
-4. The hooks return "no window" and "no process" for the HUD only. Other
+   the import tables of the target's own modules and its non-system DLLs.
+4. Windows DLLs stay untouched, so a forwarded API cannot call a hook inside
+   the DLL that forwards it.
+5. The hooks return "no window" and "no process" for the HUD only. Other
    windows and processes pass through unchanged.
+6. `GetProcAddress` returns the same replacements to a caller that resolves an
+   API at run time, and a watchdog re-patches modules that load later.
+7. The payload hides its own module from `Module32FirstW/NextW`,
+   `EnumProcessModules*`, `GetModuleHandleW/ExW` and `GetModuleFileNameW`.
 
 The hooks are in the target process. They do not patch kernel structures and
 they do not need a driver. When the target exits, the hooks exit with it.
@@ -69,8 +75,10 @@ Commands:
 
 The HID path ignores `typer_trim_indent`. Indentation is typed as written.
 
-Characters outside the US HID keymap (for example `é`) return an error. The
-clipboard paste path still works for those.
+`key_for` resolves each character with the active keyboard layout, so AZERTY,
+QWERTZ and other layouts type their own characters. Characters that need Ctrl
+or Alt (for example AltGr symbols) and characters that are not on the keyboard
+return an error. The clipboard paste path still works for those.
 
 ## CLI
 
@@ -84,21 +92,25 @@ proctor-guard.exe demo
 ```
 
 `demo` starts a fixture HUD, runs one probe before injection and one after,
-and prints PASS when the marker, the window and the process entry are all
-hidden.
+and prints PASS when the marker, the window, the process entries, the payload
+module and the run-time `GetProcAddress` path are all hidden.
 
 ## Limits
 
-- The payload needs the same integrity level as the target. A browser that
-  runs elevated, or with a protected process light policy, rejects the
-  remote thread.
+- A browser that runs elevated rejects the remote thread. The guard reports the
+  denied `OpenProcess`, and restarting OpenCluely as administrator fixes it.
+  Protected Process Light (PPL) rejects the same call even for an
+  administrator, and only a signed driver can inject.
 - Kernel drivers, ETW providers and screen captures taken below the window
   manager still see the HUD. `WDA_EXCLUDEFROMCAPTURE` hides the window from
   `PrintWindow` and the Desktop Duplication API, not from a camera pointed at
   the screen.
-- The guard does not stop an agent from listing loaded modules in its own
-  process. The DLL name, `oc_guard.dll`, is visible there.
-- Hook coverage is per import table. A target that resolves a function with
-  `GetProcAddress` at runtime, or calls the native API directly, bypasses the
-  hook.
-- The US HID keymap is the only layout. Non-US layouts type wrong characters.
+- An agent that walks the PEB loader list directly, without `Module32*`,
+  `EnumProcessModules*` or `GetModuleHandleW`, can still find `oc_guard.dll`.
+  The guard hides the module from those APIs, not from raw PEB reads.
+- Hooks cover the import tables of non-system modules. A target that calls
+  `ntdll` directly (`NtQuerySystemInformation`, `NtUserBuildHwndList`) bypasses
+  them.
+- The HID path maps characters with the active keyboard layout. Characters
+  that need Ctrl or Alt, and characters that are not on the keyboard, return an
+  error. The clipboard path covers them.

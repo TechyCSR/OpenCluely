@@ -105,7 +105,15 @@ pub fn inject_dll(pid: u32, dll: &Path) -> Result<(), String> {
             false,
             pid,
         )
-        .map_err(|e| format!("OpenProcess({pid}) failed: {e}"))?;
+        .map_err(|e| {
+            if e.code().0 as u32 == 5 {
+                format!(
+                    "OpenProcess({pid}) was denied; the target runs at a higher integrity level. Restart OpenCluely as administrator."
+                )
+            } else {
+                format!("OpenProcess({pid}) failed: {e}")
+            }
+        })?;
 
         let result = (|| -> Result<(), String> {
             let mut wow64 = BOOL(0);
