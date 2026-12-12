@@ -1191,6 +1191,28 @@ fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Model ids that the provider lists, for the model picker of a route. A key typed in the
+/// field is used before it is saved; otherwise the stored key.
+#[tauri::command]
+async fn list_provider_models(
+    state: State<'_, AppState>,
+    provider: LlmProviderId,
+    api_key: Option<String>,
+    base_url: Option<String>,
+) -> Result<Vec<String>, String> {
+    let key = api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| secrets::load_api_key(ai::router::provider_name(provider)));
+    ai::model_list::list_provider_models(
+        &state.pipeline.http_client,
+        provider,
+        base_url.as_deref(),
+        key.as_deref(),
+    )
+    .await
+}
+
 #[tauri::command]
 fn get_candidate_profile(state: State<AppState>) -> CandidateProfile {
     state.profile.lock().map(|p| p.clone()).unwrap_or_default()
@@ -1733,6 +1755,7 @@ pub fn run() {
             open_external_url,
             get_candidate_profile,
             save_candidate_profile,
+            list_provider_models,
             save_skill_prompt,
             auto_type_text,
             start_tap_type,

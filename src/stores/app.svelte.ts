@@ -232,6 +232,18 @@ export function createHudClient() {
     async openExternalUrl(url: string): Promise<void> {
       return invoke('open_external_url', { url });
     },
+    /** Model ids that the provider lists for the typed or stored key; throws with the reason. */
+    async listProviderModels(
+      provider: LlmProviderId,
+      apiKey?: string,
+      baseUrl?: string
+    ): Promise<string[]> {
+      return invoke<string[]>('list_provider_models', {
+        provider,
+        apiKey: apiKey ?? null,
+        baseUrl: baseUrl ?? null,
+      });
+    },
     async getCandidateProfile(): Promise<CandidateProfile> {
       return invoke<CandidateProfile>('get_candidate_profile');
     },
