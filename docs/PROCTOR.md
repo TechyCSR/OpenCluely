@@ -25,7 +25,9 @@ capture-mode setting.
    plus any name in `OPENCLUELY_PROCTOR_PATTERNS`).
 3. For each new target it calls `CreateRemoteThread(LoadLibraryW)` with
    `oc_guard.dll`. The DLL finds the shared state, reads the HUD PID and hooks
-   the import tables of the target's own modules and its non-system DLLs.
+   the import tables of the target's own modules and its non-system DLLs. An
+   elevated target gets one UAC prompt and `oc_guard_cli_x64.exe`. A WOW64
+   target gets `oc_guard_cli_x86.exe`.
 4. Windows DLLs stay untouched, so a forwarded API cannot call a hook inside
    the DLL that forwards it.
 5. The hooks return "no window" and "no process" for the HUD only. Other
@@ -56,7 +58,8 @@ The script builds `proctor-guard` and copies the DLL to
 `src-tauri/resources/oc_guard.dll`. Tauri copies that file next to the app
 binary and into the NSIS bundle.
 
-The script also builds `oc_guard_x86.dll` and `oc_guard_cli_x86.exe` when the
+The script also stages `oc_guard_cli_x64.exe`, the helper that injects through
+UAC when a target runs elevated, and the 32-bit payload and helper when the
 `i686-pc-windows-gnu` Rust target and a 32-bit MinGW linker are installed.
 `Guard` runs the 32-bit helper for a WOW64 target, because a 64-bit process
 cannot resolve the 32-bit `LoadLibraryW` address or place the path in low
@@ -119,9 +122,9 @@ path are all hidden.
 
 ## Limits
 
-- A browser that runs at a higher integrity level rejects the remote thread.
-  The guard reports the denied `OpenProcess`, and restarting OpenCluely as
-  administrator fixes it.
+- A browser that runs at a higher integrity level triggers one UAC prompt. The
+  guard starts `oc_guard_cli_x64.exe` through UAC and the helper injects. If
+  the prompt is declined, the target stays unprotected.
 - A browser with Protected Process Light (PPL) rejects injection. PPL accepts
   only images signed by Microsoft's anti-malware certificate. A self-built
   driver cannot load while HVCI is on, which is the default on Windows 11, and

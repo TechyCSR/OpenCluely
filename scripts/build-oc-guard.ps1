@@ -42,8 +42,16 @@ if (-not (Test-Path $built)) {
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 Copy-Item $built $dest -Force
 
+$builtCli = Join-Path $crate "target\$Profile\proctor-guard.exe"
+if (-not (Test-Path $builtCli)) {
+    throw "helper not found: $builtCli"
+}
+$destCli = Join-Path $destDir 'oc_guard_cli_x64.exe'
+Copy-Item $builtCli $destCli -Force
+
 $size = (Get-Item $dest).Length
 Write-Host "staged $dest ($size bytes)"
+Write-Host "staged $destCli ($((Get-Item $destCli).Length) bytes)"
 
 # The 32-bit payload needs the i686 Rust target and a 32-bit MinGW linker.
 $targets = & rustup target list --installed

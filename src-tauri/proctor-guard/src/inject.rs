@@ -48,6 +48,26 @@ fn remote_thread(
     }
 }
 
+/// Starts the 64-bit helper through UAC. The helper injects and exits, so the
+/// OpenCluely process does not have to restart or run elevated itself.
+pub fn inject_elevated(cli: &Path, pid: u32, dll: &Path) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    use windows::core::{HSTRING, w};
+
+    let file = HSTRING::from(cli.as_os_str());
+    let parameters = HSTRING::from(format!("inject --pid {pid} --dll \"{}\"", dll.display()));
+    let result = unsafe { ShellExecuteW(None, w!("runas"), &file, &parameters, None, SW_HIDE) };
+    let code = result.0 as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "elevation was cancelled or failed (ShellExecute code {code})"
+        ))
+    }
+}
+
 /// Injects through a 32-bit helper, for a WOW64 target. A 64-bit process cannot
 /// resolve the 32-bit `LoadLibraryW` address or place the path in low memory.
 pub fn inject_via_helper(cli: &Path, pid: u32, dll: &Path) -> Result<(), String> {

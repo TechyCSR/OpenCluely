@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::inject::{inject_dll, inject_via_helper};
+use crate::inject::{inject_dll, inject_elevated, inject_via_helper};
 use crate::scan::{find_targets, patterns_from_env};
 use crate::state::StateWriter;
 
@@ -18,6 +18,8 @@ pub struct GuardConfig {
     /// Optional 32-bit payload and the 32-bit helper that injects it.
     pub dll_x86_path: Option<PathBuf>,
     pub cli_x86_path: Option<PathBuf>,
+    /// 64-bit helper used through UAC when the target runs elevated.
+    pub cli_x64_path: Option<PathBuf>,
     pub patterns: Vec<String>,
     pub interval: Duration,
 }
@@ -31,25 +33,38 @@ impl GuardConfig {
         let cli_x86_path = dir
             .map(|dir| dir.join("oc_guard_cli_x86.exe"))
             .filter(|path| path.is_file());
+        let cli_x64_path = dir
+            .map(|dir| dir.join("oc_guard_cli_x64.exe"))
+            .filter(|path| path.is_file());
         Self {
             app_pid,
             dll_path,
             dll_x86_path,
             cli_x86_path,
+            cli_x64_path,
             patterns: patterns_from_env(),
             interval: Duration::from_secs(2),
         }
     }
 
     /// Injects the payload that matches the target bitness. A 32-bit target
-    /// needs a 32-bit injector, so the helper does the work.
+    /// needs a 32-bit injector, so the helper does the work. An elevated target
+    /// gets one UAC prompt and a helper.
     fn injection_for(&self, pid: u32) -> Result<(), String> {
         if crate::inject::is_process_32bit(pid) == Some(true)
             && let (Some(cli), Some(dll)) = (&self.cli_x86_path, &self.dll_x86_path)
         {
             return inject_via_helper(cli, pid, dll);
         }
-        inject_dll(pid, &self.dll_path)
+        match inject_dll(pid, &self.dll_path) {
+            Err(err)
+                if err.contains("higher integrity level")
+                    && let Some(cli) = &self.cli_x64_path =>
+            {
+                inject_elevated(cli, pid, &self.dll_path)
+            }
+            other => other,
+        }
     }
 }
 
