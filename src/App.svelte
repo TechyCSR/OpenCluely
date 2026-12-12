@@ -6,6 +6,7 @@
   import { clonePlain } from './lib/clone';
   import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
+  import { shouldAutoAnswer } from './lib/autoAnswer';
   import type {
     AppSettings,
     AppUpdateState,
@@ -58,6 +59,7 @@
   let apiKeysConfigured = $state<Record<string, boolean>>({});
   let whisperModels = $state<WhisperModelSpec[]>([]);
   let downloadProgress = $state<ModelDownloadProgress | null>(null);
+  let whisperModelsFolder = $state('');
   let appLogs = $state<LogEntry[]>([]);
   let profile = $state<CandidateProfile>({ resumeSummary: '', targetRole: '', jobDescription: '' });
   let listening = $state(false);
@@ -98,6 +100,8 @@
   let bootLoaded = $state(false);
   let voiceRuntimeError = $state<string | null>(null);
   let lastVoiceConfigSig = '';
+  let lastAutoAnsweredId: string | null = null;
+  let hudVisible = true;
 
   const voiceReadiness = $derived(checkVoiceReadiness(settings, apiKeysConfigured, whisperModels));
   const aiReadiness = $derived(checkAiReadiness(settings, apiKeysConfigured));
@@ -111,8 +115,10 @@
     const sig = [
       settings.sttEngine,
       settings.whisperModel,
+      settings.geminiLiveModel,
       settings.audioSourceMode,
       installed,
+      Boolean(apiKeysConfigured.gemini),
       Boolean(apiKeysConfigured.groq),
       Boolean(apiKeysConfigured.deepgram),
       Boolean(apiKeysConfigured.azure_speech),
@@ -298,6 +304,7 @@
       settings = boot.settings;
       stealth = boot.stealth;
       answerOpen = boot.visibility.answerOpen;
+      hudVisible = boot.visibility.hudVisible;
       apiKeysConfigured = boot.apiKeysConfigured;
       syncChatsFromBackend(boot.chats, boot.activeChatId);
       bootLoaded = true;
@@ -357,6 +364,7 @@
       }),
       hud.onVisibilityChanged((snap) => {
         answerOpen = snap.answerOpen;
+        hudVisible = snap.hudVisible;
         if (snap.hudVisible || snap.answerOpen || snap.settingsOpen) {
           void refreshLiveReadiness();
         }
@@ -400,6 +408,21 @@
       }),
       hud.onTranscriptLine((line) => {
         liveTranscript = line;
+        // Only the pill sends, so each finished Speaker question goes to the AI once.
+        // Nothing is sent after a stop or a panic, or while the HUD is hidden.
+        if (
+          surface === 'pill' &&
+          listening &&
+          hudVisible &&
+          shouldAutoAnswer(line, {
+            enabled: settings.voiceAutoAnswer,
+            aiReady: aiReadiness.ready,
+            lastAnsweredId: lastAutoAnsweredId,
+          })
+        ) {
+          lastAutoAnsweredId = line.id;
+          void handleAskAiPrompt(line.text, 'voice');
+        }
       }),
       hud.onShortcutSnap(() => {
         if (surface === 'pill') {
@@ -470,6 +493,7 @@
         settings = boot.settings;
         stealth = boot.stealth;
         answerOpen = boot.visibility.answerOpen;
+        hudVisible = boot.visibility.hudVisible;
         apiKeysConfigured = boot.apiKeysConfigured;
         syncChatsFromBackend(boot.chats, boot.activeChatId);
         bootLoaded = true;
@@ -478,6 +502,7 @@
           whisperModels = await hud.listWhisperModels();
         }
         if (surface === 'settings') {
+          whisperModelsFolder = await hud.whisperModelsFolder();
           profile = await hud.getCandidateProfile();
           appLogs = await hud.getAppLogs();
         }
@@ -541,7 +566,22 @@
     }
   }
 
-  async function handleDownloadWhisper(modelId: WhisperModelId) {
+  function handleDownloadWhisper(modelId: WhisperModelId) {
+    void runWhisperDownload(modelId, (onProgress) => hud.downloadWhisperModel(modelId, onProgress));
+  }
+
+  /** Downloads a whisper.cpp model from a link. The backend checks the link and the file. */
+  function handleDownloadCustomWhisper(url: string) {
+    const name = url.trim().split(/[?#]/)[0].split('/').pop() || 'model.bin';
+    void runWhisperDownload(`custom:${name}`, (onProgress) =>
+      hud.downloadCustomWhisperModel(url, onProgress)
+    );
+  }
+
+  async function runWhisperDownload(
+    modelId: WhisperModelId,
+    start: (onProgress: (prog: ModelDownloadProgress) => void) => Promise<string>
+  ) {
     downloadProgress = {
       modelId,
       downloadedBytes: 0,
@@ -550,7 +590,7 @@
       status: 'downloading',
     };
     try {
-      await hud.downloadWhisperModel(modelId, (prog) => {
+      await start((prog) => {
         downloadProgress = prog;
       });
       whisperModels = await hud.listWhisperModels();
@@ -676,6 +716,13 @@
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
     onVerifyKey={(provider, key, baseUrl) => hud.verifyProviderKey(provider, key, baseUrl)}
     onDownloadWhisper={handleDownloadWhisper}
+    modelsFolder={whisperModelsFolder}
+    onDownloadCustomWhisper={handleDownloadCustomWhisper}
+    onAddWhisperFile={(path) => hud.addWhisperModelFile(path)}
+    onOpenModelsFolder={() => void hud.openWhisperModelsFolder()}
+    onRefreshWhisperModels={() =>
+      void hud.listWhisperModels().then((models) => (whisperModels = models))}
+    onListGeminiLiveModels={() => hud.listGeminiLiveModels()}
     onPauseDownload={() => {
       if (downloadProgress) downloadProgress = { ...downloadProgress, status: 'paused' };
       void hud.pauseWhisperDownload();
