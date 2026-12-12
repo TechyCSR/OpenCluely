@@ -23,9 +23,10 @@
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "windowClassname": "Chrome_WidgetWin_0",
         "shadow": false,
         "focus": false,
-        "visible": true
+        "visible": false
       },
       {
         "label": "answer",
@@ -40,6 +41,7 @@
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "windowClassname": "Chrome_WidgetWin_0",
         "shadow": false,
         "focus": false,
         "visible": false
@@ -55,6 +57,7 @@
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "windowClassname": "Chrome_WidgetWin_0",
         "shadow": false,
         "focus": false,
         "visible": false
@@ -70,6 +73,7 @@
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "windowClassname": "Chrome_WidgetWin_0",
         "shadow": false,
         "focus": true,
         "center": true,
@@ -86,6 +90,7 @@
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "windowClassname": "Chrome_WidgetWin_0",
         "shadow": false,
         "focus": true,
         "center": true,

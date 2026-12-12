@@ -34,6 +34,14 @@ futures-util = "0.3"
 whisper-rs = "0.16"
 tauri-plugin-updater = "2"
 
+# Smaller, harder-to-fingerprint release binaries: no symbol names, no panic
+# strings, and cross-crate inlining for the stealth and typing paths.
+[profile.release]
+strip = "symbols"
+panic = "abort"
+lto = "thin"
+codegen-units = 1
+
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.27"
 windows = { version = "0.62", features = [

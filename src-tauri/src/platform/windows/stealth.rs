@@ -16,8 +16,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
     SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETCURSOR, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WDA_NONE, WM_DISPLAYCHANGE, WM_DWMCOMPOSITIONCHANGED, WM_MOUSEACTIVATE, WM_NCDESTROY,
+    WM_SETCURSOR, WM_SETTINGCHANGE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const SUBCLASS_ID: usize = 0x0C10_E11A;
@@ -27,6 +28,9 @@ const MAX_DRAG_TICKS: u32 = 5_000;
 static NON_ACTIVATING_LOCK: AtomicBool = AtomicBool::new(true);
 static CURSOR_LOCK: AtomicBool = AtomicBool::new(true);
 static FOCUS_UNLOCKED: AtomicBool = AtomicBool::new(false);
+/// True while at least one overlay must stay out of captures. Drives the
+/// re-assert path after DWM restarts, display changes and driver resets.
+static AFFINITY_LOCK: AtomicBool = AtomicBool::new(false);
 static DRAG_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SUBCLASSED_HWNDS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 
@@ -288,6 +292,15 @@ unsafe extern "system" fn overlay_subclass_proc(
                 }
             }
         }
+        WM_DWMCOMPOSITIONCHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+            // A DWM restart, a monitor change or a driver reset can drop display
+            // affinity while the overlay stays visible. Re-apply it immediately.
+            if AFFINITY_LOCK.load(Ordering::Acquire) {
+                unsafe {
+                    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+                }
+            }
+        }
         WM_NCDESTROY => {
             if let Ok(mut set) = subclass_registry().lock() {
                 set.remove(&(hwnd.0 as usize));
@@ -349,6 +362,19 @@ pub fn hide_window_instant(window: &WebviewWindow) -> Result<(), String> {
         }
         let _ = win.hide();
         Ok(())
+    })
+}
+
+/// Re-applies capture exclusion to a live overlay. Cheap enough for a short
+/// timer; covers driver resets that do not send a window message.
+pub fn reassert_affinity(window: &WebviewWindow) -> Result<(), String> {
+    if !AFFINITY_LOCK.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    run_on_owning_thread(window, |win| {
+        let hwnd = to_win32_hwnd(win)?;
+        unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }
+            .map_err(|e| format!("display affinity re-assert failed: {e}"))
     })
 }
 
@@ -473,6 +499,7 @@ impl WindowsStealth {
 
             NON_ACTIVATING_LOCK.store(cfg.non_activating, Ordering::Release);
             CURSOR_LOCK.store(cfg.lock_cursor, Ordering::Release);
+            AFFINITY_LOCK.store(cfg.exclude_from_capture, Ordering::Release);
             ensure_subclass_installed(hwnd);
 
             let affinity = if cfg.exclude_from_capture {
