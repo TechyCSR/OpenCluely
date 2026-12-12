@@ -37,6 +37,8 @@
     LlmProviderId,
     LogEntry,
     ModelDownloadProgress,
+    ProviderRoute,
+    RouteTestReport,
     StealthStatus,
     WhisperModelId,
     WhisperModelSpec,
@@ -69,6 +71,8 @@
     onClearLogs?: () => void;
     onCopyText?: (text: string) => void;
     onOpenUrl?: (url: string) => void;
+    /** Sends one short prompt through a route; throws with the reason on failure. */
+    onTestRoute?: (route: ProviderRoute, key?: string) => Promise<RouteTestReport>;
     onSaveProfile: (profile: CandidateProfile) => void;
     onResetDefaults?: () => void;
     onRestartOnboarding?: () => void;
@@ -103,6 +107,7 @@
     onClearLogs,
     onCopyText,
     onOpenUrl,
+    onTestRoute,
     onSaveProfile,
     onResetDefaults,
     onRestartOnboarding,
@@ -132,6 +137,7 @@
   let keyStatus = $state<string | null>(null);
   let keyStatusError = $state(false);
   let verifyingProvider = $state<string | null>(null);
+  let routeTests = $state<Record<string, { ok: boolean; text: string }>>({});
   let lastSettingsJson = '';
   let lastProfileJson = '';
   let lastTabTick = 0;
@@ -197,8 +203,8 @@
     verifyingProvider = provider;
     keyStatusError = false;
     keyStatus = `Testing ${label}...`;
+    const typed = (keyInputs[provider] ?? '').trim() || undefined;
     try {
-      const typed = (keyInputs[provider] ?? '').trim() || undefined;
       const okMsg = await onVerifyKey(provider, typed, baseUrl);
       if (typed) {
         onSaveKey(provider, typed);
@@ -209,8 +215,34 @@
     } catch (err) {
       keyStatusError = true;
       keyStatus = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    try {
+      await testRoute(provider, typed);
     } finally {
       verifyingProvider = null;
+    }
+  }
+
+  /**
+   * A key check only reads the model list. One short prompt with the route's model shows the
+   * real chat result: no credits, a retired model, or a Base URL that is not a chat API.
+   */
+  async function testRoute(provider: LlmProviderId, typedKey?: string) {
+    const route = draft.routes.find((r) => r.provider === provider);
+    if (!route || !onTestRoute) return;
+    routeTests[provider] = { ok: true, text: `Sending a short prompt to ${route.model}...` };
+    try {
+      const report = await onTestRoute(clonePlain(route), typedKey);
+      const seconds = (report.elapsedMs / 1000).toFixed(1);
+      routeTests[provider] = {
+        ok: true,
+        text: `Chat OK: ${route.model} replied "${report.reply}" in ${seconds} s`,
+      };
+    } catch (err) {
+      routeTests[provider] = {
+        ok: false,
+        text: `Chat failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
   }
 
@@ -474,6 +506,7 @@
                         type="button"
                         disabled={verifyingProvider === route.provider}
                         onclick={() => void testKeyInput(route.provider, preset?.name ?? route.provider, route.baseUrl)}
+                        title="Checks the key, then sends one short prompt with this route's model"
                         class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
                       >
                         {verifyingProvider === route.provider ? '...' : 'Test'}
@@ -504,6 +537,7 @@
                         type="button"
                         disabled={verifyingProvider === route.provider}
                         onclick={() => void testKeyInput(route.provider, preset?.name ?? route.provider, route.baseUrl)}
+                        title="Checks the key, then sends one short prompt with this route's model"
                         class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
                       >
                         {verifyingProvider === route.provider ? '...' : 'Test'}
@@ -536,12 +570,22 @@
                       type="button"
                       disabled={verifyingProvider === 'custom'}
                       onclick={() => void testKeyInput('custom', 'OpenAI-Compatible', route.baseUrl)}
+                      title="Checks the key, then sends one short prompt with this route's model"
                       class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
                     >
                       {verifyingProvider === 'custom' ? '...' : 'Test'}
                     </button>
                   {/if}
                 </div>
+              {/if}
+              {#if routeTests[route.provider]}
+                {@const test = routeTests[route.provider]}
+                <p
+                  data-testid="route-test-{route.provider}"
+                  class="text-[10px] leading-snug break-words {test.ok ? 'text-emerald-300' : 'text-rose-300'}"
+                >
+                  {test.text}
+                </p>
               {/if}
             </div>
           {/each}
