@@ -1497,12 +1497,26 @@ async fn install_app_update(
     state: State<'_, AppState>,
 ) -> Result<AppUpdateState, String> {
     let pipeline = Arc::clone(&state.pipeline);
-    state
+    let install_attempted = AtomicBool::new(false);
+    let result = state
         .updater
-        .install_update(&app, move || {
+        .install_update(&app, || {
+            install_attempted.store(true, Ordering::SeqCst);
             let _ = pipeline.stop_listening();
+            let _ = app.emit("hud:listening-changed", false);
         })
-        .await
+        .await;
+    // Once the installer starts, the plugin exits the app. Back here after `before_install`
+    // means the installer did not start, but the plugin had already hidden every window.
+    if install_attempted.load(Ordering::SeqCst) {
+        let stealth = state
+            .settings
+            .lock()
+            .map(|s| s.stealth.clone())
+            .unwrap_or_default();
+        let _ = state.coordinator.reshow_after_external_hide(&app, &stealth);
+    }
+    result
 }
 
 #[tauri::command]
