@@ -17,7 +17,7 @@ pub struct StreamDelta {
     pub latency_ms: Option<u64>,
 }
 
-fn provider_name(id: LlmProviderId) -> &'static str {
+pub(crate) fn provider_name(id: LlmProviderId) -> &'static str {
     match id {
         LlmProviderId::Gemini => "gemini",
         LlmProviderId::Groq => "groq",

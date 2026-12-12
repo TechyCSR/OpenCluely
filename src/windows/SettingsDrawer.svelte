@@ -21,6 +21,7 @@
     X,
   } from 'lucide-svelte';
   import DropdownMenu from '../components/DropdownMenu.svelte';
+  import ModelPicker from '../components/ModelPicker.svelte';
   import { clonePlain } from '../lib/clone';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import {
@@ -65,6 +66,8 @@
     onCheckForUpdate?: () => void;
     onInstallUpdate?: () => void;
     onCancelUpdate?: () => void;
+    /** Model ids that the provider lists; throws with the reason on failure. */
+    onListModels?: (provider: LlmProviderId, key?: string, baseUrl?: string) => Promise<string[]>;
     onRefreshLogs?: () => void;
     onClearLogs?: () => void;
     onCopyText?: (text: string) => void;
@@ -99,6 +102,7 @@
     onCheckForUpdate,
     onInstallUpdate,
     onCancelUpdate,
+    onListModels,
     onRefreshLogs,
     onClearLogs,
     onCopyText,
@@ -440,21 +444,23 @@
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
+                <ModelPicker
                   value={route.model}
-                  onchange={(e) => {
-                    const trimmed = e.currentTarget.value.trim();
-                    if (!trimmed) {
-                      e.currentTarget.value = route.model;
-                      return;
-                    }
+                  providerName={preset?.name ?? route.provider}
+                  listSource={`${route.baseUrl ?? ''}|${hasStoredKey}`}
+                  loadModels={onListModels
+                    ? () =>
+                        onListModels(
+                          route.provider,
+                          (keyInputs[route.provider] ?? '').trim() || undefined,
+                          route.baseUrl
+                        )
+                    : undefined}
+                  onChange={(model) => {
                     const next = clonePlain(draft);
-                    next.routes[idx].model = trimmed;
+                    next.routes[idx].model = model;
                     commit(next);
                   }}
-                  placeholder="Model ID"
-                  class="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50"
                 />
                 {#if route.provider === 'ollama' || route.provider === 'custom'}
                   <div class="flex items-center gap-1.5">
