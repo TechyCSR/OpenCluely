@@ -1,3 +1,4 @@
+use super::humanize::{self, Rng};
 use crate::platform::traits::{KeyTyper, TyperOptions};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
@@ -257,18 +258,37 @@ impl WindowsKeyTyper {
         Ok(())
     }
 
-    fn send_vk(vk: VIRTUAL_KEY, extended: bool) -> Result<(), String> {
+    /// Presses a virtual key and holds it for `dwell`. A key that goes down and
+    /// up in the same `SendInput` call has a zero hold time, which no person
+    /// produces and every timing heuristic flags.
+    fn send_vk(vk: VIRTUAL_KEY, extended: bool, dwell: Duration) -> Result<(), String> {
         let base_flags = if extended {
             KEYEVENTF_EXTENDEDKEY
         } else {
             Default::default()
         };
+        Self::send_inputs(&[Self::key_input(vk, 0, base_flags)], "key down")?;
+        thread::sleep(dwell);
         Self::send_inputs(
-            &[
-                Self::key_input(vk, 0, base_flags),
-                Self::key_input(vk, 0, base_flags | KEYEVENTF_KEYUP),
-            ],
-            "virtual key",
+            &[Self::key_input(vk, 0, base_flags | KEYEVENTF_KEYUP)],
+            "key up",
+        )
+    }
+
+    /// Sends a real modifier chord: modifier down, key down, key up, modifier up.
+    fn send_chord(modifier: VIRTUAL_KEY, key: VIRTUAL_KEY, dwell: Duration) -> Result<(), String> {
+        Self::send_inputs(
+            &[Self::key_input(modifier, 0, Default::default())],
+            "modifier down",
+        )?;
+        thread::sleep(Duration::from_millis(17));
+        Self::send_inputs(&[Self::key_input(key, 0, Default::default())], "key down")?;
+        thread::sleep(dwell);
+        Self::send_inputs(&[Self::key_input(key, 0, KEYEVENTF_KEYUP)], "key up")?;
+        thread::sleep(Duration::from_millis(11));
+        Self::send_inputs(
+            &[Self::key_input(modifier, 0, KEYEVENTF_KEYUP)],
+            "modifier up",
         )
     }
 
@@ -284,13 +304,19 @@ impl WindowsKeyTyper {
         )
     }
 
-    fn send_unicode_unit(unit: u16) -> Result<(), String> {
+    fn send_unicode_unit(unit: u16, dwell: Duration) -> Result<(), String> {
         Self::send_inputs(
-            &[
-                Self::key_input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE),
-                Self::key_input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
-            ],
-            "unicode character",
+            &[Self::key_input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE)],
+            "unicode key down",
+        )?;
+        thread::sleep(dwell);
+        Self::send_inputs(
+            &[Self::key_input(
+                VIRTUAL_KEY(0),
+                unit,
+                KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+            )],
+            "unicode key up",
         )
     }
 
@@ -307,10 +333,10 @@ impl WindowsKeyTyper {
         }
     }
 
-    fn send_char(ch: char) -> Result<(), String> {
+    fn send_char(ch: char, dwell: Duration) -> Result<(), String> {
         if ch == '\t' {
             Self::release_physical_shift();
-            return Self::send_vk(VK_TAB, false);
+            return Self::send_vk(VK_TAB, false, dwell);
         }
         // Use real VK+Shift for delimiter pairs so Monaco/VS Code autoClosingOvertype triggers natively.
         if matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'') {
@@ -324,17 +350,9 @@ impl WindowsKeyTyper {
                         let need_shift = (shift_state & 0x01) != 0;
                         let vk = VIRTUAL_KEY(vk_code);
                         if need_shift {
-                            return Self::send_inputs(
-                                &[
-                                    Self::key_input(VK_LSHIFT, 0, Default::default()),
-                                    Self::key_input(vk, 0, Default::default()),
-                                    Self::key_input(vk, 0, KEYEVENTF_KEYUP),
-                                    Self::key_input(VK_LSHIFT, 0, KEYEVENTF_KEYUP),
-                                ],
-                                "delimiter chord",
-                            );
+                            return Self::send_chord(VK_LSHIFT, vk, dwell);
                         }
-                        return Self::send_vk(vk, false);
+                        return Self::send_vk(vk, false, dwell);
                     }
                 }
             }
@@ -342,34 +360,38 @@ impl WindowsKeyTyper {
 
         let mut utf16 = [0u16; 2];
         for &unit in ch.encode_utf16(&mut utf16).iter() {
-            Self::send_unicode_unit(unit)?;
+            Self::send_unicode_unit(unit, dwell)?;
         }
         Ok(())
     }
 
-    fn execute_step(step: &TyperStep, trim_auto_indent: bool) -> Result<(), String> {
+    fn execute_step(
+        step: &TyperStep,
+        trim_auto_indent: bool,
+        dwell: Duration,
+    ) -> Result<(), String> {
         match step {
-            TyperStep::Char(ch) => Self::send_char(*ch),
+            TyperStep::Char(ch) => Self::send_char(*ch, dwell),
             TyperStep::Newline { indent } => {
                 // Clear held physical Shift so Enter/Tab never turns into Shift+Enter or Shift+Tab dedent.
                 Self::release_physical_shift();
-                Self::send_vk(VK_RETURN, false)?;
+                Self::send_vk(VK_RETURN, false, dwell)?;
                 if trim_auto_indent {
                     // Wait briefly for editor auto-indent, reset to column 0 safely without deleting \n, then re-emit exact indent.
                     thread::sleep(Duration::from_millis(12));
                     Self::send_shift_home()?;
                     thread::sleep(Duration::from_millis(5));
-                    Self::send_vk(VK_SPACE, false)?;
+                    Self::send_vk(VK_SPACE, false, dwell)?;
                     thread::sleep(Duration::from_millis(4));
-                    Self::send_vk(VK_BACK, false)?;
+                    Self::send_vk(VK_BACK, false, dwell)?;
                     thread::sleep(Duration::from_millis(5));
                 }
                 for ch in indent.chars() {
                     if ch == '\t' {
                         Self::release_physical_shift();
-                        Self::send_vk(VK_TAB, false)?;
+                        Self::send_vk(VK_TAB, false, dwell)?;
                     } else {
-                        Self::send_unicode_unit(ch as u16)?;
+                        Self::send_unicode_unit(ch as u16, dwell)?;
                     }
                 }
                 Ok(())
@@ -420,8 +442,10 @@ impl WindowsKeyTyper {
             return Err("Code snippet is empty — nothing to auto-type.".to_string());
         }
         let wpm = options.wpm.clamp(30, 220) as u64;
-        // ~5 chars per word -> base delay in milliseconds per character.
-        let base_delay_ms = (60_000 / (wpm * 5)).max(8);
+        // ~5 chars per word -> median inter-key gap in milliseconds.
+        let base_gap_ms = (60_000 / (wpm * 5)).max(8);
+        let mut rng = Rng::new();
+        let mut burst_left = rng.range(9, 22);
 
         on_progress("typing", 0, total);
 
@@ -449,7 +473,39 @@ impl WindowsKeyTyper {
                 on_progress("typing", idx, total);
             }
 
-            if let Err(_e) = Self::execute_step(step, options.trim_auto_indent) {
+            // Corrected mistake before the real character. One wrong neighbour,
+            // a short pause, then Backspace, the way a person fixes a slip.
+            if let TyperStep::Char(ch) = step
+                && humanize::should_typo(&mut rng, *ch)
+            {
+                let wrong = humanize::neighbour(*ch);
+                let typo = humanize::plan_stroke(&mut rng, wrong, base_gap_ms);
+                if Self::execute_step(
+                    &TyperStep::Char(wrong),
+                    options.trim_auto_indent,
+                    typo.dwell,
+                )
+                .is_ok()
+                {
+                    thread::sleep(typo.gap);
+                    let fix = humanize::plan_stroke(&mut rng, '\u{8}', base_gap_ms);
+                    let _ = Self::send_vk(VK_BACK, false, fix.dwell);
+                    thread::sleep(fix.gap);
+                }
+            }
+
+            let stroke = match step {
+                TyperStep::Char(ch) => humanize::plan_stroke(&mut rng, *ch, base_gap_ms),
+                TyperStep::Newline { .. } => {
+                    let dwell = rng.lognormal_ms(64.0, 0.34).clamp(30, 135);
+                    humanize::Stroke {
+                        dwell: Duration::from_millis(dwell),
+                        gap: humanize::plan_newline_pause(&mut rng, base_gap_ms),
+                    }
+                }
+            };
+
+            if let Err(_e) = Self::execute_step(step, options.trim_auto_indent, stroke.dwell) {
                 self.finish_if_gen(expected_gen);
                 if self.current_generation() == expected_gen {
                     on_progress("cancelled", idx, total);
@@ -460,17 +516,13 @@ impl WindowsKeyTyper {
                 );
             }
             on_progress("typing", idx + 1, total);
+            thread::sleep(stroke.gap);
 
-            match step {
-                TyperStep::Newline { .. } => {
-                    thread::sleep(Duration::from_millis(base_delay_ms * 2));
-                }
-                TyperStep::Char(ch) => {
-                    // Deterministic pseudo-jitter avoids fixed robotic cadence without RNG syscall churn.
-                    let jitter = ((idx as u64 * 17 + u64::from(*ch as u32)) % 25) as i64 - 10;
-                    let delay = (base_delay_ms as i64 + jitter).max(6) as u64;
-                    thread::sleep(Duration::from_millis(delay));
-                }
+            burst_left = burst_left.saturating_sub(1);
+            if burst_left == 0 {
+                // End of a typing burst: the hand rests and the eye scans ahead.
+                thread::sleep(Duration::from_millis(rng.range(180, 650)));
+                burst_left = rng.range(9, 22);
             }
         }
 
@@ -576,7 +628,11 @@ impl WindowsKeyTyper {
                         outcome = Err("Tap-to-Type stopped".to_string());
                         break;
                     }
-                    if let Err(_e) = Self::execute_step(&steps[cursor], trim_auto_indent) {
+                    if let Err(_e) = Self::execute_step(
+                        &steps[cursor],
+                        trim_auto_indent,
+                        Duration::from_millis(55),
+                    ) {
                         outcome = Err(
                             "Tap-to-Type blocked by focused window (such as an Administrator window). Click into your editor and try again."
                                 .to_string(),

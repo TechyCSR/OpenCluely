@@ -1250,7 +1250,6 @@ async fn auto_type_text(
 
         let typer = state.typer.clone();
         let app_handle = app.clone();
-        let text_for_fallback = text.clone();
         let expected_gen = typer.reset();
 
         if delay_secs > 0 {
@@ -1331,7 +1330,7 @@ async fn auto_type_text(
         .map_err(|e| format!("typer task error: {e}"))?;
 
         if let Err(err) = res {
-            return handle_typer_result(&app, err, &text_for_fallback);
+            return handle_typer_result(err);
         }
         Ok(())
     }
@@ -1344,12 +1343,12 @@ async fn auto_type_text(
 }
 
 #[cfg(target_os = "windows")]
-fn handle_typer_result(app: &AppHandle, err: String, fallback_text: &str) -> Result<(), String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
+fn handle_typer_result(err: String) -> Result<(), String> {
     if err.contains("Administrator") {
-        let _ = app.clipboard().write_text(fallback_text);
+        // Never place the full answer on the clipboard. Exam and proctoring
+        // agents can read it in one poll, and a paste leaves no typing trail.
         return Err(
-            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard — press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
+            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Run OpenCluely as Administrator, or paste the snippet yourself."
                 .to_string(),
         );
     }
@@ -1379,7 +1378,6 @@ async fn start_tap_type(
         }
         let typer = state.typer.clone();
         let app_handle = app.clone();
-        let text_for_fallback = text.clone();
         let res = tokio::task::spawn_blocking(move || {
             typer.run_tap_session(&text, trim_indent, |state_str, typed_chars, total_chars| {
                 let _ = app_handle.emit(
@@ -1397,7 +1395,7 @@ async fn start_tap_type(
         .map_err(|e| format!("tap-typer task error: {e}"))?;
 
         if let Err(err) = res {
-            return handle_typer_result(&app, err, &text_for_fallback);
+            return handle_typer_result(err);
         }
         Ok(())
     }
@@ -1640,6 +1638,8 @@ pub fn run() {
             if let Err(err) = coordinator.initialize_hud(app.handle(), &loaded) {
                 warn!(error = %err, "HUD initialization warning");
             }
+            #[cfg(target_os = "windows")]
+            coordinator.spawn_affinity_watch(app.handle().clone());
 
             let pipeline = Arc::new(PipelineRuntime::new(models_dir));
             pipeline.set_history(chats.active_history_messages());

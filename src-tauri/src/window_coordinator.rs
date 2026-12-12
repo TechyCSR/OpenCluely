@@ -13,7 +13,7 @@ use tracing::warn;
 use crate::platform::windows::stealth::{
     WindowsStealth, any_mouse_button_down, begin_window_drag_windows, cursor_inside_window_raw,
     cursor_position_raw, focus_window_synced, foreground_hwnd_raw, hide_window_instant,
-    is_window_visible_raw, set_runtime_focus_unlock, set_window_focusable_style,
+    is_window_visible_raw, reassert_affinity, set_runtime_focus_unlock, set_window_focusable_style,
     set_window_rect_no_activate, show_window_focused_synced, show_window_no_activate,
 };
 
@@ -214,6 +214,25 @@ impl WindowCoordinator {
         let latest = pill_status.unwrap_or_else(platform::current_stealth_status);
         let _ = app.emit("hud:stealth-changed", &latest);
         Ok(latest)
+    }
+
+    /// Re-asserts display affinity on a short timer. A driver reset, a DWM
+    /// restart, or a display-mode change can drop the exclusion without a
+    /// window message, and the user cannot see that it dropped.
+    #[cfg(target_os = "windows")]
+    pub fn spawn_affinity_watch(&self, app: AppHandle) {
+        tauri::async_runtime::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(2));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                for label in ALL_OVERLAY_LABELS {
+                    if let Some(win) = app.get_webview_window(label) {
+                        let _ = reassert_affinity(&win);
+                    }
+                }
+            }
+        });
     }
 
     pub fn toggle_all_visibility(
