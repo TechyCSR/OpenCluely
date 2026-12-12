@@ -56,10 +56,12 @@ fn hook_dll(app: &AppHandle) -> Option<PathBuf> {
         }
     }
     if let Ok(dir) = app.path().resource_dir() {
-        for name in ["oc_guard.dll", "proctor_guard.dll"] {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
+        for base in [dir.clone(), dir.join("resources")] {
+            for name in ["oc_guard.dll", "proctor_guard.dll"] {
+                let candidate = base.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }

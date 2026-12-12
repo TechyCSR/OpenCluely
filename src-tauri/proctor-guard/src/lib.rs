@@ -31,10 +31,12 @@ pub fn resolve_hook_dll() -> Option<std::path::PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    for name in ["proctor_guard.dll", "oc_guard.dll"] {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
+    for base in [dir.to_path_buf(), dir.join("resources")] {
+        for name in ["proctor_guard.dll", "oc_guard.dll"] {
+            let candidate = base.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     None
