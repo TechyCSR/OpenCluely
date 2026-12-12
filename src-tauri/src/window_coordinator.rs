@@ -262,20 +262,8 @@ impl WindowCoordinator {
                 }
             }
         } else {
-            if let Some(pill) = app.get_webview_window("pill") {
-                show_no_activate(&pill, true)?;
-            }
-            if answer_open && let Some(answer) = app.get_webview_window("answer") {
-                show_no_activate(&answer, true)?;
-            }
-            if settings_open && let Some(settings_win) = app.get_webview_window("settings") {
-                set_focus_unlock_flag(true);
-                show_focused_window(&settings_win, stealth)?;
-            }
-            if onboarding_open && let Some(onboarding) = app.get_webview_window("onboarding") {
-                set_focus_unlock_flag(true);
-                show_focused_window(&onboarding, stealth)?;
-            }
+            let labels = windows_to_show(true, answer_open, settings_open, onboarding_open);
+            self.show_windows(app, stealth, &labels)?;
         }
 
         let snap = self.snapshot();
@@ -304,6 +292,46 @@ impl WindowCoordinator {
         }
         self.emit_visibility(app);
         Ok(true)
+    }
+
+    /// Shows the HUD windows again after something outside the coordinator hid them all. The
+    /// updater plugin hides every window before it starts the installer, and the app keeps
+    /// running when the installer does not start. A HUD that the user hid stays hidden.
+    pub fn reshow_after_external_hide(
+        &self,
+        app: &AppHandle,
+        stealth: &StealthConfig,
+    ) -> Result<HudVisibilitySnapshot, String> {
+        let snap = self.snapshot();
+        let labels = windows_to_show(
+            snap.hud_visible,
+            snap.answer_open,
+            snap.settings_open,
+            snap.onboarding_open,
+        );
+        self.show_windows(app, stealth, &labels)?;
+        self.emit_visibility(app);
+        Ok(snap)
+    }
+
+    fn show_windows(
+        &self,
+        app: &AppHandle,
+        stealth: &StealthConfig,
+        labels: &[&str],
+    ) -> Result<(), String> {
+        for &label in labels {
+            let Some(win) = app.get_webview_window(label) else {
+                continue;
+            };
+            if matches!(label, "settings" | "onboarding") {
+                set_focus_unlock_flag(true);
+                show_focused_window(&win, stealth)?;
+            } else {
+                show_no_activate(&win, true)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn panic_wipe(&self, app: &AppHandle) -> Result<HudVisibilitySnapshot, String> {
@@ -847,6 +875,30 @@ fn should_restore_hud_on_relaunch(hud_visible: bool, pill_actually_visible: bool
     !hud_visible || !pill_actually_visible
 }
 
+/// The windows that a visible HUD shows, in order: the pill, then each window that is open.
+/// A hidden HUD shows none.
+fn windows_to_show(
+    hud_visible: bool,
+    answer_open: bool,
+    settings_open: bool,
+    onboarding_open: bool,
+) -> Vec<&'static str> {
+    if !hud_visible {
+        return Vec::new();
+    }
+    let mut labels = vec!["pill"];
+    if answer_open {
+        labels.push("answer");
+    }
+    if settings_open {
+        labels.push("settings");
+    }
+    if onboarding_open {
+        labels.push("onboarding");
+    }
+    labels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -856,6 +908,21 @@ mod tests {
         assert!(should_restore_hud_on_relaunch(false, false));
         assert!(should_restore_hud_on_relaunch(true, false));
         assert!(!should_restore_hud_on_relaunch(true, true));
+    }
+
+    #[test]
+    fn reshow_brings_back_open_windows_but_not_a_hidden_hud() {
+        // Install clicked in Settings, then the installer did not start.
+        assert_eq!(
+            windows_to_show(true, false, true, false),
+            vec!["pill", "settings"]
+        );
+        assert_eq!(
+            windows_to_show(true, true, false, true),
+            vec!["pill", "answer", "onboarding"]
+        );
+        // The user hid the HUD during the download: nothing comes back.
+        assert!(windows_to_show(false, true, true, true).is_empty());
     }
 
     #[test]
