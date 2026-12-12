@@ -336,6 +336,76 @@ fn pid_in_nt_query(pid: u32) -> bool {
     }
 }
 
+/// `NtQuerySystemInformation` resolved through the native
+/// `LdrGetProcedureAddress` path.
+fn pid_in_ldr_processes(pid: u32) -> bool {
+    #[repr(C)]
+    struct AnsiString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u8,
+    }
+
+    type LdrFn = unsafe extern "system" fn(
+        HMODULE,
+        *const AnsiString,
+        u32,
+        *mut *mut std::ffi::c_void,
+    ) -> i32;
+    type NtQueryFn = unsafe extern "system" fn(u32, *mut std::ffi::c_void, u32, *mut u32) -> i32;
+
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::{s, w};
+
+    unsafe {
+        let ntdll = GetModuleHandleW(w!("ntdll.dll")).unwrap_or_default();
+        let Some(raw) = GetProcAddress(ntdll, s!("LdrGetProcedureAddress")) else {
+            return false;
+        };
+        let ldr: LdrFn = std::mem::transmute(raw);
+        let mut name = b"NtQuerySystemInformation\0".to_vec();
+        let length = (name.len() - 1) as u16;
+        let ansi = AnsiString {
+            length,
+            maximum_length: length + 1,
+            buffer: name.as_mut_ptr(),
+        };
+        let mut address: *mut std::ffi::c_void = std::ptr::null_mut();
+        if ldr(ntdll, &ansi, 0, &mut address) < 0 || address.is_null() {
+            return false;
+        }
+        let query: NtQueryFn = std::mem::transmute(address);
+        let mut size = 1u32 << 20;
+        let mut buffer = vec![0u8; size as usize];
+        let mut needed = 0u32;
+        let mut status = query(5, buffer.as_mut_ptr().cast(), size, &mut needed);
+        if status == 0xC000_0004u32 as i32 {
+            size = needed.saturating_add(65_536);
+            buffer.resize(size as usize, 0);
+            status = query(5, buffer.as_mut_ptr().cast(), size, &mut needed);
+        }
+        if status < 0 {
+            return false;
+        }
+        let used = (needed as usize).min(buffer.len());
+        let mut offset = 0usize;
+        while offset + 0x58 <= used {
+            let next = u32::from_le_bytes(buffer[offset..offset + 4].try_into().unwrap()) as usize;
+            let found =
+                u32::from_le_bytes(buffer[offset + 0x50..offset + 0x54].try_into().unwrap());
+            if found == pid {
+                return true;
+            }
+            if next == 0 {
+                break;
+            }
+            offset += next;
+        }
+        false
+    }
+}
+
 /// `EnumProcesses` pointer resolved with `GetProcAddress` at run time. This
 /// exercises the payload's `GetProcAddress` hook.
 fn pid_in_enum_processes_via_getproc(pid: u32) -> bool {
@@ -531,10 +601,11 @@ fn probe(args: &[String]) -> Result<(), String> {
     let proc_enum = pid != 0 && pid_in_enum_processes(pid);
     let self_module = self_module_visible();
     let proc_enum_getproc = pid != 0 && pid_in_enum_processes_via_getproc(pid);
+    let proc_ldr = pid != 0 && pid_in_ldr_processes(pid);
     let (peb_visible, peb_exe) = peb_module_flags();
     let proc_ntquery = pid != 0 && pid_in_nt_query(pid);
     let proc_json = format!(
-        ",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum},\"self_module\":{self_module},\"proc_enum_getproc\":{proc_enum_getproc},\"peb_visible\":{peb_visible},\"peb_exe\":{peb_exe},\"proc_ntquery\":{proc_ntquery}{window_pid_json}{native_json}"
+        ",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum},\"self_module\":{self_module},\"proc_enum_getproc\":{proc_enum_getproc},\"proc_ldr\":{proc_ldr},\"peb_visible\":{peb_visible},\"peb_exe\":{peb_exe},\"proc_ntquery\":{proc_ntquery}{window_pid_json}{native_json}"
     );
 
     if json {
@@ -748,6 +819,7 @@ fn demo() -> Result<(), String> {
     let baseline_enum = parse_json_bool(&baseline_out, "proc_enum").unwrap_or(false);
     let baseline_enum_getproc =
         parse_json_bool(&baseline_out, "proc_enum_getproc").unwrap_or(false);
+    let baseline_ldr = parse_json_bool(&baseline_out, "proc_ldr").unwrap_or(false);
     let baseline_ntquery = parse_json_bool(&baseline_out, "proc_ntquery").unwrap_or(false);
     let baseline_peb_exe = parse_json_bool(&baseline_out, "peb_exe").unwrap_or(false);
     let baseline_hud_pid = parse_json_u64(&baseline_out, "hud_pid").unwrap_or(0);
@@ -789,6 +861,7 @@ fn demo() -> Result<(), String> {
     let hooked_enum = parse_json_bool(&hooked_out, "proc_enum").unwrap_or(true);
     let hooked_self_module = parse_json_bool(&hooked_out, "self_module").unwrap_or(true);
     let hooked_enum_getproc = parse_json_bool(&hooked_out, "proc_enum_getproc").unwrap_or(true);
+    let hooked_ldr = parse_json_bool(&hooked_out, "proc_ldr").unwrap_or(true);
     let hooked_peb_visible = parse_json_bool(&hooked_out, "peb_visible").unwrap_or(true);
     let hooked_peb_exe = parse_json_bool(&hooked_out, "peb_exe").unwrap_or(false);
     let hooked_ntquery = parse_json_bool(&hooked_out, "proc_ntquery").unwrap_or(true);
@@ -806,6 +879,7 @@ fn demo() -> Result<(), String> {
         && baseline_toolhelp
         && baseline_enum
         && baseline_enum_getproc
+        && baseline_ldr
         && baseline_ntquery
         && baseline_peb_exe
         && baseline_window_pid == baseline_hud_pid
@@ -817,6 +891,7 @@ fn demo() -> Result<(), String> {
         && !hooked_enum
         && !hooked_self_module
         && !hooked_enum_getproc
+        && !hooked_ldr
         && !hooked_peb_visible
         && hooked_peb_exe
         && !hooked_ntquery
@@ -824,12 +899,13 @@ fn demo() -> Result<(), String> {
         && !hooked_window_native
         && hooked_query_pid == 0;
     println!(
-        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} enum_getproc={} ntquery={} | hooked visible={} affinity={:?} toolhelp={} enum={} self_module={} enum_getproc={} peb={} ntquery={} native_window={} query_pid={}",
+        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} enum_getproc={} ldr={} ntquery={} | hooked visible={} affinity={:?} toolhelp={} enum={} self_module={} enum_getproc={} ldr={} peb={} ntquery={} native_window={} query_pid={}",
         baseline_windows,
         baseline_affinity.unwrap_or(0),
         baseline_toolhelp,
         baseline_enum,
         baseline_enum_getproc,
+        baseline_ldr,
         baseline_ntquery,
         hooked_windows,
         hooked_affinity,
@@ -837,13 +913,14 @@ fn demo() -> Result<(), String> {
         hooked_enum,
         hooked_self_module,
         hooked_enum_getproc,
+        hooked_ldr,
         hooked_peb_visible,
         hooked_ntquery,
         hooked_window_native,
         hooked_query_pid
     );
     if baseline_flagged && hooked_clean {
-        println!("PASS: window, process, module and run-time GetProcAddress paths all hidden");
+        println!("PASS: window, process, module and run-time resolver paths all hidden");
         Ok(())
     } else {
         Err("FAIL: hook did not hide the complete detection surface".to_string())

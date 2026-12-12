@@ -51,6 +51,7 @@ static ORIG_PROCESS32_NEXT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ENUM_PROCESSES: AtomicUsize = AtomicUsize::new(0);
 static ORIG_K32_ENUM_PROCESSES: AtomicUsize = AtomicUsize::new(0);
 static ORIG_GET_PROC_ADDRESS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_LDR_GET_PROCEDURE_ADDRESS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ENUM_PROCESS_MODULES: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ENUM_PROCESS_MODULES_EX: AtomicUsize = AtomicUsize::new(0);
 static ORIG_K32_ENUM_PROCESS_MODULES: AtomicUsize = AtomicUsize::new(0);
@@ -89,6 +90,8 @@ type FindWindowExFn = unsafe extern "system" fn(HWND, HWND, PCWSTR, PCWSTR) -> H
 type Process32Fn = unsafe extern "system" fn(HANDLE, *mut PROCESSENTRY32W) -> BOOL;
 type EnumProcessesFn = unsafe extern "system" fn(*mut u32, u32, *mut u32) -> BOOL;
 type GetProcAddressFn = unsafe extern "system" fn(HMODULE, PCSTR) -> FARPROC;
+type LdrGetProcedureAddressFn =
+    unsafe extern "system" fn(HMODULE, *const AnsiString, u32, *mut *mut std::ffi::c_void) -> i32;
 type EnumProcessModulesFn = unsafe extern "system" fn(HANDLE, *mut HMODULE, u32, *mut u32) -> BOOL;
 type EnumProcessModulesExFn =
     unsafe extern "system" fn(HANDLE, *mut HMODULE, u32, *mut u32, u32) -> BOOL;
@@ -139,6 +142,13 @@ fn is_hud(hwnd: HWND) -> bool {
 struct EnumCtx {
     callback: WNDENUMPROC,
     lparam: LPARAM,
+}
+
+#[repr(C)]
+struct AnsiString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *mut u8,
 }
 
 unsafe extern "system" fn enum_filter(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -748,11 +758,41 @@ unsafe extern "system" fn get_proc_address_hook(module: HMODULE, name: PCSTR) ->
     resolved
 }
 
+/// `LdrGetProcedureAddress` is the native resolver behind many loader paths.
+/// It returns the same replacements for a watched export.
+unsafe extern "system" fn ldr_get_procedure_address_hook(
+    module: HMODULE,
+    name: *const AnsiString,
+    ordinal: u32,
+    address: *mut *mut std::ffi::c_void,
+) -> i32 {
+    let Some(original) =
+        (unsafe { orig::<LdrGetProcedureAddressFn>(&ORIG_LDR_GET_PROCEDURE_ADDRESS) })
+    else {
+        return -1;
+    };
+    let status = unsafe { original(module, name, ordinal, address) };
+    if status < 0 || name.is_null() || address.is_null() {
+        return status;
+    }
+    let ansi = unsafe { &*name };
+    if ansi.buffer.is_null() || ansi.length == 0 || ansi.length > 256 {
+        return status;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(ansi.buffer, ansi.length as usize) };
+    if let Some(target) = target_table().iter().find(|target| target.name == bytes) {
+        let real = unsafe { *address } as usize;
+        let _ = target
+            .original
+            .compare_exchange(0, real, Ordering::AcqRel, Ordering::Acquire);
+        unsafe { *address = target.replacement as *mut std::ffi::c_void };
+    }
+    status
+}
+
 // ---------------------------------------------------------------------------
 // Native process list and PEB loader list
-// ---------------------------------------------------------------------------
-
-#[cfg(target_arch = "x86_64")]
+// ---------------------------------------------------------------------------#[cfg(target_arch = "x86_64")]
 const SYSTEM_PROCESS_INFORMATION_CLASS: u32 = 5;
 /// `UniqueProcessId` offset in `SYSTEM_PROCESS_INFORMATION` on x64.
 #[cfg(target_arch = "x86_64")]
@@ -1064,7 +1104,7 @@ fn hook_addr(hook: *const ()) -> usize {
     hook as usize
 }
 
-fn target_table() -> [Target; 31] {
+fn target_table() -> [Target; 32] {
     [
         Target {
             name: b"EnumWindows",
@@ -1170,6 +1210,11 @@ fn target_table() -> [Target; 31] {
             name: b"GetProcAddress",
             replacement: hook_addr(get_proc_address_hook as *const ()),
             original: &ORIG_GET_PROC_ADDRESS,
+        },
+        Target {
+            name: b"LdrGetProcedureAddress",
+            replacement: hook_addr(ldr_get_procedure_address_hook as *const ()),
+            original: &ORIG_LDR_GET_PROCEDURE_ADDRESS,
         },
         Target {
             name: b"EnumProcessModules",

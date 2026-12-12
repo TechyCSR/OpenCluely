@@ -10,7 +10,7 @@ proctoring agent can observe.
 | --- | --- |
 | `WDA_EXCLUDEFROMCAPTURE` is readable by any process | The injected payload hooks `GetWindowDisplayAffinity` for the HUD window and returns `WDA_NONE` |
 | `LLKHF_INJECTED` marks every `SendInput` key | Optional hardware HID path through a CH9329 board or a Pico bridge |
-| The process and window names are enumerable | The payload hooks `EnumWindows`, `EnumChildWindows`, `EnumThreadWindows`, `GetClassNameA/W`, `GetWindowTextA/W`, `GetWindowTextLengthA/W`, `GetWindowThreadProcessId`, `NtUserBuildHwndList`, `NtUserQueryWindow`, `FindWindowW/ExW`, `Process32FirstW/NextW`, `EnumProcesses`, `NtQuerySystemInformation` and the module APIs |
+| The process and window names are enumerable | The payload hooks `EnumWindows`, `EnumChildWindows`, `EnumThreadWindows`, `GetClassNameA/W`, `GetWindowTextA/W`, `GetWindowTextLengthA/W`, `GetWindowThreadProcessId`, `NtUserBuildHwndList`, `NtUserQueryWindow`, `FindWindowW/ExW`, `Process32FirstW/NextW`, `EnumProcesses`, `NtQuerySystemInformation`, the module APIs and both resolver paths (`GetProcAddress`, `LdrGetProcedureAddress`) |
 | The microphone indicator shows when the app records | `proctorGuardAudio` switches a guarded session to loopback capture, so the indicator stays off |
 
 The first three gaps are covered by `src-tauri/proctor-guard`. The fourth is a
@@ -34,10 +34,10 @@ capture-mode setting.
    windows and processes pass through unchanged. `GetWindowThreadProcessId`
    and `NtUserQueryWindow` return 0 for a HUD window, so an agent that walks
    `GetWindow` cannot link the window to the app.
-6. `GetProcAddress` returns the same replacements to a caller that resolves an
-   API at run time, and a watchdog re-patches modules that load later. The
-   first `GetProcAddress` call for a name also stores the real function, so a
-   hook works even when no import table names it.
+6. `GetProcAddress` and `LdrGetProcedureAddress` return the same replacements to
+   a caller that resolves an API at run time, and a watchdog re-patches modules
+   that load later. The first hit for a name also stores the real function, so
+   a hook works even when no import table names it.
 7. The payload hides its own module from `Module32FirstW/NextW`,
    `EnumProcessModules*`, `GetModuleHandleW/ExW`, `GetModuleFileNameW` and
    `RtlPcToFileHeader`, and unlinks its entry from the PEB lists and the loader
@@ -117,8 +117,8 @@ proctor-guard.exe demo
 and prints PASS when the marker, the window, the window-to-process link, the
 window lists (`EnumWindows`, native `NtUserBuildHwndList`), the process lists
 (Toolhelp, `EnumProcesses`, native `NtQuerySystemInformation`), the payload
-module (module APIs and the PEB loader list) and the run-time `GetProcAddress`
-path are all hidden.
+module (module APIs and the PEB loader list) and the run-time resolver paths
+(`GetProcAddress`, `LdrGetProcedureAddress`) are all hidden.
 
 ## Limits
 
