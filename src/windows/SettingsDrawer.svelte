@@ -1259,6 +1259,37 @@
               {/if}
             </div>
 
+            {#if draft.proctorGuard}
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div class="flex items-center gap-1.5 font-medium">
+                      <span>Guard Audio Uses Loopback</span>
+                      <button type="button" onclick={() => toggleInfo('proctorGuardAudio')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                        <Info class="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div class="text-[11px] text-slate-400">Keeps the Windows microphone indicator off during a guarded session</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.proctorGuardAudio}
+                    onchange={(e) => {
+                      const next = clonePlain(draft);
+                      next.proctorGuardAudio = e.currentTarget.checked;
+                      commit(next);
+                    }}
+                    class="accent-emerald-400 cursor-pointer"
+                  />
+                </div>
+                {#if openInfoKey === 'proctorGuardAudio'}
+                  <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                    Windows 11 shows a microphone dot while any app records from the mic. This option switches audio capture to system loopback while Proctor Guard is on, so the dot stays off. Turn it off if you need your own voice.
+                  </p>
+                {/if}
+              </div>
+            {/if}
+
             {#if !draft.stealth.opaqueMode}
               <div class="flex items-center justify-between gap-4">
                 <div class="flex items-center gap-1.5">

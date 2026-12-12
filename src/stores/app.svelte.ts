@@ -76,6 +76,7 @@ export const defaultSettings: AppSettings = {
   typerDelaySecs: 5,
   typerTapEnabled: false,
   proctorGuard: true,
+  proctorGuardAudio: true,
   onboardingCompleted: false,
 };
 

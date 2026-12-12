@@ -60,6 +60,12 @@ static ORIG_MODULE32_NEXT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_MODULE_HANDLE_EX: AtomicUsize = AtomicUsize::new(0);
 static ORIG_MODULE_FILE_NAME: AtomicUsize = AtomicUsize::new(0);
+static ORIG_NT_QUERY_SYSTEM_INFORMATION: AtomicUsize = AtomicUsize::new(0);
+static ORIG_WINDOW_THREAD_PID: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CLASS_NAME_A: AtomicUsize = AtomicUsize::new(0);
+static ORIG_WINDOW_TEXT_A: AtomicUsize = AtomicUsize::new(0);
+static ORIG_WINDOW_TEXT_LEN_A: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PC_TO_FILE_HEADER: AtomicUsize = AtomicUsize::new(0);
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static WATCHDOG: AtomicBool = AtomicBool::new(false);
@@ -86,6 +92,16 @@ type Module32Fn = unsafe extern "system" fn(HANDLE, *mut MODULEENTRY32W) -> BOOL
 type GetModuleHandleFn = unsafe extern "system" fn(PCWSTR) -> HMODULE;
 type GetModuleHandleExFn = unsafe extern "system" fn(u32, PCWSTR, *mut HMODULE) -> BOOL;
 type GetModuleFileNameFn = unsafe extern "system" fn(HMODULE, PWSTR, u32) -> u32;
+type NtQuerySystemInformationFn =
+    unsafe extern "system" fn(u32, *mut std::ffi::c_void, u32, *mut u32) -> i32;
+type WindowThreadPidFn = unsafe extern "system" fn(HWND, *mut u32) -> u32;
+type ClassNameAFn = unsafe extern "system" fn(HWND, *mut u8, i32) -> i32;
+type WindowTextAFn = unsafe extern "system" fn(HWND, *mut u8, i32) -> i32;
+type WindowTextLenAFn = unsafe extern "system" fn(HWND) -> i32;
+type PcToFileHeaderFn = unsafe extern "system" fn(
+    *const std::ffi::c_void,
+    *mut *mut std::ffi::c_void,
+) -> *mut std::ffi::c_void;
 
 #[inline]
 unsafe fn orig<T: Copy>(slot: &AtomicUsize) -> Option<T> {
@@ -240,6 +256,74 @@ unsafe extern "system" fn window_text_len_hook(hwnd: HWND) -> i32 {
     }
 }
 
+unsafe extern "system" fn window_thread_pid_hook(hwnd: HWND, pid: *mut u32) -> u32 {
+    if is_hud(hwnd) {
+        if !pid.is_null() {
+            unsafe { *pid = 0 };
+        }
+        return 0;
+    }
+    match unsafe { orig::<WindowThreadPidFn>(&ORIG_WINDOW_THREAD_PID) } {
+        Some(original) => unsafe { original(hwnd, pid) },
+        None => 0,
+    }
+}
+
+unsafe fn copy_ansi(dst: *mut u8, max: i32, src: &[u8]) -> i32 {
+    if dst.is_null() || max <= 0 {
+        return 0;
+    }
+    let limit = (max as usize).saturating_sub(1);
+    let mut written = 0usize;
+    while written < src.len() && written < limit {
+        unsafe { dst.add(written).write(src[written]) };
+        written += 1;
+    }
+    unsafe { dst.add(written).write(0) };
+    written as i32
+}
+
+unsafe extern "system" fn class_name_a_hook(hwnd: HWND, buffer: *mut u8, max: i32) -> i32 {
+    if is_hud(hwnd) {
+        let class = state::hud_class();
+        let mut bytes = Vec::with_capacity(class.len());
+        for unit in class {
+            if unit == 0 {
+                break;
+            }
+            bytes.push(unit as u8);
+        }
+        return unsafe { copy_ansi(buffer, max, &bytes) };
+    }
+    match unsafe { orig::<ClassNameAFn>(&ORIG_CLASS_NAME_A) } {
+        Some(original) => unsafe { original(hwnd, buffer, max) },
+        None => 0,
+    }
+}
+
+unsafe extern "system" fn window_text_a_hook(hwnd: HWND, buffer: *mut u8, max: i32) -> i32 {
+    if is_hud(hwnd) {
+        if !buffer.is_null() && max > 0 {
+            unsafe { buffer.write(0) };
+        }
+        return 0;
+    }
+    match unsafe { orig::<WindowTextAFn>(&ORIG_WINDOW_TEXT_A) } {
+        Some(original) => unsafe { original(hwnd, buffer, max) },
+        None => 0,
+    }
+}
+
+unsafe extern "system" fn window_text_len_a_hook(hwnd: HWND) -> i32 {
+    if is_hud(hwnd) {
+        return 0;
+    }
+    match unsafe { orig::<WindowTextLenAFn>(&ORIG_WINDOW_TEXT_LEN_A) } {
+        Some(original) => unsafe { original(hwnd) },
+        None => 0,
+    }
+}
+
 unsafe extern "system" fn find_window_hook(
     class: windows::core::PCWSTR,
     title: windows::core::PCWSTR,
@@ -369,6 +453,43 @@ fn own_base() -> usize {
         OWN_BASE.store(base, Ordering::Release);
     }
     base
+}
+
+fn own_image_size() -> usize {
+    let base = own_base();
+    if base == 0 {
+        return 0;
+    }
+    unsafe {
+        let image = base as *const u8;
+        if *(image as *const u16) != 0x5A4D {
+            return 0;
+        }
+        let nt = *(image.add(0x3C) as *const u32) as usize;
+        let optional = image.add(nt + 24);
+        *(optional.add(56) as *const u32) as usize
+    }
+}
+
+/// `RtlPcToFileHeader` is the documented way to map a code address to its
+/// module. Returning null for this image keeps the payload out of that lookup.
+unsafe extern "system" fn pc_to_file_header_hook(
+    address: *const std::ffi::c_void,
+    base: *mut *mut std::ffi::c_void,
+) -> *mut std::ffi::c_void {
+    let own = own_base();
+    let size = own_image_size();
+    let value = address as usize;
+    if own != 0 && size != 0 && value >= own && value < own.saturating_add(size) {
+        if !base.is_null() {
+            unsafe { *base = std::ptr::null_mut() };
+        }
+        return std::ptr::null_mut();
+    }
+    match unsafe { orig::<PcToFileHeaderFn>(&ORIG_PC_TO_FILE_HEADER) } {
+        Some(original) => unsafe { original(address, base) },
+        None => std::ptr::null_mut(),
+    }
 }
 
 fn same_current_process(process: HANDLE) -> bool {
@@ -552,6 +673,161 @@ unsafe extern "system" fn get_proc_address_hook(module: HMODULE, name: PCSTR) ->
 }
 
 // ---------------------------------------------------------------------------
+// Native process list and PEB loader list
+// ---------------------------------------------------------------------------
+
+const SYSTEM_PROCESS_INFORMATION_CLASS: u32 = 5;
+/// `UniqueProcessId` offset in `SYSTEM_PROCESS_INFORMATION` on x64.
+const SYSTEM_PROCESS_ID_OFFSET: usize = 0x50;
+
+unsafe extern "system" fn nt_query_system_information_hook(
+    class: u32,
+    info: *mut std::ffi::c_void,
+    length: u32,
+    returned: *mut u32,
+) -> i32 {
+    let Some(original) =
+        (unsafe { orig::<NtQuerySystemInformationFn>(&ORIG_NT_QUERY_SYSTEM_INFORMATION) })
+    else {
+        return -1;
+    };
+    let status = unsafe { original(class, info, length, returned) };
+    if status < 0
+        || class != SYSTEM_PROCESS_INFORMATION_CLASS
+        || info.is_null()
+        || returned.is_null()
+    {
+        return status;
+    }
+    let hidden = state::hud_pid();
+    if hidden == 0 {
+        return status;
+    }
+    unsafe { filter_process_list(info.cast(), *returned as usize, hidden) };
+    status
+}
+
+/// Removes the HUD process from a `SystemProcessInformation` result by
+/// relinking the offsets. A caller that reads the native list directly then
+/// sees the same process set as the Toolhelp hooks.
+unsafe fn filter_process_list(buffer: *mut u8, length: usize, hidden: u32) {
+    if length <= SYSTEM_PROCESS_ID_OFFSET + 8 {
+        return;
+    }
+    let end = unsafe { buffer.add(length) };
+    let mut previous: *mut u8 = std::ptr::null_mut();
+    let mut current = buffer;
+    for _ in 0..16_384 {
+        if unsafe { current.add(SYSTEM_PROCESS_ID_OFFSET + 8) } > end {
+            return;
+        }
+        let offset = unsafe { std::ptr::read_unaligned(current as *const u32) } as usize;
+        let pid = unsafe {
+            std::ptr::read_unaligned(current.add(SYSTEM_PROCESS_ID_OFFSET) as *const usize)
+        } as u32;
+        let next = if offset == 0 {
+            std::ptr::null_mut()
+        } else {
+            if unsafe { current.add(offset) } >= end {
+                return;
+            }
+            unsafe { current.add(offset) }
+        };
+
+        if pid == hidden {
+            if previous.is_null() {
+                if next.is_null() {
+                    return;
+                }
+                let shift = next as usize - buffer as usize;
+                unsafe { std::ptr::copy(next, buffer, length - shift) };
+                continue;
+            }
+            if next.is_null() {
+                unsafe { std::ptr::write_unaligned(previous as *mut u32, 0) };
+                return;
+            }
+            let new_offset = next as usize - previous as usize;
+            if new_offset > u32::MAX as usize {
+                return;
+            }
+            unsafe { std::ptr::write_unaligned(previous as *mut u32, new_offset as u32) };
+            current = next;
+            continue;
+        }
+
+        if next.is_null() {
+            return;
+        }
+        previous = current;
+        current = next;
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ListEntry {
+    flink: *mut ListEntry,
+    blink: *mut ListEntry,
+}
+
+/// PEB pointer from the TEB. `PEB->Ldr` is at offset 0x18 on x64.
+fn peb_ldr() -> *mut u8 {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let peb: *mut u8;
+        core::arch::asm!(
+            "mov {}, gs:[0x60]",
+            out(reg) peb,
+            options(nostack, preserves_flags, readonly)
+        );
+        if peb.is_null() {
+            return std::ptr::null_mut();
+        }
+        std::ptr::read_unaligned(peb.add(0x18) as *const *mut u8)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        std::ptr::null_mut()
+    }
+}
+
+/// Unlinks this image from the three PEB loader lists. The entry memory stays
+/// valid, so module functions on the handle keep working. A direct PEB walk no
+/// longer sees the payload.
+unsafe fn unlink_loader_entry(base: usize) -> bool {
+    let ldr = peb_ldr();
+    if base == 0 || ldr.is_null() {
+        return false;
+    }
+    let head = unsafe { ldr.add(0x10) as *mut ListEntry };
+    let mut node = unsafe { (*head).flink };
+    for _ in 0..4096 {
+        if node == head {
+            return false;
+        }
+        let entry = node as *mut u8;
+        let dll_base = unsafe { std::ptr::read_unaligned(entry.add(0x30) as *const usize) };
+        if dll_base == base {
+            for offset in [0usize, 0x10, 0x20] {
+                let links = unsafe { entry.add(offset) as *mut ListEntry };
+                let flink = unsafe { (*links).flink };
+                let blink = unsafe { (*links).blink };
+                if !flink.is_null() && !blink.is_null() {
+                    unsafe {
+                        (*flink).blink = blink;
+                        (*blink).flink = flink;
+                    }
+                }
+            }
+            return true;
+        }
+        node = unsafe { (*node).flink };
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
 // IAT patching
 // ---------------------------------------------------------------------------
 
@@ -687,7 +963,7 @@ fn hook_addr(hook: *const ()) -> usize {
     hook as usize
 }
 
-fn target_table() -> [Target; 23] {
+fn target_table() -> [Target; 29] {
     [
         Target {
             name: b"EnumWindows",
@@ -725,6 +1001,26 @@ fn target_table() -> [Target; 23] {
             original: &ORIG_WINDOW_TEXT_LEN,
         },
         Target {
+            name: b"GetWindowThreadProcessId",
+            replacement: hook_addr(window_thread_pid_hook as *const ()),
+            original: &ORIG_WINDOW_THREAD_PID,
+        },
+        Target {
+            name: b"GetClassNameA",
+            replacement: hook_addr(class_name_a_hook as *const ()),
+            original: &ORIG_CLASS_NAME_A,
+        },
+        Target {
+            name: b"GetWindowTextA",
+            replacement: hook_addr(window_text_a_hook as *const ()),
+            original: &ORIG_WINDOW_TEXT_A,
+        },
+        Target {
+            name: b"GetWindowTextLengthA",
+            replacement: hook_addr(window_text_len_a_hook as *const ()),
+            original: &ORIG_WINDOW_TEXT_LEN_A,
+        },
+        Target {
             name: b"FindWindowW",
             replacement: hook_addr(find_window_hook as *const ()),
             original: &ORIG_FIND_WINDOW,
@@ -753,6 +1049,11 @@ fn target_table() -> [Target; 23] {
             name: b"K32EnumProcesses",
             replacement: hook_addr(enum_processes_hook as *const ()),
             original: &ORIG_K32_ENUM_PROCESSES,
+        },
+        Target {
+            name: b"NtQuerySystemInformation",
+            replacement: hook_addr(nt_query_system_information_hook as *const ()),
+            original: &ORIG_NT_QUERY_SYSTEM_INFORMATION,
         },
         Target {
             name: b"GetProcAddress",
@@ -803,6 +1104,11 @@ fn target_table() -> [Target; 23] {
             name: b"GetModuleFileNameW",
             replacement: hook_addr(module_file_name_hook as *const ()),
             original: &ORIG_MODULE_FILE_NAME,
+        },
+        Target {
+            name: b"RtlPcToFileHeader",
+            replacement: hook_addr(pc_to_file_header_hook as *const ()),
+            original: &ORIG_PC_TO_FILE_HEADER,
         },
     ]
 }
@@ -925,6 +1231,7 @@ pub fn install_hooks() -> usize {
     }
     INSTALLED.store(true, Ordering::Release);
     PATCHED_SITES.store(patched, Ordering::Release);
+    let _ = unsafe { unlink_loader_entry(own_base()) };
     start_watchdog();
     patched
 }

@@ -42,8 +42,9 @@ which controls belong to the build and the operator instead of the code.
 - `proctor_guard::hid` types through a CH9329 board or the Pico bridge in
   `src-tauri/proctor-guard/firmware`. The keys arrive as real USB reports and
   carry no `LLKHF_INJECTED` flag.
-- The mic indicator is not changed. The audio path and the hardware setup
-  decide it.
+- The mic indicator is handled by `proctorGuardAudio`. With the guard on, audio
+  capture uses loopback only, so the Windows 11 microphone dot stays off. Turn
+  the option off to use the microphone and accept the indicator.
 
 ## Controls in this repository
 

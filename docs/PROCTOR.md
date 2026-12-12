@@ -10,10 +10,11 @@ proctoring agent can observe.
 | --- | --- |
 | `WDA_EXCLUDEFROMCAPTURE` is readable by any process | The injected payload hooks `GetWindowDisplayAffinity` for the HUD window and returns `WDA_NONE` |
 | `LLKHF_INJECTED` marks every `SendInput` key | Optional hardware HID path through a CH9329 board or a Pico bridge |
-| The process and window names are enumerable | The payload hooks `EnumWindows`, `EnumChildWindows`, `EnumThreadWindows`, `GetClassNameW`, `GetWindowTextW`, `GetWindowTextLengthW`, `FindWindowW/ExW`, `Process32FirstW/NextW` and `EnumProcesses` |
-| The microphone indicator shows when the app records | Not changed here. The existing audio path decides that. |
+| The process and window names are enumerable | The payload hooks `EnumWindows`, `EnumChildWindows`, `EnumThreadWindows`, `GetClassNameA/W`, `GetWindowTextA/W`, `GetWindowTextLengthA/W`, `GetWindowThreadProcessId`, `FindWindowW/ExW`, `Process32FirstW/NextW`, `EnumProcesses`, `NtQuerySystemInformation` and the module APIs |
+| The microphone indicator shows when the app records | `proctorGuardAudio` switches a guarded session to loopback capture, so the indicator stays off |
 
-The first three gaps are covered by `src-tauri/proctor-guard`.
+The first three gaps are covered by `src-tauri/proctor-guard`. The fourth is a
+capture-mode setting.
 
 ## How it works
 
@@ -28,11 +29,16 @@ The first three gaps are covered by `src-tauri/proctor-guard`.
 4. Windows DLLs stay untouched, so a forwarded API cannot call a hook inside
    the DLL that forwards it.
 5. The hooks return "no window" and "no process" for the HUD only. Other
-   windows and processes pass through unchanged.
+   windows and processes pass through unchanged. `GetWindowThreadProcessId`
+   returns 0 for a HUD window, so an agent that walks `GetWindow` cannot link
+   the window to the app.
 6. `GetProcAddress` returns the same replacements to a caller that resolves an
    API at run time, and a watchdog re-patches modules that load later.
 7. The payload hides its own module from `Module32FirstW/NextW`,
-   `EnumProcessModules*`, `GetModuleHandleW/ExW` and `GetModuleFileNameW`.
+   `EnumProcessModules*`, `GetModuleHandleW/ExW`, `GetModuleFileNameW` and
+   `RtlPcToFileHeader`, and unlinks its loader entry from the PEB lists.
+8. `NtQuerySystemInformation(SystemProcessInformation)` is filtered, so a
+   native process walk sees the same list as Toolhelp.
 
 The hooks are in the target process. They do not patch kernel structures and
 they do not need a driver. When the target exits, the hooks exit with it.
@@ -54,6 +60,10 @@ Set `OPENCLUELY_GUARD_DLL` to use a different payload file.
 `proctorGuard` in `AppSettings` defaults to `true`. The Stealth tab has a
 **Proctor Guard** switch. `update_settings` starts or stops the guard to match
 the value.
+
+`proctorGuardAudio` defaults to `true`. While the guard is on, audio capture
+uses system loopback, so the Windows 11 microphone indicator stays off. Turn
+it off to use the microphone and accept the indicator.
 
 Commands:
 
@@ -92,25 +102,26 @@ proctor-guard.exe demo
 ```
 
 `demo` starts a fixture HUD, runs one probe before injection and one after,
-and prints PASS when the marker, the window, the process entries, the payload
-module and the run-time `GetProcAddress` path are all hidden.
+and prints PASS when the marker, the window, the window-to-process link, the
+process lists (Toolhelp, `EnumProcesses`, native `NtQuerySystemInformation`),
+the payload module (module APIs and the PEB loader list) and the run-time
+`GetProcAddress` path are all hidden.
 
 ## Limits
 
-- A browser that runs elevated rejects the remote thread. The guard reports the
-  denied `OpenProcess`, and restarting OpenCluely as administrator fixes it.
-  Protected Process Light (PPL) rejects the same call even for an
-  administrator, and only a signed driver can inject.
-- Kernel drivers, ETW providers and screen captures taken below the window
-  manager still see the HUD. `WDA_EXCLUDEFROMCAPTURE` hides the window from
-  `PrintWindow` and the Desktop Duplication API, not from a camera pointed at
-  the screen.
-- An agent that walks the PEB loader list directly, without `Module32*`,
-  `EnumProcessModules*` or `GetModuleHandleW`, can still find `oc_guard.dll`.
-  The guard hides the module from those APIs, not from raw PEB reads.
-- Hooks cover the import tables of non-system modules. A target that calls
-  `ntdll` directly (`NtQuerySystemInformation`, `NtUserBuildHwndList`) bypasses
-  them.
-- The HID path maps characters with the active keyboard layout. Characters
-  that need Ctrl or Alt, and characters that are not on the keyboard, return an
+- A browser that runs at a higher integrity level rejects the remote thread.
+  The guard reports the denied `OpenProcess`, and restarting OpenCluely as
+  administrator fixes it.
+- A browser with Protected Process Light (PPL) rejects injection. PPL accepts
+  only images signed by Microsoft's anti-malware certificate. A self-built
+  driver cannot load while HVCI is on, which is the default on Windows 11, and
+  PPL ignores unsigned code even when a driver loads.
+- Kernel callbacks, ETW providers and screen captures taken below the window
+  manager stay visible. Hiding them needs a signed kernel driver that patches
+  ETW and object callbacks. HVCI and the Microsoft vulnerable driver blocklist
+  reject such drivers.
+- `NtUserBuildHwndList` calls that bypass `EnumWindows` still see the HUD. The
+  native process list and the PEB loader lists no longer show it.
+- The HID path maps characters with the active keyboard layout. Characters that
+  need Ctrl or Alt, and characters that are not on the keyboard, return an
   error. The clipboard path covers them.

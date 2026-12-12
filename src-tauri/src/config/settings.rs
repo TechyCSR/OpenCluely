@@ -61,6 +61,10 @@ fn default_proctor_guard() -> bool {
     true
 }
 
+fn default_proctor_guard_audio() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -87,6 +91,10 @@ pub struct AppSettings {
     /// `OPENCLUELY_HID_PORT` is set.
     #[serde(default = "default_proctor_guard")]
     pub proctor_guard: bool,
+    /// Forces loopback-only capture while `proctor_guard` is on, so the Windows
+    /// 11 microphone indicator never shows the app.
+    #[serde(default = "default_proctor_guard_audio")]
+    pub proctor_guard_audio: bool,
     pub onboarding_completed: bool,
 }
 
@@ -154,6 +162,7 @@ impl Default for AppSettings {
             typer_delay_secs: default_typer_delay_secs(),
             typer_tap_enabled: false,
             proctor_guard: true,
+            proctor_guard_audio: true,
             onboarding_completed: false,
         }
     }

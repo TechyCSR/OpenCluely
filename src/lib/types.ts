@@ -217,5 +217,6 @@ export interface AppSettings {
   typerDelaySecs: number;
   typerTapEnabled: boolean;
   proctorGuard: boolean;
+  proctorGuardAudio: boolean;
   onboardingCompleted: boolean;
 }

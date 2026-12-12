@@ -237,6 +237,104 @@ fn parse_hwnd(raw: &str) -> Option<usize> {
     }
 }
 
+#[repr(C)]
+struct PebListEntry {
+    flink: *mut PebListEntry,
+    blink: *mut PebListEntry,
+}
+
+/// Walks the PEB loader list directly. Returns (payload DLL present, probe exe
+/// present). The second value proves the walk works.
+fn peb_module_flags() -> (bool, bool) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let peb: *mut u8;
+        std::arch::asm!(
+            "mov {}, gs:[0x60]",
+            out(reg) peb,
+            options(nostack, preserves_flags, readonly)
+        );
+        if peb.is_null() {
+            return (false, false);
+        }
+        let ldr = std::ptr::read_unaligned(peb.add(0x18) as *const *mut u8);
+        if ldr.is_null() {
+            return (false, false);
+        }
+        let head = ldr.add(0x10) as *mut PebListEntry;
+        let mut node = (*head).flink;
+        let mut dll = false;
+        let mut exe = false;
+        for _ in 0..4096 {
+            if node == head {
+                break;
+            }
+            let entry = node as *const u8;
+            let name_len = std::ptr::read_unaligned(entry.add(0x58) as *const u16) as usize;
+            let name_buf = std::ptr::read_unaligned(entry.add(0x60) as *const *const u16);
+            if !name_buf.is_null() && (2..=512).contains(&name_len) {
+                let units = std::slice::from_raw_parts(name_buf, name_len / 2);
+                let name = String::from_utf16_lossy(units).to_ascii_lowercase();
+                if name.ends_with("proctor_guard.dll") || name.ends_with("oc_guard.dll") {
+                    dll = true;
+                }
+                if name.ends_with(".exe") {
+                    exe = true;
+                }
+            }
+            node = (*node).flink;
+        }
+        (dll, exe)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        (false, false)
+    }
+}
+
+/// `NtQuerySystemInformation(SystemProcessInformation)` resolved at run time.
+fn pid_in_nt_query(pid: u32) -> bool {
+    type NtQueryFn = unsafe extern "system" fn(u32, *mut std::ffi::c_void, u32, *mut u32) -> i32;
+
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::{s, w};
+
+    unsafe {
+        let ntdll = GetModuleHandleW(w!("ntdll.dll")).unwrap_or_default();
+        let Some(raw) = GetProcAddress(ntdll, s!("NtQuerySystemInformation")) else {
+            return false;
+        };
+        let query: NtQueryFn = std::mem::transmute(raw);
+        let mut length = 1u32 << 20;
+        let mut buffer = vec![0u8; length as usize];
+        let mut needed = 0u32;
+        let mut status = query(5, buffer.as_mut_ptr().cast(), length, &mut needed);
+        if status == 0xC000_0004u32 as i32 {
+            length = needed.saturating_add(65_536);
+            buffer.resize(length as usize, 0);
+            status = query(5, buffer.as_mut_ptr().cast(), length, &mut needed);
+        }
+        if status < 0 {
+            return false;
+        }
+        let used = (needed as usize).min(buffer.len());
+        let mut offset = 0usize;
+        while offset + 0x58 <= used {
+            let next = u32::from_le_bytes(buffer[offset..offset + 4].try_into().unwrap()) as usize;
+            let found =
+                u32::from_le_bytes(buffer[offset + 0x50..offset + 0x54].try_into().unwrap());
+            if found == pid {
+                return true;
+            }
+            if next == 0 {
+                break;
+            }
+            offset += next;
+        }
+        false
+    }
+}
+
 /// `EnumProcesses` pointer resolved with `GetProcAddress` at run time. This
 /// exercises the payload's `GetProcAddress` hook.
 fn pid_in_enum_processes_via_getproc(pid: u32) -> bool {
@@ -333,14 +431,27 @@ fn probe(args: &[String]) -> Result<(), String> {
         let _ = EnumWindows(Some(probe_callback), LPARAM(&mut ctx as *mut _ as isize));
     }
 
-    let direct = take_flag(args, "--hwnd")
-        .and_then(|raw| parse_hwnd(&raw))
-        .map(|raw| {
-            let hwnd = windows::Win32::Foundation::HWND(raw as *mut _);
-            let mut affinity = 0u32;
-            let ok = unsafe { GetWindowDisplayAffinity(hwnd, &mut affinity) }.is_ok();
-            (ok, affinity)
-        });
+    let direct_hwnd = take_flag(args, "--hwnd").and_then(|raw| parse_hwnd(&raw));
+    let direct = direct_hwnd.map(|raw| {
+        let hwnd = windows::Win32::Foundation::HWND(raw as *mut _);
+        let mut affinity = 0u32;
+        let ok = unsafe { GetWindowDisplayAffinity(hwnd, &mut affinity) }.is_ok();
+        (ok, affinity)
+    });
+    let window_pid = direct_hwnd.map(|raw| {
+        let hwnd = windows::Win32::Foundation::HWND(raw as *mut _);
+        let mut owner = 0u32;
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                hwnd,
+                Some(&mut owner),
+            );
+        }
+        owner
+    });
+    let window_pid_json = window_pid
+        .map(|owner| format!(",\"window_pid\":{owner}"))
+        .unwrap_or_default();
 
     let proc_toolhelp = if pid == 0 {
         false
@@ -352,8 +463,10 @@ fn probe(args: &[String]) -> Result<(), String> {
     let proc_enum = pid != 0 && pid_in_enum_processes(pid);
     let self_module = self_module_visible();
     let proc_enum_getproc = pid != 0 && pid_in_enum_processes_via_getproc(pid);
+    let (peb_visible, peb_exe) = peb_module_flags();
+    let proc_ntquery = pid != 0 && pid_in_nt_query(pid);
     let proc_json = format!(
-        ",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum},\"self_module\":{self_module},\"proc_enum_getproc\":{proc_enum_getproc}"
+        ",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum},\"self_module\":{self_module},\"proc_enum_getproc\":{proc_enum_getproc},\"peb_visible\":{peb_visible},\"peb_exe\":{peb_exe},\"proc_ntquery\":{proc_ntquery}{window_pid_json}"
     );
 
     if json {
@@ -567,6 +680,9 @@ fn demo() -> Result<(), String> {
     let baseline_enum = parse_json_bool(&baseline_out, "proc_enum").unwrap_or(false);
     let baseline_enum_getproc =
         parse_json_bool(&baseline_out, "proc_enum_getproc").unwrap_or(false);
+    let baseline_ntquery = parse_json_bool(&baseline_out, "proc_ntquery").unwrap_or(false);
+    let baseline_peb_exe = parse_json_bool(&baseline_out, "peb_exe").unwrap_or(false);
+    let baseline_hud_pid = parse_json_u64(&baseline_out, "hud_pid").unwrap_or(0);
 
     if baseline_windows == 0 || hwnd == 0 {
         let _ = hud.kill();
@@ -575,6 +691,12 @@ fn demo() -> Result<(), String> {
             baseline_out.trim()
         ));
     }
+
+    let check = spawn_probe(&exe, true, Some(hwnd), 0)
+        .output()
+        .map_err(|e| format!("baseline window probe failed: {e}"))?;
+    let check_out = String::from_utf8_lossy(&check.stdout).to_string();
+    let baseline_window_pid = parse_json_u64(&check_out, "window_pid").unwrap_or(0);
 
     let scanned = spawn_probe(&exe, true, Some(hwnd), 3_500)
         .spawn()
@@ -597,6 +719,10 @@ fn demo() -> Result<(), String> {
     let hooked_enum = parse_json_bool(&hooked_out, "proc_enum").unwrap_or(true);
     let hooked_self_module = parse_json_bool(&hooked_out, "self_module").unwrap_or(true);
     let hooked_enum_getproc = parse_json_bool(&hooked_out, "proc_enum_getproc").unwrap_or(true);
+    let hooked_peb_visible = parse_json_bool(&hooked_out, "peb_visible").unwrap_or(true);
+    let hooked_peb_exe = parse_json_bool(&hooked_out, "peb_exe").unwrap_or(false);
+    let hooked_ntquery = parse_json_bool(&hooked_out, "proc_ntquery").unwrap_or(true);
+    let hooked_window_pid = parse_json_u64(&hooked_out, "window_pid").unwrap_or(u64::MAX);
     let _ = hud.kill();
 
     println!("baseline: {baseline_out}");
@@ -607,26 +733,36 @@ fn demo() -> Result<(), String> {
     let baseline_flagged = baseline_affinity == Some(0x11)
         && baseline_toolhelp
         && baseline_enum
-        && baseline_enum_getproc;
+        && baseline_enum_getproc
+        && baseline_ntquery
+        && baseline_peb_exe
+        && baseline_window_pid == baseline_hud_pid;
     let hooked_clean = hooked_windows == 0
         && hooked_affinity == Some(0)
         && !hooked_toolhelp
         && !hooked_enum
         && !hooked_self_module
-        && !hooked_enum_getproc;
+        && !hooked_enum_getproc
+        && !hooked_peb_visible
+        && hooked_peb_exe
+        && !hooked_ntquery
+        && hooked_window_pid == 0;
     println!(
-        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} enum_getproc={} | hooked visible={} affinity={:?} toolhelp={} enum={} self_module={} enum_getproc={}",
+        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} enum_getproc={} ntquery={} | hooked visible={} affinity={:?} toolhelp={} enum={} self_module={} enum_getproc={} peb={} ntquery={}",
         baseline_windows,
         baseline_affinity.unwrap_or(0),
         baseline_toolhelp,
         baseline_enum,
         baseline_enum_getproc,
+        baseline_ntquery,
         hooked_windows,
         hooked_affinity,
         hooked_toolhelp,
         hooked_enum,
         hooked_self_module,
-        hooked_enum_getproc
+        hooked_enum_getproc,
+        hooked_peb_visible,
+        hooked_ntquery
     );
     if baseline_flagged && hooked_clean {
         println!("PASS: window, process, module and run-time GetProcAddress paths all hidden");

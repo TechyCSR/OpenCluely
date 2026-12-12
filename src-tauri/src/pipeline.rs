@@ -234,11 +234,21 @@ impl PipelineRuntime {
             let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(AudioSourceKind, String)>();
             let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
             let capture = WindowsAudioCapture::with_error_channel(tx, err_tx);
-            let (mic_on, loopback_on) = match settings.audio_source_mode {
+            let (mut mic_on, mut loopback_on) = match settings.audio_source_mode {
                 AudioSourceMode::Mic => (true, false),
                 AudioSourceMode::Loopback => (false, true),
                 AudioSourceMode::Dual => (true, true),
             };
+            // The Windows 11 privacy indicator shows any microphone capture.
+            // With the proctor guard on, use loopback only and leave the
+            // indicator dark. The audio setting can opt out.
+            if settings.proctor_guard && settings.proctor_guard_audio {
+                if mic_on {
+                    tracing::info!("proctor guard: microphone off, loopback only");
+                }
+                mic_on = false;
+                loopback_on = true;
+            }
             capture.start(mic_on, loopback_on)?;
 
             let mut active_channels = usize::from(mic_on) + usize::from(loopback_on);
