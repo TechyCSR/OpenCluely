@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::inject::inject_dll;
+use crate::inject::{inject_dll, inject_via_helper};
 use crate::scan::{find_targets, patterns_from_env};
 use crate::state::StateWriter;
 
@@ -15,18 +15,41 @@ use crate::state::StateWriter;
 pub struct GuardConfig {
     pub app_pid: u32,
     pub dll_path: PathBuf,
+    /// Optional 32-bit payload and the 32-bit helper that injects it.
+    pub dll_x86_path: Option<PathBuf>,
+    pub cli_x86_path: Option<PathBuf>,
     pub patterns: Vec<String>,
     pub interval: Duration,
 }
 
 impl GuardConfig {
     pub fn new(app_pid: u32, dll_path: PathBuf) -> Self {
+        let dir = dll_path.parent();
+        let dll_x86_path = dir
+            .map(|dir| dir.join("oc_guard_x86.dll"))
+            .filter(|path| path.is_file());
+        let cli_x86_path = dir
+            .map(|dir| dir.join("oc_guard_cli_x86.exe"))
+            .filter(|path| path.is_file());
         Self {
             app_pid,
             dll_path,
+            dll_x86_path,
+            cli_x86_path,
             patterns: patterns_from_env(),
             interval: Duration::from_secs(2),
         }
+    }
+
+    /// Injects the payload that matches the target bitness. A 32-bit target
+    /// needs a 32-bit injector, so the helper does the work.
+    fn injection_for(&self, pid: u32) -> Result<(), String> {
+        if crate::inject::is_process_32bit(pid) == Some(true)
+            && let (Some(cli), Some(dll)) = (&self.cli_x86_path, &self.dll_x86_path)
+        {
+            return inject_via_helper(cli, pid, dll);
+        }
+        inject_dll(pid, &self.dll_path)
     }
 }
 
@@ -151,7 +174,7 @@ fn watch_loop(config: GuardConfig, stop: Arc<AtomicBool>, inner: Arc<Mutex<Inner
                         continue;
                     }
 
-                    let result = inject_dll(target.pid, &config.dll_path);
+                    let result = config.injection_for(target.pid);
                     match result {
                         Ok(()) => {
                             attempts.insert(target.pid, (Instant::now(), true));

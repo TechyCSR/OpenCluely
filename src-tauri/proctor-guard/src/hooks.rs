@@ -72,6 +72,8 @@ static ORIG_NT_USER_QUERY_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static WATCHDOG: AtomicBool = AtomicBool::new(false);
 static STOP_WATCHDOG: AtomicBool = AtomicBool::new(false);
+static PEB_UNLINKED: AtomicBool = AtomicBool::new(false);
+static HASH_UNLINKED: AtomicBool = AtomicBool::new(false);
 static PATCHED_SITES: AtomicUsize = AtomicUsize::new(0);
 static OWN_BASE: AtomicUsize = AtomicUsize::new(0);
 
@@ -750,8 +752,10 @@ unsafe extern "system" fn get_proc_address_hook(module: HMODULE, name: PCSTR) ->
 // Native process list and PEB loader list
 // ---------------------------------------------------------------------------
 
+#[cfg(target_arch = "x86_64")]
 const SYSTEM_PROCESS_INFORMATION_CLASS: u32 = 5;
 /// `UniqueProcessId` offset in `SYSTEM_PROCESS_INFORMATION` on x64.
+#[cfg(target_arch = "x86_64")]
 const SYSTEM_PROCESS_ID_OFFSET: usize = 0x50;
 
 unsafe extern "system" fn nt_query_system_information_hook(
@@ -766,24 +770,28 @@ unsafe extern "system" fn nt_query_system_information_hook(
         return -1;
     };
     let status = unsafe { original(class, info, length, returned) };
-    if status < 0
-        || class != SYSTEM_PROCESS_INFORMATION_CLASS
-        || info.is_null()
-        || returned.is_null()
+    #[cfg(target_arch = "x86_64")]
     {
-        return status;
+        if status < 0
+            || class != SYSTEM_PROCESS_INFORMATION_CLASS
+            || info.is_null()
+            || returned.is_null()
+        {
+            return status;
+        }
+        let hidden = state::hud_pid();
+        if hidden == 0 {
+            return status;
+        }
+        unsafe { filter_process_list(info.cast(), *returned as usize, hidden) };
     }
-    let hidden = state::hud_pid();
-    if hidden == 0 {
-        return status;
-    }
-    unsafe { filter_process_list(info.cast(), *returned as usize, hidden) };
     status
 }
 
 /// Removes the HUD process from a `SystemProcessInformation` result by
 /// relinking the offsets. A caller that reads the native list directly then
-/// sees the same process set as the Toolhelp hooks.
+/// sees the same process set as the Toolhelp hooks. The offsets are x64-only.
+#[cfg(target_arch = "x86_64")]
 unsafe fn filter_process_list(buffer: *mut u8, length: usize, hidden: u32) {
     if length <= SYSTEM_PROCESS_ID_OFFSET + 8 {
         return;
@@ -868,17 +876,17 @@ fn peb_ldr() -> *mut u8 {
 
 /// Unlinks this image from the three PEB loader lists. The entry memory stays
 /// valid, so module functions on the handle keep working. A direct PEB walk no
-/// longer sees the payload.
-unsafe fn unlink_loader_entry(base: usize) -> bool {
+/// longer sees the payload. Returns the entry so the loader hash can be fixed.
+unsafe fn unlink_loader_entry(base: usize) -> Option<*mut u8> {
     let ldr = peb_ldr();
     if base == 0 || ldr.is_null() {
-        return false;
+        return None;
     }
     let head = unsafe { ldr.add(0x10) as *mut ListEntry };
     let mut node = unsafe { (*head).flink };
     for _ in 0..4096 {
         if node == head {
-            return false;
+            return None;
         }
         let entry = node as *mut u8;
         let dll_base = unsafe { std::ptr::read_unaligned(entry.add(0x30) as *const usize) };
@@ -894,11 +902,37 @@ unsafe fn unlink_loader_entry(base: usize) -> bool {
                     }
                 }
             }
-            return true;
+            return Some(entry);
         }
         node = unsafe { (*node).flink };
     }
-    false
+    None
+}
+
+/// Unlinks the entry from `LdrpHashTable`. `HashLinks` sits after the three
+/// list links and `BaseDllName`; the back-pointers are checked before the write,
+/// so a wrong offset is a no-op instead of memory corruption.
+unsafe fn unlink_hash_entry(entry: *mut u8) -> bool {
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = entry;
+        false
+    }
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let links = entry.add(0x70) as *mut ListEntry;
+        let flink = (*links).flink;
+        let blink = (*links).blink;
+        if flink.is_null() || blink.is_null() {
+            return false;
+        }
+        if (*flink).blink != links || (*blink).flink != links {
+            return false;
+        }
+        (*flink).blink = blink;
+        (*blink).flink = flink;
+        true
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,7 +1342,12 @@ pub fn install_hooks() -> usize {
     }
     INSTALLED.store(true, Ordering::Release);
     PATCHED_SITES.store(patched, Ordering::Release);
-    let _ = unsafe { unlink_loader_entry(own_base()) };
+    if let Some(entry) = unsafe { unlink_loader_entry(own_base()) } {
+        PEB_UNLINKED.store(true, Ordering::Release);
+        if unsafe { unlink_hash_entry(entry) } {
+            HASH_UNLINKED.store(true, Ordering::Release);
+        }
+    }
     start_watchdog();
     patched
 }
@@ -1360,4 +1399,11 @@ pub extern "system" fn OcGuardPing() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "system" fn OcGuardPatched() -> u32 {
     PATCHED_SITES.load(Ordering::Acquire) as u32
+}
+
+/// Bit 0: PEB loader lists unlinked. Bit 1: loader hash unlinked.
+#[unsafe(no_mangle)]
+pub extern "system" fn OcGuardHidden() -> u32 {
+    u32::from(PEB_UNLINKED.load(Ordering::Acquire))
+        | (u32::from(HASH_UNLINKED.load(Ordering::Acquire)) << 1)
 }

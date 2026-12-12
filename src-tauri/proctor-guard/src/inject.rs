@@ -18,8 +18,8 @@ use windows::Win32::System::Memory::{
 };
 use windows::Win32::System::Threading::{
     CreateRemoteThread, GetExitCodeThread, IsWow64Process, OpenProcess, PROCESS_CREATE_THREAD,
-    PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_VM_OPERATION, PROCESS_VM_READ,
-    PROCESS_VM_WRITE, WaitForSingleObject,
+    PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE, WaitForSingleObject,
 };
 use windows::core::{BOOL, s, w};
 
@@ -45,6 +45,40 @@ fn remote_thread(
         }
         read.map_err(|e| format!("GetExitCodeThread failed: {e}"))?;
         Ok(exit_code)
+    }
+}
+
+/// Injects through a 32-bit helper, for a WOW64 target. A 64-bit process cannot
+/// resolve the 32-bit `LoadLibraryW` address or place the path in low memory.
+pub fn inject_via_helper(cli: &Path, pid: u32, dll: &Path) -> Result<(), String> {
+    let output = std::process::Command::new(cli)
+        .arg("inject")
+        .arg("--pid")
+        .arg(pid.to_string())
+        .arg("--dll")
+        .arg(dll)
+        .output()
+        .map_err(|e| format!("32-bit injector failed to start: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let message = stderr.trim();
+    Err(if message.is_empty() {
+        format!("32-bit injector exited with {}", output.status)
+    } else {
+        message.to_string()
+    })
+}
+
+/// True when the target runs as a 32-bit process under WOW64.
+pub fn is_process_32bit(pid: u32) -> Option<bool> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut wow64 = BOOL(0);
+        let ok = IsWow64Process(process, &mut wow64).is_ok();
+        let _ = CloseHandle(process);
+        ok.then(|| wow64.as_bool())
     }
 }
 
@@ -92,6 +126,7 @@ pub fn inject_dll(pid: u32, dll: &Path) -> Result<(), String> {
     let dll = std::fs::canonicalize(dll)
         .map_err(|e| format!("hook DLL not found at {}: {e}", dll.display()))?;
     let dll_text = strip_extended_prefix(&dll.to_string_lossy()).to_string();
+    let machine = pe_machine(&dll)?;
     let export_rva = pe_export_rva(&dll, INSTALL_EXPORT)?;
 
     unsafe {
@@ -117,8 +152,16 @@ pub fn inject_dll(pid: u32, dll: &Path) -> Result<(), String> {
 
         let result = (|| -> Result<(), String> {
             let mut wow64 = BOOL(0);
-            if IsWow64Process(process, &mut wow64).is_ok() && wow64.as_bool() {
-                return Err("target is a 32-bit process; build a 32-bit hook DLL".to_string());
+            let target_32 = IsWow64Process(process, &mut wow64).is_ok() && wow64.as_bool();
+            let expected = if target_32 || !cfg!(target_arch = "x86_64") {
+                0x014C // IMAGE_FILE_MACHINE_I386
+            } else {
+                0x8664 // IMAGE_FILE_MACHINE_AMD64
+            };
+            if machine != expected {
+                return Err(format!(
+                    "payload machine 0x{machine:X} does not match the target; expected 0x{expected:X}"
+                ));
             }
 
             let utf16: Vec<u16> = dll_text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -169,6 +212,11 @@ pub fn inject_dll(pid: u32, dll: &Path) -> Result<(), String> {
                 .map_err(|e| format!("{e} (module loaded at 0x{base:X})"))?;
             if started == 0 {
                 return Err("OcGuardInstall returned failure inside the target".to_string());
+            }
+            if let Ok(hidden_rva) = pe_export_rva(&dll, "OcGuardHidden")
+                && let Ok(flags) = remote_thread(process, base + hidden_rva as usize, None, 5_000)
+            {
+                eprintln!("proctor-guard: hidden flags=0x{flags:X} (bit0 PEB, bit1 hash)");
             }
             Ok(())
         })();
@@ -224,6 +272,19 @@ fn rva_to_offset(buf: &[u8], sections: &[Section], rva: u32) -> Result<usize, St
         return Ok(rva as usize); // header RVA
     }
     Err(format!("RVA 0x{rva:X} is not inside any section"))
+}
+
+/// Returns the `Machine` field of a PE32 or PE32+ image.
+fn pe_machine(path: &Path) -> Result<u16, String> {
+    let buf = std::fs::read(path).map_err(|e| format!("read {} failed: {e}", path.display()))?;
+    if u16_at(&buf, 0)? != 0x5A4D {
+        return Err("not an MZ image".to_string());
+    }
+    let nt = u32_at(&buf, 0x3C)? as usize;
+    if u32_at(&buf, nt)? != 0x0000_4550 {
+        return Err("not a PE image".to_string());
+    }
+    u16_at(&buf, nt + 4)
 }
 
 /// Returns the RVA of a named export in a PE32/PE32+ image.

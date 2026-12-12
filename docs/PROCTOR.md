@@ -38,7 +38,8 @@ capture-mode setting.
    hook works even when no import table names it.
 7. The payload hides its own module from `Module32FirstW/NextW`,
    `EnumProcessModules*`, `GetModuleHandleW/ExW`, `GetModuleFileNameW` and
-   `RtlPcToFileHeader`, and unlinks its loader entry from the PEB lists.
+   `RtlPcToFileHeader`, and unlinks its entry from the PEB lists and the loader
+   hash table. `OcGuardHidden` reports both unlinks.
 8. `NtQuerySystemInformation(SystemProcessInformation)` is filtered, and the
    `NtUserBuildHwndList` array drops the HUD window.
 
@@ -54,6 +55,12 @@ powershell -File scripts/build-oc-guard.ps1
 The script builds `proctor-guard` and copies the DLL to
 `src-tauri/resources/oc_guard.dll`. Tauri copies that file next to the app
 binary and into the NSIS bundle.
+
+The script also builds `oc_guard_x86.dll` and `oc_guard_cli_x86.exe` when the
+`i686-pc-windows-gnu` Rust target and a 32-bit MinGW linker are installed.
+`Guard` runs the 32-bit helper for a WOW64 target, because a 64-bit process
+cannot resolve the 32-bit `LoadLibraryW` address or place the path in low
+memory. Without the x86 build, a 32-bit target reports a machine mismatch.
 
 Set `OPENCLUELY_GUARD_DLL` to use a different payload file.
 
@@ -126,3 +133,6 @@ path are all hidden.
 - The HID path maps characters with the active keyboard layout. Characters that
   need Ctrl or Alt, and characters that are not on the keyboard, return an
   error. The clipboard path covers them.
+- A 32-bit target needs `oc_guard_x86.dll` and `oc_guard_cli_x86.exe`. The
+  build script creates them only when the `i686-pc-windows-gnu` target and
+  `i686-w64-mingw32-gcc` are present.

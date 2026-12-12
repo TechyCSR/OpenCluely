@@ -237,6 +237,7 @@ fn parse_hwnd(raw: &str) -> Option<usize> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[repr(C)]
 struct PebListEntry {
     flink: *mut PebListEntry,

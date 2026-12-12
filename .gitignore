@@ -24,3 +24,4 @@ npm-debug.log*
 Thumbs.db
 
 src-tauri/resources/*.dll
+src-tauri/resources/*.exe

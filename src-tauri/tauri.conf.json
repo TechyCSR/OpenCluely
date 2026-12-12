@@ -113,7 +113,8 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "resources/*.dll"
+      "resources/*.dll",
+      "resources/*.exe"
     ],
     "windows": {
       "webviewInstallMode": {
