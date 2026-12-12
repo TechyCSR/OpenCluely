@@ -1,5 +1,7 @@
 use crate::platform::traits::StealthConfig;
-use serde::{Deserialize, Serialize};
+use crate::stt::gemini_live::DEFAULT_GEMINI_LIVE_MODEL;
+use crate::stt::whisper::is_custom_model_file_name;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
@@ -31,16 +33,79 @@ pub enum SttEngineMode {
     GroqWhisper,
     Deepgram,
     AzureRest,
+    /// Real-time streaming transcription through the Gemini Live API.
+    GeminiLive,
+    /// A speech-to-text server on this PC or network (whisper.cpp server or an OpenAI-style one).
+    LocalServer,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+/// A built-in offline Whisper model, or a whisper.cpp GGML file that the user added.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WhisperModelId {
-    #[serde(rename = "base.en.q5_1")]
     BaseEnQ5,
-    #[serde(rename = "small.q5_0")]
     SmallQ5,
-    #[serde(rename = "large-v3-turbo-q5_0")]
     LargeV3TurboQ5,
+    /// File name of an added model in the models folder. Stored as `custom:<file name>`.
+    Custom(String),
+}
+
+const CUSTOM_MODEL_ID_PREFIX: &str = "custom:";
+
+impl WhisperModelId {
+    pub const BUILT_IN: [WhisperModelId; 3] = [Self::BaseEnQ5, Self::SmallQ5, Self::LargeV3TurboQ5];
+
+    /// The id that settings and the UI use.
+    pub fn as_id(&self) -> String {
+        match self {
+            Self::BaseEnQ5 => "base.en.q5_1".to_string(),
+            Self::SmallQ5 => "small.q5_0".to_string(),
+            Self::LargeV3TurboQ5 => "large-v3-turbo-q5_0".to_string(),
+            Self::Custom(name) => format!("{CUSTOM_MODEL_ID_PREFIX}{name}"),
+        }
+    }
+
+    /// Reads an id. An added model needs a plain `.bin` file name, so an id cannot point
+    /// outside the models folder.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "base.en.q5_1" => Some(Self::BaseEnQ5),
+            "small.q5_0" => Some(Self::SmallQ5),
+            "large-v3-turbo-q5_0" => Some(Self::LargeV3TurboQ5),
+            other => other
+                .strip_prefix(CUSTOM_MODEL_ID_PREFIX)
+                .filter(|name| is_custom_model_file_name(name))
+                .map(|name| Self::Custom(name.to_string())),
+        }
+    }
+}
+
+impl Serialize for WhisperModelId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.as_id())
+    }
+}
+
+impl<'de> Deserialize<'de> for WhisperModelId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown Whisper model `{raw}`")))
+    }
+}
+
+/// A bad model id in settings.json selects the default model, so the other settings stay.
+fn whisper_model_or_default<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<WhisperModelId, D::Error> {
+    let raw = String::deserialize(deserializer)?;
+    Ok(WhisperModelId::parse(&raw).unwrap_or(WhisperModelId::SmallQ5))
+}
+
+/// whisper.cpp server defaults: `whisper-server` listens on 127.0.0.1:8080 at `/inference`.
+pub const DEFAULT_LOCAL_STT_URL: &str = "http://127.0.0.1:8080/inference";
+
+fn default_local_stt_url() -> String {
+    DEFAULT_LOCAL_STT_URL.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +122,10 @@ fn default_typer_delay_secs() -> u8 {
     5
 }
 
+fn default_gemini_live_model() -> String {
+    DEFAULT_GEMINI_LIVE_MODEL.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -64,9 +133,22 @@ pub struct AppSettings {
     pub active_skill: String,
     pub audio_source_mode: AudioSourceMode,
     pub stt_engine: SttEngineMode,
+    #[serde(deserialize_with = "whisper_model_or_default")]
     pub whisper_model: WhisperModelId,
     pub whisper_language: String,
     pub vad_silence_ms: u32,
+    /// Live API model for the Gemini Live voice engine.
+    #[serde(default = "default_gemini_live_model")]
+    pub gemini_live_model: String,
+    /// Send each finished speaker (interviewer) turn to the AI without a click.
+    #[serde(default)]
+    pub voice_auto_answer: bool,
+    /// Transcription address of the local speech-to-text server.
+    #[serde(default = "default_local_stt_url")]
+    pub local_stt_url: String,
+    /// Model name sent to the local server. Empty sends no model field.
+    #[serde(default)]
+    pub local_stt_model: String,
     pub ocr_prefer_text_fast_path: bool,
     pub live_watch_enabled: bool,
     pub live_watch_interval_ms: u32,
@@ -92,6 +174,10 @@ impl Default for AppSettings {
             whisper_model: WhisperModelId::SmallQ5,
             whisper_language: "en".to_string(),
             vad_silence_ms: 1800,
+            gemini_live_model: default_gemini_live_model(),
+            voice_auto_answer: false,
+            local_stt_url: default_local_stt_url(),
+            local_stt_model: String::new(),
             ocr_prefer_text_fast_path: true,
             live_watch_enabled: false,
             live_watch_interval_ms: 2500,
@@ -164,6 +250,14 @@ pub fn normalize_loaded_settings(mut settings: AppSettings) -> AppSettings {
     }
     settings.stealth.click_through = false;
     settings.typer_delay_secs = settings.typer_delay_secs.min(15);
+    if settings.gemini_live_model.trim().is_empty() {
+        settings.gemini_live_model = default_gemini_live_model();
+    }
+    settings.local_stt_url = settings.local_stt_url.trim().to_string();
+    if settings.local_stt_url.is_empty() {
+        settings.local_stt_url = default_local_stt_url();
+    }
+    settings.local_stt_model = settings.local_stt_model.trim().to_string();
     for preset in AppSettings::default().routes {
         if !settings
             .routes
@@ -208,6 +302,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn whisper_model_ids_round_trip_and_added_models_stay_in_the_models_folder() {
+        for id in WhisperModelId::BUILT_IN {
+            assert_eq!(WhisperModelId::parse(&id.as_id()), Some(id.clone()));
+        }
+        let custom = WhisperModelId::Custom("ggml-medium.en-q5_0.bin".to_string());
+        assert_eq!(custom.as_id(), "custom:ggml-medium.en-q5_0.bin");
+        let json = serde_json::to_string(&custom).expect("serialize id");
+        assert_eq!(json, "\"custom:ggml-medium.en-q5_0.bin\"");
+        let parsed: WhisperModelId = serde_json::from_str(&json).expect("deserialize id");
+        assert_eq!(parsed, custom);
+
+        for bad in [
+            "custom:../ggml-medium.bin",
+            "custom:C:\\models\\ggml-medium.bin",
+            "custom:ggml-medium.gguf",
+            "custom:",
+            "medium",
+        ] {
+            assert_eq!(WhisperModelId::parse(bad), None, "{bad}");
+            assert!(serde_json::from_str::<WhisperModelId>(&format!("{bad:?}")).is_err());
+        }
+    }
+
+    #[test]
+    fn a_bad_whisper_model_id_keeps_the_other_settings() {
+        let mut value = serde_json::to_value(AppSettings {
+            coding_language: "rust".to_string(),
+            ..Default::default()
+        })
+        .expect("serialize settings");
+        let object = value.as_object_mut().expect("settings object");
+        object.insert(
+            "whisperModel".to_string(),
+            serde_json::json!("custom:../x.bin"),
+        );
+        object.remove("localSttUrl");
+        object.remove("localSttModel");
+        let parsed: AppSettings = serde_json::from_value(value).expect("deserialize settings");
+        assert_eq!(parsed.whisper_model, WhisperModelId::SmallQ5);
+        assert_eq!(parsed.coding_language, "rust");
+        assert_eq!(parsed.local_stt_url, DEFAULT_LOCAL_STT_URL);
+        assert_eq!(parsed.local_stt_model, "");
+
+        let blank = AppSettings {
+            local_stt_url: "  ".to_string(),
+            local_stt_model: " whisper-1 ".to_string(),
+            ..Default::default()
+        };
+        let normalized = normalize_loaded_settings(blank);
+        assert_eq!(normalized.local_stt_url, DEFAULT_LOCAL_STT_URL);
+        assert_eq!(normalized.local_stt_model, "whisper-1");
+    }
+
+    #[test]
     fn settings_round_trip_preserves_stealth_and_routes() {
         let mut s = AppSettings {
             coding_language: "rust".to_string(),
@@ -221,6 +369,28 @@ mod tests {
         assert_eq!(parsed.coding_language, "rust");
         assert!(parsed.stealth.opaque_mode);
         assert!((parsed.stealth.opacity - 0.85).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn settings_without_gemini_live_fields_load_with_defaults() {
+        let mut value = serde_json::to_value(AppSettings::default()).expect("serialize settings");
+        let object = value.as_object_mut().expect("settings object");
+        object.remove("geminiLiveModel");
+        object.remove("voiceAutoAnswer");
+        object.insert("sttEngine".to_string(), serde_json::json!("gemini_live"));
+        let parsed: AppSettings = serde_json::from_value(value).expect("deserialize settings");
+        assert_eq!(parsed.stt_engine, SttEngineMode::GeminiLive);
+        assert_eq!(parsed.gemini_live_model, DEFAULT_GEMINI_LIVE_MODEL);
+        assert!(!parsed.voice_auto_answer);
+
+        let blank = AppSettings {
+            gemini_live_model: "  ".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            normalize_loaded_settings(blank).gemini_live_model,
+            DEFAULT_GEMINI_LIVE_MODEL
+        );
     }
 
     #[test]
