@@ -18,8 +18,9 @@ capture-mode setting.
 
 ## How it works
 
-1. The app creates the shared state `Local\OpenCluelyProctorGuard_v1` with its
-   own PID, a flag word and the HUD class name.
+1. The app creates a session-local shared mapping with its own PID, a flag
+   word and the HUD class name. The object name does not contain the product
+   name.
 2. `Guard` polls the process list every 2 seconds for known exam browsers
    (`chrome`, `msedge`, `firefox`, `safe-exam-browser`, `lockdown-browser`,
    plus any name in `OPENCLUELY_PROCTOR_PATTERNS`).

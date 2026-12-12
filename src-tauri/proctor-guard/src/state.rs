@@ -10,9 +10,11 @@ use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile, OpenFileMappingW,
     PAGE_READWRITE, UnmapViewOfFile,
 };
-use windows::core::w;
+use windows::core::HSTRING;
 
-pub const STATE_NAME: &str = "Local\\OpenCluelyProctorGuard_v1";
+/// Neutral object name. It must not contain the product name: an agent that
+/// lists session objects should not be able to match it.
+pub const STATE_NAME: &str = "Local\\{0E7B4C1D-3C2A-4F6E-9B2D-6A1F5C8E7D93}";
 pub const STATE_SIZE: usize = 4096;
 pub const STATE_MAGIC: u32 = 0x4F43_4753; // "OCGS"
 pub const STATE_VERSION: u32 = 1;
@@ -57,6 +59,7 @@ impl StateWriter {
     /// Creates the mapping. An existing mapping from a crashed instance is
     /// opened instead, then reset to this process.
     pub fn create(app_pid: u32) -> Result<Self, String> {
+        let name = HSTRING::from(STATE_NAME);
         unsafe {
             let handle = match CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
@@ -64,13 +67,13 @@ impl StateWriter {
                 PAGE_READWRITE,
                 0,
                 STATE_SIZE as u32,
-                w!("Local\\OpenCluelyProctorGuard_v1"),
+                &name,
             ) {
                 Ok(handle) => handle,
                 Err(create_err) => OpenFileMappingW(
                     FILE_MAP_READ.0 | FILE_MAP_WRITE.0,
                     false,
-                    w!("Local\\OpenCluelyProctorGuard_v1"),
+                    &name,
                 )
                 .map_err(|open_err| {
                     format!("create guard mapping failed ({create_err}); open failed ({open_err})")
@@ -141,11 +144,8 @@ pub fn mapped_state() -> *const GuardState {
         return cached;
     }
     unsafe {
-        let Ok(handle) = OpenFileMappingW(
-            FILE_MAP_READ.0,
-            false,
-            w!("Local\\OpenCluelyProctorGuard_v1"),
-        ) else {
+        let name = HSTRING::from(STATE_NAME);
+        let Ok(handle) = OpenFileMappingW(FILE_MAP_READ.0, false, &name) else {
             return std::ptr::null();
         };
         let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 0);
