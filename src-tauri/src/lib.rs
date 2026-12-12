@@ -1542,6 +1542,12 @@ fn register_global_shortcuts(app: &AppHandle) {
                         .toggle_all_visibility(app_handle, &stealth);
                 }
                 "panic" => {
+                    // Windows reports AltGr as Ctrl+Alt, and AltGr+Q types "@" on German
+                    // layouts: type the character instead of wiping the session.
+                    #[cfg(windows)]
+                    if platform::windows::altgr::retype_altgr_q() {
+                        return;
+                    }
                     let _ = execute_panic_wipe(app_handle, &state);
                 }
                 "click_through" => {
