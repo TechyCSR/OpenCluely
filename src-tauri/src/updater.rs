@@ -48,6 +48,8 @@ pub struct UpdaterRuntime {
     state: Mutex<AppUpdateState>,
     pending_update: Mutex<Option<Update>>,
     cancel_tx: Mutex<Option<oneshot::Sender<()>>>,
+    /// Counts stop requests (Cancel, Panic). An install that sees a new one does not run.
+    stop_requests: AtomicU64,
 }
 
 impl UpdaterRuntime {
@@ -56,6 +58,7 @@ impl UpdaterRuntime {
             state: Mutex::new(AppUpdateState::initial(current_version)),
             pending_update: Mutex::new(None),
             cancel_tx: Mutex::new(None),
+            stop_requests: AtomicU64::new(0),
         }
     }
 
@@ -207,8 +210,10 @@ impl UpdaterRuntime {
         }
     }
 
-    /// Cancels an active update download if one is running.
+    /// Cancels an active update download if one is running. An update that is still being
+    /// checked, or whose download just finished, is then not installed either.
     pub fn cancel_download(&self, app: &AppHandle) -> AppUpdateState {
+        self.stop_requests.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.cancel_tx.lock()
             && let Some(tx) = guard.take()
         {
@@ -251,6 +256,7 @@ impl UpdaterRuntime {
         }) {
             return Ok(busy);
         }
+        let stop_mark = self.stop_requests.load(Ordering::SeqCst);
 
         // Always re-verify right before downloading so a server-side rollout pause (HTTP 204)
         // stops even clients that already saw the update earlier.
@@ -267,6 +273,10 @@ impl UpdaterRuntime {
 
         let checked = self.apply_check_result(app, updater.check().await, false);
         if checked.status != "available" {
+            return Ok(checked);
+        }
+        if self.stop_requests.load(Ordering::SeqCst) != stop_mark {
+            info!("update stopped while it was checked; download not started");
             return Ok(checked);
         }
 
@@ -367,12 +377,17 @@ impl UpdaterRuntime {
             }
         };
 
-        self.update_and_emit(app, |s| {
-            s.status = "installing";
-            s.percent = 100;
-            s.can_cancel = false;
-            s.error = None;
+        // Cancel can come while the download finishes. Decide under the state lock, so that a
+        // stop either wins here or comes after the install started (then Cancel is gone).
+        let mut install = false;
+        let after = self.update_and_emit(app, |s| {
+            let stopped = self.stop_requests.load(Ordering::SeqCst) != stop_mark;
+            install = begin_install(s, stopped);
         });
+        if !install {
+            info!("update stopped before install");
+            return Ok(after);
+        }
 
         before_install();
 
@@ -395,6 +410,22 @@ pub fn compute_download_percent(downloaded: u64, total: Option<u64>) -> u8 {
         return 0;
     };
     ((downloaded.saturating_mul(100)) / total_bytes).min(100) as u8
+}
+
+/// Moves a finished download to `installing`. Returns false when the update was stopped
+/// (Cancel or Panic) while it was checked or downloaded: then nothing is installed.
+pub fn begin_install(state: &mut AppUpdateState, stopped: bool) -> bool {
+    if stopped {
+        apply_cancelled_state(state, true);
+    }
+    if stopped || state.status != "downloading" {
+        return false;
+    }
+    state.status = "installing";
+    state.percent = 100;
+    state.can_cancel = false;
+    state.error = None;
+    true
 }
 
 pub fn apply_cancelled_state(state: &mut AppUpdateState, has_pending_update: bool) {
@@ -464,6 +495,46 @@ mod tests {
         apply_cancelled_state(&mut s, true);
         assert_eq!(s.status, "installing");
         assert_eq!(s.percent, 100);
+    }
+
+    fn downloading_state() -> AppUpdateState {
+        let mut s = AppUpdateState::initial("2.0.3");
+        s.status = "downloading";
+        s.available_version = Some("2.0.4".into());
+        s.downloaded_bytes = 24690;
+        s.total_bytes = Some(24690);
+        s.percent = 99;
+        s.can_cancel = true;
+        s
+    }
+
+    #[test]
+    fn finished_download_installs_when_nobody_stopped_it() {
+        let mut s = downloading_state();
+        assert!(begin_install(&mut s, false));
+        assert_eq!(s.status, "installing");
+        assert_eq!(s.percent, 100);
+        assert!(!s.can_cancel);
+    }
+
+    #[test]
+    fn download_cancelled_as_it_finished_is_not_installed() {
+        // Cancel ran while the last chunk was read: the UI already shows "available" again.
+        let mut s = downloading_state();
+        apply_cancelled_state(&mut s, true);
+        assert!(!begin_install(&mut s, false));
+        assert_eq!(s.status, "available");
+        assert_eq!(s.percent, 0);
+    }
+
+    #[test]
+    fn stop_seen_before_its_state_change_still_blocks_the_install() {
+        // Panic counted a stop, but its state change has not run yet.
+        let mut s = downloading_state();
+        assert!(!begin_install(&mut s, true));
+        assert_eq!(s.status, "available");
+        assert_eq!(s.available_version.as_deref(), Some("2.0.4"));
+        assert!(!s.can_cancel);
     }
 
     #[test]
