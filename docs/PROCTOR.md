@@ -10,7 +10,7 @@ proctoring agent can observe.
 | --- | --- |
 | `WDA_EXCLUDEFROMCAPTURE` is readable by any process | The injected payload hooks `GetWindowDisplayAffinity` for the HUD window and returns `WDA_NONE` |
 | `LLKHF_INJECTED` marks every `SendInput` key | Optional hardware HID path through a CH9329 board or a Pico bridge |
-| The process and window names are enumerable | The payload hooks `EnumWindows`, `EnumChildWindows`, `EnumThreadWindows`, `GetClassNameA/W`, `GetWindowTextA/W`, `GetWindowTextLengthA/W`, `GetWindowThreadProcessId`, `FindWindowW/ExW`, `Process32FirstW/NextW`, `EnumProcesses`, `NtQuerySystemInformation` and the module APIs |
+| The process and window names are enumerable | The payload hooks `EnumWindows`, `EnumChildWindows`, `EnumThreadWindows`, `GetClassNameA/W`, `GetWindowTextA/W`, `GetWindowTextLengthA/W`, `GetWindowThreadProcessId`, `NtUserBuildHwndList`, `NtUserQueryWindow`, `FindWindowW/ExW`, `Process32FirstW/NextW`, `EnumProcesses`, `NtQuerySystemInformation` and the module APIs |
 | The microphone indicator shows when the app records | `proctorGuardAudio` switches a guarded session to loopback capture, so the indicator stays off |
 
 The first three gaps are covered by `src-tauri/proctor-guard`. The fourth is a
@@ -30,15 +30,17 @@ capture-mode setting.
    the DLL that forwards it.
 5. The hooks return "no window" and "no process" for the HUD only. Other
    windows and processes pass through unchanged. `GetWindowThreadProcessId`
-   returns 0 for a HUD window, so an agent that walks `GetWindow` cannot link
-   the window to the app.
+   and `NtUserQueryWindow` return 0 for a HUD window, so an agent that walks
+   `GetWindow` cannot link the window to the app.
 6. `GetProcAddress` returns the same replacements to a caller that resolves an
-   API at run time, and a watchdog re-patches modules that load later.
+   API at run time, and a watchdog re-patches modules that load later. The
+   first `GetProcAddress` call for a name also stores the real function, so a
+   hook works even when no import table names it.
 7. The payload hides its own module from `Module32FirstW/NextW`,
    `EnumProcessModules*`, `GetModuleHandleW/ExW`, `GetModuleFileNameW` and
    `RtlPcToFileHeader`, and unlinks its loader entry from the PEB lists.
-8. `NtQuerySystemInformation(SystemProcessInformation)` is filtered, so a
-   native process walk sees the same list as Toolhelp.
+8. `NtQuerySystemInformation(SystemProcessInformation)` is filtered, and the
+   `NtUserBuildHwndList` array drops the HUD window.
 
 The hooks are in the target process. They do not patch kernel structures and
 they do not need a driver. When the target exits, the hooks exit with it.
@@ -103,9 +105,10 @@ proctor-guard.exe demo
 
 `demo` starts a fixture HUD, runs one probe before injection and one after,
 and prints PASS when the marker, the window, the window-to-process link, the
-process lists (Toolhelp, `EnumProcesses`, native `NtQuerySystemInformation`),
-the payload module (module APIs and the PEB loader list) and the run-time
-`GetProcAddress` path are all hidden.
+window lists (`EnumWindows`, native `NtUserBuildHwndList`), the process lists
+(Toolhelp, `EnumProcesses`, native `NtQuerySystemInformation`), the payload
+module (module APIs and the PEB loader list) and the run-time `GetProcAddress`
+path are all hidden.
 
 ## Limits
 
@@ -120,8 +123,6 @@ the payload module (module APIs and the PEB loader list) and the run-time
   manager stay visible. Hiding them needs a signed kernel driver that patches
   ETW and object callbacks. HVCI and the Microsoft vulnerable driver blocklist
   reject such drivers.
-- `NtUserBuildHwndList` calls that bypass `EnumWindows` still see the HUD. The
-  native process list and the PEB loader lists no longer show it.
 - The HID path maps characters with the active keyboard layout. Characters that
   need Ctrl or Alt, and characters that are not on the keyboard, return an
   error. The clipboard path covers them.

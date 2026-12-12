@@ -66,6 +66,8 @@ static ORIG_CLASS_NAME_A: AtomicUsize = AtomicUsize::new(0);
 static ORIG_WINDOW_TEXT_A: AtomicUsize = AtomicUsize::new(0);
 static ORIG_WINDOW_TEXT_LEN_A: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PC_TO_FILE_HEADER: AtomicUsize = AtomicUsize::new(0);
+static ORIG_NT_USER_BUILD_HWND_LIST: AtomicUsize = AtomicUsize::new(0);
+static ORIG_NT_USER_QUERY_WINDOW: AtomicUsize = AtomicUsize::new(0);
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static WATCHDOG: AtomicBool = AtomicBool::new(false);
@@ -102,6 +104,9 @@ type PcToFileHeaderFn = unsafe extern "system" fn(
     *const std::ffi::c_void,
     *mut *mut std::ffi::c_void,
 ) -> *mut std::ffi::c_void;
+type NtUserBuildHwndListFn =
+    unsafe extern "system" fn(isize, HWND, i32, i32, u32, u32, *mut HWND, *mut u32) -> i32;
+type NtUserQueryWindowFn = unsafe extern "system" fn(HWND, u32) -> usize;
 
 #[inline]
 unsafe fn orig<T: Copy>(slot: &AtomicUsize) -> Option<T> {
@@ -320,6 +325,68 @@ unsafe extern "system" fn window_text_len_a_hook(hwnd: HWND) -> i32 {
     }
     match unsafe { orig::<WindowTextLenAFn>(&ORIG_WINDOW_TEXT_LEN_A) } {
         Some(original) => unsafe { original(hwnd) },
+        None => 0,
+    }
+}
+
+/// Filters the HWND array from the undocumented native enumerator.
+unsafe extern "system" fn nt_user_build_hwnd_list_hook(
+    desktop: isize,
+    parent: HWND,
+    include_children: i32,
+    exclude_immersive: i32,
+    thread_id: u32,
+    capacity: u32,
+    list: *mut HWND,
+    count: *mut u32,
+) -> i32 {
+    let Some(original) = (unsafe { orig::<NtUserBuildHwndListFn>(&ORIG_NT_USER_BUILD_HWND_LIST) })
+    else {
+        return -1;
+    };
+    let status = unsafe {
+        original(
+            desktop,
+            parent,
+            include_children,
+            exclude_immersive,
+            thread_id,
+            capacity,
+            list,
+            count,
+        )
+    };
+    if status < 0 || list.is_null() || count.is_null() {
+        return status;
+    }
+    if state::hud_pid() == 0 {
+        return status;
+    }
+    let total = unsafe { *count } as usize;
+    if total > capacity as usize {
+        return status;
+    }
+    let mut write = 0usize;
+    for read in 0..total {
+        let hwnd = unsafe { *list.add(read) };
+        if !is_hud(hwnd) {
+            if write != read {
+                unsafe { *list.add(write) = hwnd };
+            }
+            write += 1;
+        }
+    }
+    unsafe { *count = write as u32 };
+    status
+}
+
+/// `NtUserQueryWindow` index 0 returns the process id and index 1 the thread id.
+unsafe extern "system" fn nt_user_query_window_hook(hwnd: HWND, index: u32) -> usize {
+    if index <= 1 && is_hud(hwnd) {
+        return 0;
+    }
+    match unsafe { orig::<NtUserQueryWindowFn>(&ORIG_NT_USER_QUERY_WINDOW) } {
+        Some(original) => unsafe { original(hwnd, index) },
         None => 0,
     }
 }
@@ -666,8 +733,15 @@ unsafe extern "system" fn get_proc_address_hook(module: HMODULE, name: PCSTR) ->
         return resolved;
     }
     let bytes = unsafe { std::ffi::CStr::from_ptr(name.0.cast()) }.to_bytes();
-    if let Some((_, replacement, _)) = find_target(bytes) {
-        return Some(unsafe { std::mem::transmute_copy(&replacement) });
+    if let Some(target) = target_table().iter().find(|target| target.name == bytes) {
+        let original_pointer = resolved.map(|function| function as usize).unwrap_or(0);
+        let _ = target.original.compare_exchange(
+            0,
+            original_pointer,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        return Some(unsafe { std::mem::transmute_copy(&target.replacement) });
     }
     resolved
 }
@@ -867,13 +941,6 @@ struct Target {
     original: &'static AtomicUsize,
 }
 
-fn find_target(name: &[u8]) -> Option<(&'static [u8], usize, &'static AtomicUsize)> {
-    target_table()
-        .iter()
-        .find(|target| target.name == name)
-        .map(|target| (target.name, target.replacement, target.original))
-}
-
 unsafe fn patch_iat(base: *mut u8, targets: &[Target]) -> usize {
     if base.is_null() || base as usize == own_base() {
         return 0;
@@ -963,7 +1030,7 @@ fn hook_addr(hook: *const ()) -> usize {
     hook as usize
 }
 
-fn target_table() -> [Target; 29] {
+fn target_table() -> [Target; 31] {
     [
         Target {
             name: b"EnumWindows",
@@ -1019,6 +1086,16 @@ fn target_table() -> [Target; 29] {
             name: b"GetWindowTextLengthA",
             replacement: hook_addr(window_text_len_a_hook as *const ()),
             original: &ORIG_WINDOW_TEXT_LEN_A,
+        },
+        Target {
+            name: b"NtUserBuildHwndList",
+            replacement: hook_addr(nt_user_build_hwnd_list_hook as *const ()),
+            original: &ORIG_NT_USER_BUILD_HWND_LIST,
+        },
+        Target {
+            name: b"NtUserQueryWindow",
+            replacement: hook_addr(nt_user_query_window_hook as *const ()),
+            original: &ORIG_NT_USER_QUERY_WINDOW,
         },
         Target {
             name: b"FindWindowW",

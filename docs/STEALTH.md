@@ -39,6 +39,8 @@ which controls belong to the build and the operator instead of the code.
   `EnumWindows`, `FindWindow`, `GetClassNameW`, `GetWindowTextW`,
   `Process32FirstW/NextW` and `EnumProcesses`. It also hides itself from
   module lists and resolves the same replacements through `GetProcAddress`.
+  The native `NtUserBuildHwndList` and `NtQuerySystemInformation` lists are
+  filtered too.
 - `proctor_guard::hid` types through a CH9329 board or the Pico bridge in
   `src-tauri/proctor-guard/firmware`. The keys arrive as real USB reports and
   carry no `LLKHF_INJECTED` flag.

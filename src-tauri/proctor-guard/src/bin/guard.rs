@@ -410,6 +410,63 @@ fn pid_in_enum_processes(pid: u32) -> bool {
     buffer[..count.min(buffer.len())].contains(&pid)
 }
 
+/// Resolves an export from win32u or user32. These are the native window APIs
+/// that bypass the documented win32 wrappers.
+fn native_window_export(name: &[u8]) -> Option<usize> {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::{PCSTR, w};
+
+    let module = unsafe { GetModuleHandleW(w!("win32u.dll")) }
+        .or_else(|_| unsafe { GetModuleHandleW(w!("user32.dll")) })
+        .ok()?;
+    let raw = unsafe { GetProcAddress(module, PCSTR(name.as_ptr())) }?;
+    Some(raw as usize)
+}
+
+fn window_in_native_list(target: usize) -> bool {
+    use windows::Win32::Foundation::HWND;
+
+    type BuildListFn =
+        unsafe extern "system" fn(isize, HWND, i32, i32, u32, u32, *mut HWND, *mut u32) -> i32;
+
+    let Some(raw) = native_window_export(b"NtUserBuildHwndList\0") else {
+        return false;
+    };
+    let build: BuildListFn = unsafe { std::mem::transmute(raw) };
+    let mut list = vec![HWND(std::ptr::null_mut()); 4096];
+    let mut count = 0u32;
+    let capacity = list.len() as u32;
+    let status = unsafe {
+        build(
+            0,
+            HWND(std::ptr::null_mut()),
+            0,
+            0,
+            0,
+            capacity,
+            list.as_mut_ptr(),
+            &mut count,
+        )
+    };
+    if status < 0 {
+        return false;
+    }
+    let used = (count as usize).min(list.len());
+    list[..used].iter().any(|hwnd| hwnd.0 as usize == target)
+}
+
+fn pid_via_ntuser_query(hwnd_value: usize) -> u32 {
+    use windows::Win32::Foundation::HWND;
+
+    type QueryWindowFn = unsafe extern "system" fn(HWND, u32) -> usize;
+
+    let Some(raw) = native_window_export(b"NtUserQueryWindow\0") else {
+        return 0;
+    };
+    let query: QueryWindowFn = unsafe { std::mem::transmute(raw) };
+    unsafe { query(HWND(hwnd_value as *mut _), 0) as u32 }
+}
+
 fn probe(args: &[String]) -> Result<(), String> {
     use windows::Win32::Foundation::LPARAM;
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowDisplayAffinity};
@@ -452,6 +509,16 @@ fn probe(args: &[String]) -> Result<(), String> {
     let window_pid_json = window_pid
         .map(|owner| format!(",\"window_pid\":{owner}"))
         .unwrap_or_default();
+    let window_native = direct_hwnd.is_some_and(window_in_native_list);
+    let window_query_pid = direct_hwnd.map(pid_via_ntuser_query);
+    let native_json = direct_hwnd
+        .map(|_| {
+            format!(
+                ",\"window_native\":{window_native},\"window_query_pid\":{}",
+                window_query_pid.unwrap_or(0)
+            )
+        })
+        .unwrap_or_default();
 
     let proc_toolhelp = if pid == 0 {
         false
@@ -466,7 +533,7 @@ fn probe(args: &[String]) -> Result<(), String> {
     let (peb_visible, peb_exe) = peb_module_flags();
     let proc_ntquery = pid != 0 && pid_in_nt_query(pid);
     let proc_json = format!(
-        ",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum},\"self_module\":{self_module},\"proc_enum_getproc\":{proc_enum_getproc},\"peb_visible\":{peb_visible},\"peb_exe\":{peb_exe},\"proc_ntquery\":{proc_ntquery}{window_pid_json}"
+        ",\"proc_toolhelp\":{proc_toolhelp},\"proc_enum\":{proc_enum},\"self_module\":{self_module},\"proc_enum_getproc\":{proc_enum_getproc},\"peb_visible\":{peb_visible},\"peb_exe\":{peb_exe},\"proc_ntquery\":{proc_ntquery}{window_pid_json}{native_json}"
     );
 
     if json {
@@ -697,6 +764,8 @@ fn demo() -> Result<(), String> {
         .map_err(|e| format!("baseline window probe failed: {e}"))?;
     let check_out = String::from_utf8_lossy(&check.stdout).to_string();
     let baseline_window_pid = parse_json_u64(&check_out, "window_pid").unwrap_or(0);
+    let baseline_window_native = parse_json_bool(&check_out, "window_native").unwrap_or(false);
+    let baseline_query_pid = parse_json_u64(&check_out, "window_query_pid").unwrap_or(0);
 
     let scanned = spawn_probe(&exe, true, Some(hwnd), 3_500)
         .spawn()
@@ -723,6 +792,8 @@ fn demo() -> Result<(), String> {
     let hooked_peb_exe = parse_json_bool(&hooked_out, "peb_exe").unwrap_or(false);
     let hooked_ntquery = parse_json_bool(&hooked_out, "proc_ntquery").unwrap_or(true);
     let hooked_window_pid = parse_json_u64(&hooked_out, "window_pid").unwrap_or(u64::MAX);
+    let hooked_window_native = parse_json_bool(&hooked_out, "window_native").unwrap_or(true);
+    let hooked_query_pid = parse_json_u64(&hooked_out, "window_query_pid").unwrap_or(u64::MAX);
     let _ = hud.kill();
 
     println!("baseline: {baseline_out}");
@@ -736,7 +807,9 @@ fn demo() -> Result<(), String> {
         && baseline_enum_getproc
         && baseline_ntquery
         && baseline_peb_exe
-        && baseline_window_pid == baseline_hud_pid;
+        && baseline_window_pid == baseline_hud_pid
+        && baseline_window_native
+        && baseline_query_pid == baseline_hud_pid;
     let hooked_clean = hooked_windows == 0
         && hooked_affinity == Some(0)
         && !hooked_toolhelp
@@ -746,9 +819,11 @@ fn demo() -> Result<(), String> {
         && !hooked_peb_visible
         && hooked_peb_exe
         && !hooked_ntquery
-        && hooked_window_pid == 0;
+        && hooked_window_pid == 0
+        && !hooked_window_native
+        && hooked_query_pid == 0;
     println!(
-        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} enum_getproc={} ntquery={} | hooked visible={} affinity={:?} toolhelp={} enum={} self_module={} enum_getproc={} peb={} ntquery={}",
+        "baseline visible={} affinity=0x{:X} toolhelp={} enum={} enum_getproc={} ntquery={} | hooked visible={} affinity={:?} toolhelp={} enum={} self_module={} enum_getproc={} peb={} ntquery={} native_window={} query_pid={}",
         baseline_windows,
         baseline_affinity.unwrap_or(0),
         baseline_toolhelp,
@@ -762,7 +837,9 @@ fn demo() -> Result<(), String> {
         hooked_self_module,
         hooked_enum_getproc,
         hooked_peb_visible,
-        hooked_ntquery
+        hooked_ntquery,
+        hooked_window_native,
+        hooked_query_pid
     );
     if baseline_flagged && hooked_clean {
         println!("PASS: window, process, module and run-time GetProcAddress paths all hidden");
