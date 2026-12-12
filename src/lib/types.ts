@@ -67,6 +67,12 @@ export interface ProviderRoute {
   enabled: boolean;
 }
 
+/** Reply of one short test prompt sent through a route. */
+export interface RouteTestReport {
+  reply: string;
+  elapsedMs: number;
+}
+
 export interface AnswerEntry {
   id: string;
   prompt: string;

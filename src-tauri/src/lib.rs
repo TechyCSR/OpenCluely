@@ -1115,6 +1115,21 @@ fn cancel_whisper_download(state: State<AppState>) {
     info!("whisper model download cancelled");
 }
 
+/// Sends one short prompt through a route (Settings -> AI Models -> Test). A key typed in the
+/// field is used before it is saved; otherwise the stored key.
+#[tauri::command]
+async fn test_ai_route(
+    state: State<'_, AppState>,
+    route: config::settings::ProviderRoute,
+    api_key: Option<String>,
+) -> Result<ai::route_test::RouteTestReport, String> {
+    let key = api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| secrets::load_api_key(ai::router::provider_name(route.provider)));
+    ai::route_test::test_route(&state.pipeline.http_client, &route, key.as_deref()).await
+}
+
 #[tauri::command]
 async fn verify_provider_key(
     state: State<'_, AppState>,
@@ -1731,6 +1746,7 @@ pub fn run() {
             clear_app_logs,
             log_frontend_event,
             open_external_url,
+            test_ai_route,
             get_candidate_profile,
             save_candidate_profile,
             save_skill_prompt,
