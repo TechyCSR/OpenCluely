@@ -55,3 +55,10 @@ windows = { version = "0.62", features = [
   "Foundation",
   "Foundation_Collections",
 ] }
+
+# Smaller release executable: cross-crate inlining (thin LTO), one codegen unit, and no
+# symbol table in the file. Debug and test builds do not change.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
