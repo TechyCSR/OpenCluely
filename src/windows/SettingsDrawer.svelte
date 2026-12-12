@@ -1230,6 +1230,35 @@
               {/if}
             </div>
 
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="flex items-center gap-1.5 font-medium">
+                    <span>Proctor Guard</span>
+                    <button type="button" onclick={() => toggleInfo('proctorGuard')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                      <Info class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-slate-400">Hides the overlay from proctoring agents that scan windows and processes</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.proctorGuard}
+                  onchange={(e) => {
+                    const next = clonePlain(draft);
+                    next.proctorGuard = e.currentTarget.checked;
+                    commit(next);
+                  }}
+                  class="accent-emerald-400 cursor-pointer"
+                />
+              </div>
+              {#if openInfoKey === 'proctorGuard'}
+                <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                  Injects a small hook into detected exam browsers so they see no OpenCluely window, class name or process. Set OPENCLUELY_HID_PORT=COMx to type through a CH9329 hardware keyboard; keys then carry no injected flag.
+                </p>
+              {/if}
+            </div>
+
             {#if !draft.stealth.opaqueMode}
               <div class="flex items-center justify-between gap-4">
                 <div class="flex items-center gap-1.5">

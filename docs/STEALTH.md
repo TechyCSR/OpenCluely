@@ -30,6 +30,20 @@ which controls belong to the build and the operator instead of the code.
    use in the taskbar. Loopback capture of the render endpoint does not trigger
    it; microphone capture does.
 
+## Proctor guard
+
+`docs/PROCTOR.md` describes the countermeasures for items 1-3:
+
+- A payload DLL is injected into detected exam browsers. It spoofs
+  `GetWindowDisplayAffinity` for the HUD window and hides the HUD from
+  `EnumWindows`, `FindWindow`, `GetClassNameW`, `GetWindowTextW`,
+  `Process32FirstW/NextW` and `EnumProcesses`.
+- `proctor_guard::hid` types through a CH9329 board or the Pico bridge in
+  `src-tauri/proctor-guard/firmware`. The keys arrive as real USB reports and
+  carry no `LLKHF_INJECTED` flag.
+- The mic indicator is not changed. The audio path and the hardware setup
+  decide it.
+
 ## Controls in this repository
 
 ### Typing
@@ -96,3 +110,6 @@ These are not code changes. They decide whether the tool survives a real check.
   monitor while the HUD is visible. The HUD must not appear in the snip.
 - To check the typing profile by hand: record the keystrokes into a key
   visualizer and confirm the hold time and interval spread.
+- To check the proctor guard by hand: run
+  `proctor-guard.exe demo`. It must print `PASS` with one visible HUD window and
+  affinity `0x11` before injection, and zero windows and affinity `0` after.

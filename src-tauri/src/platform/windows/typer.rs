@@ -399,6 +399,44 @@ impl WindowsKeyTyper {
         }
     }
 
+    /// Hardware HID typing path. The CH9329 board presents as a real keyboard,
+    /// so proctoring hooks see plain hardware scancodes instead of synthetic
+    /// SendInput events. Indentation is typed as-is; `trim_auto_indent` is a
+    /// SendInput-only convenience.
+    fn type_via_hid<F>(
+        &self,
+        port: &str,
+        text: &str,
+        options: &TyperOptions,
+        expected_gen: u64,
+        mut on_progress: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&'static str, usize, usize),
+    {
+        let total = text.chars().count();
+        on_progress("typing", 0, total);
+        let abort = || self.current_generation() != expected_gen || self.is_aborted();
+        let mut progress = |sent: usize| on_progress("typing", sent, total);
+        let result = proctor_guard::hid::type_text(port, text, options.wpm, &abort, &mut progress);
+        self.finish_if_gen(expected_gen);
+        match result {
+            Ok(()) => {
+                on_progress("done", total, total);
+                Ok(())
+            }
+            Err(err) if err == "Auto-typing stopped" => {
+                if self.current_generation() == expected_gen {
+                    on_progress("cancelled", total, total);
+                }
+                Err(err)
+            }
+            Err(err) => Err(format!(
+                "Hardware HID typing failed: {err}. Check OPENCLUELY_HID_PORT and the board wiring."
+            )),
+        }
+    }
+
     pub fn type_text_with_progress<F>(
         &self,
         text: &str,
@@ -441,6 +479,14 @@ impl WindowsKeyTyper {
             self.finish_if_gen(expected_gen);
             return Err("Code snippet is empty — nothing to auto-type.".to_string());
         }
+
+        // Hardware HID path: keystrokes arrive as real USB events, so the
+        // low-level hook never sees LLKHF_INJECTED. Opt in per machine with
+        // OPENCLUELY_HID_PORT=COMx and a CH9329 board attached.
+        if let Some(port) = proctor_guard::hid::configured_port() {
+            return self.type_via_hid(&port, text, options, expected_gen, on_progress);
+        }
+
         let wpm = options.wpm.clamp(30, 220) as u64;
         // ~5 chars per word -> median inter-key gap in milliseconds.
         let base_gap_ms = (60_000 / (wpm * 5)).max(8);

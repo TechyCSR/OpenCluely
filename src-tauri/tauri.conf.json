@@ -112,6 +112,9 @@
       "icons/128x128.png",
       "icons/icon.ico"
     ],
+    "resources": [
+      "resources/*.dll"
+    ],
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",

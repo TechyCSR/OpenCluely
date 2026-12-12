@@ -57,6 +57,10 @@ fn default_typer_delay_secs() -> u8 {
     5
 }
 
+fn default_proctor_guard() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -79,6 +83,10 @@ pub struct AppSettings {
     pub typer_delay_secs: u8,
     #[serde(default)]
     pub typer_tap_enabled: bool,
+    /// Hide the HUD from proctoring agents and type through hardware HID when
+    /// `OPENCLUELY_HID_PORT` is set.
+    #[serde(default = "default_proctor_guard")]
+    pub proctor_guard: bool,
     pub onboarding_completed: bool,
 }
 
@@ -145,6 +153,7 @@ impl Default for AppSettings {
             typer_trim_indent: true,
             typer_delay_secs: default_typer_delay_secs(),
             typer_tap_enabled: false,
+            proctor_guard: true,
             onboarding_completed: false,
         }
     }

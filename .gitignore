@@ -22,3 +22,5 @@ models/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+src-tauri/resources/*.dll

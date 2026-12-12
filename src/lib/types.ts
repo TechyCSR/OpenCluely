@@ -216,5 +216,6 @@ export interface AppSettings {
   typerTrimIndent: boolean;
   typerDelaySecs: number;
   typerTapEnabled: boolean;
+  proctorGuard: boolean;
   onboardingCompleted: boolean;
 }

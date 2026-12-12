@@ -281,7 +281,41 @@ fn update_settings(
         status
     };
     let _ = app.emit("hud:settings-updated", &next);
+
+    #[cfg(target_os = "windows")]
+    if let Err(err) = platform::windows::proctor::apply(&app, next.proctor_guard) {
+        tracing::warn!(error = %err, "proctor guard setting was not applied");
+    }
+
     Ok(stealth)
+}
+
+#[tauri::command]
+fn get_proctor_guard_status(app: AppHandle) -> serde_json::Value {
+    #[cfg(target_os = "windows")]
+    {
+        serde_json::to_value(platform::windows::proctor::status(&app))
+            .unwrap_or_else(|_| serde_json::json!({ "supported": false }))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        serde_json::json!({ "supported": false })
+    }
+}
+
+#[tauri::command]
+fn set_proctor_guard(app: AppHandle, enabled: bool) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "windows")]
+    {
+        platform::windows::proctor::apply(&app, enabled)
+            .map(|status| serde_json::to_value(status).unwrap_or_default())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, enabled);
+        Ok(serde_json::json!({ "supported": false }))
+    }
 }
 
 #[tauri::command]
@@ -1643,6 +1677,7 @@ pub fn run() {
 
             let pipeline = Arc::new(PipelineRuntime::new(models_dir));
             pipeline.set_history(chats.active_history_messages());
+            let proctor_enabled = loaded.proctor_guard;
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 profile: Mutex::new(profile),
@@ -1658,6 +1693,14 @@ pub fn run() {
                 typer: WindowsKeyTyper::default(),
             });
             register_global_shortcuts(app.handle());
+
+            #[cfg(target_os = "windows")]
+            if proctor_enabled
+                && let Err(err) = platform::windows::proctor::apply(app.handle(), true)
+            {
+                warn!(error = %err, "proctor guard did not start");
+            }
+
             let startup_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(220)).await;
@@ -1694,6 +1737,8 @@ pub fn run() {
             get_app_state,
             get_github_repo_stats,
             update_settings,
+            get_proctor_guard_status,
+            set_proctor_guard,
             reset_settings_to_defaults,
             restart_onboarding,
             set_provider_api_key,
