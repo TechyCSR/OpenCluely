@@ -1,6 +1,6 @@
 # Security Policy
 
-OpenCluely handles local screen captures, microphone/loopback audio, **Windows Credential Manager** API keys, and signed app updates — so security and user privacy are non-negotiable.
+OpenCluely handles local screen captures, microphone/loopback audio, **Windows Credential Manager** API keys, and signed app updates, so security and user privacy are non-negotiable.
 
 ## Supported Versions
 
@@ -13,7 +13,7 @@ OpenCluely handles local screen captures, microphone/loopback audio, **Windows C
 
 ## Reporting a Vulnerability (Please Don't Drop It in Public Issues)
 
-If you find a security bug — such as:
+If you find a security bug, such as:
 - HTML/Markdown XSS or UI injection inside the Answer Deck
 - API key leakage in logs, requests, or settings files
 - Auto-updater signature bypass (`Minisign` / `server.opencluely.techycsr.dev`)

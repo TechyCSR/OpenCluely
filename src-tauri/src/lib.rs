@@ -1297,7 +1297,7 @@ async fn auto_type_text(
 
         let total_chars = build_typer_steps(&text).len();
         if total_chars == 0 {
-            return Err("Code snippet is empty — nothing to auto-type.".to_string());
+            return Err("Code snippet is empty: nothing to auto-type.".to_string());
         }
         if state.typer.is_active() {
             return Err("Auto-typer is already active.".to_string());
@@ -1405,7 +1405,7 @@ fn handle_typer_result(app: &AppHandle, err: String, fallback_text: &str) -> Res
     if err.contains("Administrator") {
         let _ = app.clipboard().write_text(fallback_text);
         return Err(
-            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard — press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
+            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard: press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
                 .to_string(),
         );
     }
@@ -1428,7 +1428,7 @@ async fn start_tap_type(
     {
         use platform::windows::typer::build_typer_steps;
         if build_typer_steps(&text).is_empty() {
-            return Err("Code snippet is empty — nothing to tap-type.".to_string());
+            return Err("Code snippet is empty: nothing to tap-type.".to_string());
         }
         if state.typer.is_active() {
             state.typer.cancel();

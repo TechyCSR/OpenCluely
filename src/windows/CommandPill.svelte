@@ -88,10 +88,10 @@
   );
   const updateTooltip = $derived(
     updateState?.status === 'downloading'
-      ? `Downloading update v${updateState.availableVersion ?? ''} (${updateState.percent}%) — click to open Settings`
+      ? `Downloading update v${updateState.availableVersion ?? ''} (${updateState.percent}%). Click to open Settings`
       : updateState?.status === 'installing'
         ? `Installing update v${updateState.availableVersion ?? ''}...`
-        : `New version v${updateState?.availableVersion ?? ''} available — check Settings`
+        : `New version v${updateState?.availableVersion ?? ''} available. Check Settings`
   );
   const surfaceStyle = $derived(
     settings.stealth.opaqueMode
@@ -358,7 +358,7 @@
         class="rounded-lg p-1.5 transition-colors cursor-pointer {settings.stealth.clickThrough
           ? 'bg-amber-500/20 text-amber-300'
           : 'text-slate-300 hover:bg-white/10 hover:text-white'}"
-        title="Click through overlay — clicks pass through Toolbar & Answer Box (Alt+A)"
+        title="Click through overlay: clicks pass through Toolbar & Answer Box (Alt+A)"
       >
         <MousePointerClick class="w-3.5 h-3.5" />
       </button>

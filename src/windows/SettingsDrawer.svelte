@@ -266,7 +266,7 @@
             type="button"
             onclick={() => onInstallUpdate?.()}
             class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 px-2 py-1 text-[10px] font-medium text-emerald-100 transition-colors cursor-pointer"
-            title="New version available — click to download, install, and restart"
+            title="New version available: click to download, install, and restart"
           >
             <Download class="w-3 h-3 text-emerald-300" />
             <span>Install v{updateState.availableVersion}</span>
@@ -296,9 +296,9 @@
             onclick={() => onCheckForUpdate?.()}
             class="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 px-2 py-1 text-[10px] font-medium text-slate-200 transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
             title={updateState?.status === 'error'
-              ? (updateState.error ?? 'Update check failed — click to retry')
+              ? (updateState.error ?? 'Update check failed. Click to retry')
               : updateState?.status === 'up_to_date'
-                ? `On latest version (v${updateState.currentVersion}) — click to check again`
+                ? `On latest version (v${updateState.currentVersion}). Click to check again`
                 : 'Check for the latest OpenCluely version'}
           >
             <RefreshCw class="w-3 h-3 {updateState?.status === 'checking' ? 'animate-spin' : ''}" />
@@ -948,7 +948,7 @@
             </div>
             {#if openInfoKey === 'liveWatch'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                How it works: every 2.5s it captures your full desktop, computes a fast sampled pixel hash, and triggers OCR/AI whenever pixels differ from the last frame. Can fire when switching tabs or flickering — manual Snap (Ctrl+Shift+S) or Snip (Ctrl+Shift+A) stays exact.
+                How it works: every 2.5s it captures your full desktop, computes a fast sampled pixel hash, and triggers OCR/AI whenever pixels differ from the last frame. Can fire when switching tabs or flickering, so manual Snap (Ctrl+Shift+S) or Snip (Ctrl+Shift+A) stays exact.
               </p>
             {/if}
           </div>
@@ -1073,7 +1073,7 @@
             </div>
             {#if openInfoKey === 'tapType'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                How it works: when enabled and ticked on a snippet in the Code Sidebar, Windows installs a temporary low-level keyboard hook that intercepts printable letters, numbers, and Space (ignoring Ctrl/Alt/Win shortcuts) and types one character of the selected snippet per tap — matching your exact hand pace and pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
+                How it works: when enabled and ticked on a snippet in the Code Sidebar, Windows installs a temporary low-level keyboard hook that intercepts printable letters, numbers, and Space (ignoring Ctrl/Alt/Win shortcuts) and types one character of the selected snippet per tap at your exact hand pace, pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
               </p>
             {/if}
           </div>
@@ -1284,10 +1284,10 @@
             <ol class="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
               <li><strong class="text-white">Set an AI Key</strong> in <em>AI Models</em> (Gemini <span class="font-mono">AIza...</span>, Groq <span class="font-mono">gsk_...</span>, OpenRouter, or offline Ollama) and click <strong class="text-white">Test</strong>.</li>
               <li><strong class="text-white">Pick Answer Style & Language</strong> directly on the floating toolbar; drag empty spaces on the toolbar to move it anywhere.</li>
-              <li><strong class="text-white">Whole Screen (<kbd class="font-mono">Ctrl+Shift+S</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">Ctrl+Shift+A</kbd>)</strong> — opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
-              <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">Alt+R</kbd> or Mic icon in Chat)</strong> — opens Answer Box with live captions & voice dictation in the same session.</li>
-              <li><strong class="text-white">One Connected Session</strong> — screen, snips, voice, dropped files, and follow-ups stay in the selected chat until deleted; switch chats with <strong class="text-white">&lt; &gt;</strong>.</li>
-              <li><strong class="text-white">Auto-Type Controls</strong> — click <strong class="text-white">Type</strong> in the Code Sidebar and control it with <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>).</li>
+              <li><strong class="text-white">Whole Screen (<kbd class="font-mono">Ctrl+Shift+S</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">Ctrl+Shift+A</kbd>)</strong>: opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
+              <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">Alt+R</kbd> or Mic icon in Chat)</strong>: opens Answer Box with live captions & voice dictation in the same session.</li>
+              <li><strong class="text-white">One Connected Session</strong>: screen, snips, voice, dropped files, and follow-ups stay in the selected chat until deleted; switch chats with <strong class="text-white">&lt; &gt;</strong>.</li>
+              <li><strong class="text-white">Auto-Type Controls</strong>: click <strong class="text-white">Type</strong> in the Code Sidebar and control it with <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>).</li>
             </ol>
           </div>
 
@@ -1522,7 +1522,7 @@
               <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-slate-300">Open Source Creator</span>
             </div>
             <p class="text-[11px] text-slate-300 leading-relaxed">
-              Built & maintained by <strong class="text-white">@TechyCSR</strong> — focused on fast, private, local-first desktop AI tools built in Rust, Tauri, and Svelte.
+              Built & maintained by <strong class="text-white">@TechyCSR</strong>. Focused on fast, private, local-first desktop AI tools built in Rust, Tauri, and Svelte.
             </p>
             <div class="flex items-center gap-2 flex-wrap pt-0.5">
               <button

@@ -30,7 +30,7 @@ npm run tauri dev
 
 ## Checks to Run Before Opening a PR
 
-Run these locally before pushing — CI enforces all of them:
+Run these locally before pushing (CI checks all of them):
 
 ```powershell
 # Frontend typecheck, Vitest unit tests, and production bundle
@@ -51,5 +51,5 @@ cargo test --locked
 
 1. Branch off the latest `main` (`git checkout -b fix/your-topic`).
 2. Keep commits clear and focused (`fix(...)`, `feat(...)`, `docs(...)`).
-3. Fill out the PR template honestly — link the issue if there is one and explain *what* broke and *how* you tested it.
+3. Fill out the PR template honestly: link the issue if there is one and explain *what* broke and *how* you tested it.
 4. Maintainer (`@TechyCSR`) will review, approve CI if needed, and merge cleanly.

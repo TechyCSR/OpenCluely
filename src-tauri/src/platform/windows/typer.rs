@@ -514,7 +514,7 @@ impl WindowsKeyTyper {
         let total = steps.len();
         if total == 0 {
             self.finish_if_gen(expected_gen);
-            return Err("Code snippet is empty — nothing to auto-type.".to_string());
+            return Err("Code snippet is empty: nothing to auto-type.".to_string());
         }
         let wpm = options.wpm.clamp(30, 220) as u64;
         // ~5 chars per word -> base delay in milliseconds per character.
@@ -587,7 +587,7 @@ impl WindowsKeyTyper {
         let steps = build_typer_steps(text);
         let total = steps.len();
         if total == 0 {
-            return Err("Code snippet is empty — nothing to tap-type.".to_string());
+            return Err("Code snippet is empty: nothing to tap-type.".to_string());
         }
 
         let _session_guard = TAP_SESSION_LOCK

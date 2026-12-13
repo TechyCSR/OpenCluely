@@ -243,9 +243,9 @@ where
         let body = response.text().await.unwrap_or_default();
         let snippet: String = body.chars().take(180).collect();
         let reason = if status.as_u16() == 401 || status.as_u16() == 403 {
-            "Invalid or rejected API key — check your key in Settings -> AI Models"
+            "Invalid or rejected API key: check your key in Settings -> AI Models"
         } else if status.as_u16() == 429 {
-            "Rate limit or quota reached — wait briefly or switch model/provider"
+            "Rate limit or quota reached: wait briefly or switch model/provider"
         } else {
             "Request failed"
         };

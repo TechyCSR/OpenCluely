@@ -362,7 +362,7 @@
                 <div class="rounded-xl border border-cyan-400/20 bg-cyan-500/[0.05] p-3 space-y-1.5">
                   <AudioLines class="w-4 h-4 text-cyan-300" />
                   <div class="text-[11px] font-semibold text-slate-100">Invisible Audio Input</div>
-                  <div class="text-[10px] text-slate-400 leading-snug">Silent mic + speaker loopback capture offline via Whisper — zero cloud keys.</div>
+                  <div class="text-[10px] text-slate-400 leading-snug">Silent mic + speaker loopback capture offline via Whisper with zero cloud keys.</div>
                 </div>
                 <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.05] p-3 space-y-1.5">
                   <EyeOff class="w-4 h-4 text-emerald-300" />
@@ -434,7 +434,7 @@
 
               {#if activeProvider === 'ollama'}
                 <div class="rounded-xl border border-white/10 bg-black/30 px-3.5 py-3 text-[11px] text-slate-300">
-                  No API key needed — connects directly to local Ollama at <span class="font-mono text-emerald-300">http://127.0.0.1:11434</span>.
+                  No API key needed. Connects directly to local Ollama at <span class="font-mono text-emerald-300">http://127.0.0.1:11434</span>.
                 </div>
               {:else}
                 <div class="rounded-xl border border-white/10 bg-black/30 p-3.5 space-y-2">

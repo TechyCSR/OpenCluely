@@ -601,7 +601,7 @@
           <div class="h-full flex flex-col items-center justify-center text-center gap-2 text-slate-400">
             <p class="text-xs font-medium text-slate-300">{activeChat?.title ?? 'Chat'} Ready</p>
             <p class="text-[11px] max-w-sm text-slate-400 leading-relaxed">
-              Saved chats stay stored until you delete them. Switch chats anytime with <span class="font-mono text-slate-200">&lt; &gt;</span> — whatever chat is open receives your Screen, Snip, Voice, Drop, and Follow-up questions.
+              Saved chats stay stored until you delete them. Switch chats anytime with <span class="font-mono text-slate-200">&lt; &gt;</span>. Whatever chat is open receives your Screen, Snip, Voice, Drop, and Follow-up questions.
             </p>
           </div>
         {:else}
@@ -792,7 +792,7 @@
           onfocus={() => onInputFocusChange(true)}
           onblur={() => onInputFocusChange(false)}
           placeholder={aiBlockedReason
-            ? 'AI API key not set — configure in Settings...'
+            ? 'AI API key not set. Configure in Settings...'
             : listening
               ? 'Listening... speak or type follow-up in this session...'
               : 'Ask follow-up in same session (text or mic)...'}

@@ -102,9 +102,9 @@ mod tests {
     #[test]
     fn keeps_multibyte_utf8_and_comparison_operators() {
         let mut sanitizer = StreamSanitizer::default();
-        let raw = "<reasoning>hidden 🤔 notes</reasoning>Result: a < b — O(n)";
+        let raw = "<reasoning>hidden 🤔 notes</reasoning>Result: a < b -> O(n)";
         let mut out = sanitizer.push(raw);
         out.push_str(&sanitizer.flush());
-        assert_eq!(out, "Result: a < b — O(n)");
+        assert_eq!(out, "Result: a < b -> O(n)");
     }
 }

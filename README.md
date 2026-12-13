@@ -61,12 +61,12 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 ## Core Highlights
 
 - **Invisible on Screen Share & Focus-Safe:** Hides from Zoom, Teams, Meet, Discord, and OBS. Buttons never steal keyboard focus so standard browsers don't fire random *"tab switched"* alerts. Even if you hide the overlay (`Ctrl+Shift+V`) and relaunch the app shortcut, single-instance relaunch brings your HUD right back cleanly.
-- **Offline Dual Audio + Smart Captions:** Listens to your mic and speaker loopback together on Windows. Local Whisper models (`Base`, `Small`, `Large v3 Turbo`) run on CPU with Pause/Resume/Cancel downloads and $0 voice bills — plus automatic trailing-sentence drain when you stop (`Alt+R`).
+- **Offline Dual Audio + Smart Captions:** Listens to your mic and speaker loopback together on Windows. Local Whisper models (`Base`, `Small`, `Large v3 Turbo`) run on CPU with Pause/Resume/Cancel downloads and $0 voice bills, plus automatic trailing-sentence drain when you stop (`Alt+R`).
 - **Cursor-Monitor Snap, Region Snip & Live Watch:** Hit `Ctrl+Shift+S` to snap the monitor under your cursor (or `Ctrl+Shift+A` to drag a region). Windows OCR reads text in milliseconds before falling back to vision for diagrams. Need hands-free tracking? Toggle **Live Watch** for automatic interval checks.
 - **Clean Code Sidebar, Auto-Type & Tap-to-Type:** Moves code blocks into a right-hand sidebar stripped of comments. Use humanized **Auto-Type** (with live countdown + `Play`, `Pause`, `End`/`Esc`), or flip on **Tap-to-Type** *(Experimental)* to type one character of the solution per key tap at your own pace. Administrator windows blocked by UIPI fall back to auto-clipboard + `Ctrl+V`.
 - **Saved Multi-Chat Sessions (`< >`):** Every Snap, Snip, Voice turn, Dropped File, and follow-up lands in your active chat. Hop between chats with `< >`, start `+ New Chat`, or wipe an active session anytime.
 - **Drag-and-Drop Solving & Profile Context:** Drop screenshots (`.png`, `.jpg`, `.webp`) or code/text files straight onto the pill or Answer Box, or drop a `.txt`/`.md` resume in Preferences to tailor behavioral answers.
-- **Signed In-App Auto-Updater (`v2.0.4+`):** Checks quietly after startup and keeps a **Check Updates** button right in the Settings header and **Preferences -> About**. When a new version drops, a subtle `i` icon lights up on the pill and an **Install** button shows in Settings — verified with Minisign + rollout control (`server.opencluely.techycsr.dev`), with cancellable downloads and zero settings/key loss across updates.
+- **Signed In-App Auto-Updater (`v2.0.4+`):** Checks quietly after startup and keeps a **Check Updates** button right in the Settings header and **Preferences -> About**. When a new version drops, a subtle `i` icon lights up on the pill and an **Install** button shows in Settings (verified with Minisign + rollout control at `server.opencluely.techycsr.dev`, with cancellable downloads and zero settings/key loss across updates).
 - **Guide, Logs & Honest UI:** Filterable live logs (`ALL`, `ERROR`, `WARN`, `INFO`) in **Preferences -> Guide & Logs**, plain-English `(i)` tooltips across settings, one-click **Reset Defaults**, and live repo stats in **About**.
 
 ---
@@ -84,7 +84,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 
 ## Quick Flow
 
-1. **Setup Wizard:** First launch opens the Onboarding walkthrough — verify screen-share invisibility, drop in an AI key (**Google Gemini**, **Groq**, **OpenRouter**, **OpenAI**, **Claude**, or local **Ollama**) and hit **Test**, then pick your default offline Whisper model.
+1. **Setup Wizard:** First launch opens the Onboarding walkthrough: check screen-share invisibility, drop in an AI key (**Google Gemini**, **Groq**, **OpenRouter**, **OpenAI**, **Claude**, or local **Ollama**) and hit **Test**, then pick your default offline Whisper model.
 2. **Snap (`Ctrl+Shift+S`) or Snip (`Ctrl+Shift+A`):** Captures your problem and opens the Answer Box with streaming explanations on the left and clean code in the **Code Sidebar** on the right.
 3. **Live Voice (`Alt+R`):** Captures mic + speaker audio with live captions so you can solve spoken questions straight in the active chat.
 4. **Stay in Context (`< >`):** Follow-ups, voice turns, files, and screenshots stay grouped per chat session.
@@ -157,7 +157,7 @@ Output installer lands at:
 
 ## Contributing & Security
 
-- Wanna contribute? Read [CONTRIBUTING.md](CONTRIBUTING.md) first — keep PRs focused to one bug/feature at a time and follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- Wanna contribute? Read [CONTRIBUTING.md](CONTRIBUTING.md) first: keep PRs focused to one bug/feature at a time and follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - Found a security issue? Check [SECURITY.md](SECURITY.md) to report it privately instead of posting in public issues.
 
 ---
@@ -166,13 +166,13 @@ Output installer lands at:
 
 OpenCluely collects zero analytics, sends zero background telemetry, and requires zero accounts. Audio capture, VAD, Whisper transcription, Windows OCR, chat storage (`chats.json`), and settings (`settings.json`) stay strictly on your local disk, and API keys stay encrypted by **Windows Credential Manager**.
 
-OpenCluely is built for learning, interview prep, and personal productivity — you are responsible for following the rules of any platform, employer, or assessment you participate in.
+OpenCluely is built for learning, interview prep, and personal productivity. You are responsible for following the rules of any platform, employer, or assessment you join.
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE) — Copyright © 2025–2026 **@TechyCSR**.
+Released under the [MIT License](LICENSE) | Copyright © 2025–2026 **@TechyCSR**.
 
 ---
 
