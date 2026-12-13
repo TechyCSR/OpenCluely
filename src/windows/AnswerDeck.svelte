@@ -568,8 +568,13 @@
           <span class="font-mono uppercase text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 shrink-0 {listening ? 'led-pulse' : ''}">
             {liveTranscript ? (liveTranscript.speaker === 'you' ? 'You' : 'Speaker') : `Mic · ${settings.audioSourceMode.toUpperCase()}`}
           </span>
-          <span class="truncate text-slate-200">
-            {liveTranscript ? liveTranscript.text : 'Listening for speech... speak or play system audio.'}
+          <!-- A live caption keeps its newest words visible: the RTL box cuts the start, <bdi> keeps the text LTR. -->
+          <span
+            class="truncate text-slate-200"
+            style={liveTranscript && !liveTranscript.isFinal ? 'direction: rtl; text-align: left;' : undefined}
+            title={liveTranscript?.text}
+          >
+            <bdi>{liveTranscript ? liveTranscript.text : 'Listening for speech... speak or play system audio.'}</bdi>
           </span>
         </div>
         {#if liveTranscript?.isFinal && liveTranscript.text.trim()}
