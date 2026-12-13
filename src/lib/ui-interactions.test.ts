@@ -68,6 +68,58 @@ describe('DropdownMenu & CommandPill interactive flow', () => {
     unmount(instance);
     target.remove();
   });
+
+  it('includes Pseudo Code in the language dropdown and selects pseudocode', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onSelectLanguage = vi.fn();
+    const instance = mount(CommandPill, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: {
+          captureExcluded: true,
+          nonActivating: true,
+          layeredStripped: true,
+          summary: 'ok',
+        },
+        listening: false,
+        answerOpen: false,
+        collapsePopoversTick: 0,
+        onSnap: vi.fn(),
+        onSnip: vi.fn(),
+        onToggleMic: vi.fn(),
+        onCycleAudioMode: vi.fn(),
+        onSelectSkill: vi.fn(),
+        onSelectLanguage,
+        onToggleAnswer: vi.fn(),
+        onToggleClickThrough: vi.fn(),
+        onOpenSettings: vi.fn(),
+        onHideAll: vi.fn(),
+        onPopoverStateChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const langTrigger = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('C++')
+    ) as HTMLButtonElement;
+    langTrigger.click();
+    flushSync();
+
+    const pseudoOpt = Array.from(target.querySelectorAll('[role="option"]')).find((b) =>
+      b.textContent?.includes('Pseudo Code')
+    ) as HTMLButtonElement;
+    expect(pseudoOpt).toBeTruthy();
+    pseudoOpt.click();
+    flushSync();
+
+    expect(onSelectLanguage).toHaveBeenCalledWith('pseudocode');
+
+    unmount(instance);
+    target.remove();
+  });
 });
 
 describe('SettingsDrawer tabs & API key UI', () => {
