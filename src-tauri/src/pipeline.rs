@@ -426,6 +426,24 @@ impl PipelineRuntime {
         Ok(())
     }
 
+    /// Panic stop: ends capture at once and drops queued audio without transcribing it, so no
+    /// speech goes to a cloud STT after a panic.
+    pub fn abort_listening(&self) -> Result<(), String> {
+        let taken = self
+            .audio_worker
+            .lock()
+            .map_err(|_| "audio worker lock poisoned".to_string())?
+            .take();
+        if let Some(worker) = taken {
+            #[cfg(target_os = "windows")]
+            {
+                let _ = worker.capture.stop();
+            }
+            worker.task.abort();
+        }
+        Ok(())
+    }
+
     pub async fn run_prompt_with_stream<F>(
         &self,
         app: &AppHandle,
