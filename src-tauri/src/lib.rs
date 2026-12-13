@@ -320,6 +320,8 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
     }
     #[cfg(target_os = "windows")]
     state.typer.cancel();
+    // Panic also stops an update: a finished install would restart the app and show it again.
+    let _ = state.updater.cancel_download(app);
     state.coordinator.panic_wipe(app)
 }
 
