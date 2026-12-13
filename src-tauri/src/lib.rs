@@ -1161,30 +1161,62 @@ fn log_frontend_event(level: String, source: String, message: String) {
     logger::record(&level, &source, &message);
 }
 
-#[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
+/// Accepts only valid `http(s)` URLs with a non-empty host and no control characters,
+/// preventing local file, protocol, or shell-control injection.
+fn checked_web_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
         return Err("Only http/https URLs are permitted".to_string());
     }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| "Only http/https URLs are permitted".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+        return Err("Only http/https URLs are permitted".to_string());
+    }
+    Ok(parsed.into())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let safe_url = checked_web_url(&url)?;
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/c", "start", "", trimmed])
-            .spawn()
-            .map_err(|e| format!("failed opening browser: {e}"))?;
+        // ShellExecuteW passes the URL directly to the default browser handler without invoking cmd.exe,
+        // so `&`, `|`, and `^` in query strings cannot be interpreted as shell command separators.
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::{HSTRING, PCWSTR, w};
+
+        let link = HSTRING::from(safe_url.as_str());
+        // SAFETY: `open` literal and `HSTRING` remain valid NUL-terminated UTF-16 strings across the call.
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                &link,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result.0 as usize;
+        if code <= 32 {
+            return Err(format!(
+                "failed opening browser (ShellExecute error {code})"
+            ));
+        }
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(trimmed)
+            .arg(&safe_url)
             .spawn()
             .map_err(|e| format!("failed opening browser: {e}"))?;
     }
     #[cfg(target_os = "linux")]
     {
         std::process::Command::new("xdg-open")
-            .arg(trimmed)
+            .arg(&safe_url)
             .spawn()
             .map_err(|e| format!("failed opening browser: {e}"))?;
     }
@@ -1747,4 +1779,47 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenCluely");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_must_be_web_links() {
+        for url in [
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "C:\\Windows\\notepad.exe",
+            "https://",
+            "http://",
+            "https://example.com/\r\ncalc",
+            "https://example.com/\0calc",
+            "",
+            "   ",
+        ] {
+            assert!(
+                open_external_url(url.to_string()).is_err(),
+                "{url:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn web_links_keep_query_parameters_and_shell_metacharacters_intact() {
+        assert_eq!(
+            checked_web_url("  https://github.com/TechyCSR/OpenCluely/issues?q=is%3Aopen&page=2 ")
+                .as_deref(),
+            Ok("https://github.com/TechyCSR/OpenCluely/issues?q=is%3Aopen&page=2")
+        );
+        assert_eq!(
+            checked_web_url("https://example.com/?a=1&calc").as_deref(),
+            Ok("https://example.com/?a=1&calc")
+        );
+        assert_eq!(
+            checked_web_url("http://127.0.0.1:1420/").as_deref(),
+            Ok("http://127.0.0.1:1420/")
+        );
+    }
 }
