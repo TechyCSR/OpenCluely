@@ -208,8 +208,10 @@
     keyStatusError = false;
     keyStatus = `Testing ${label}...`;
     const typed = (keyInputs[provider] ?? '').trim() || undefined;
+    let verified = false;
     try {
       const okMsg = await onVerifyKey(provider, typed, baseUrl);
+      verified = true;
       if (typed) {
         onSaveKey(provider, typed);
         keyInputs[provider] = '';
@@ -221,7 +223,13 @@
       keyStatus = `${label}: ${err instanceof Error ? err.message : String(err)}`;
     }
     try {
-      await testRoute(provider, typed);
+      const routeOk = await testRoute(provider, typed);
+      if (!verified && routeOk && typed) {
+        onSaveKey(provider, typed);
+        keyInputs[provider] = '';
+        keyStatusError = false;
+        keyStatus = `${label} chat verified and key saved`;
+      }
     } finally {
       verifyingProvider = null;
     }
@@ -231,9 +239,9 @@
    * A key check only reads the model list. One short prompt with the route's model shows the
    * real chat result: no credits, a retired model, or a Base URL that is not a chat API.
    */
-  async function testRoute(provider: LlmProviderId, typedKey?: string) {
+  async function testRoute(provider: LlmProviderId, typedKey?: string): Promise<boolean> {
     const route = draft.routes.find((r) => r.provider === provider);
-    if (!route || !onTestRoute) return;
+    if (!route || !onTestRoute) return false;
     routeTests[provider] = { ok: true, text: `Sending a short prompt to ${route.model}...` };
     try {
       const report = await onTestRoute(clonePlain(route), typedKey);
@@ -242,11 +250,13 @@
         ok: true,
         text: `Chat OK: ${route.model} replied "${report.reply}" in ${seconds} s`,
       };
+      return true;
     } catch (err) {
       routeTests[provider] = {
         ok: false,
         text: `Chat failed: ${err instanceof Error ? err.message : String(err)}`,
       };
+      return false;
     }
   }
 
@@ -263,7 +273,11 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape') onClose();
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    }
   }}
 />
 
@@ -920,7 +934,7 @@
                   <Info class="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div class="text-[11px] text-slate-400">14 languages supported</div>
+              <div class="text-[11px] text-slate-400">{CODING_LANGUAGES.length} languages supported</div>
             </div>
             <DropdownMenu
               compact={false}

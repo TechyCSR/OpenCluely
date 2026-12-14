@@ -133,4 +133,113 @@ describe('Model picker of an AI route', () => {
     unmount(instance);
     target.remove();
   });
+
+  it('prevents mousedown focus loss on options, restores input on Escape, and ignores stale fetches', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const onChange = vi.fn();
+    const loadModels = vi.fn(() => Promise.resolve(GROQ_MODELS));
+    const instance = mount(ModelPicker, {
+      target,
+      props: { value: 'openai/gpt-oss-120b', providerName: 'Groq', loadModels, onChange },
+    });
+    flushSync();
+
+    const input = target.querySelector('input') as HTMLInputElement;
+    const openButton = target.querySelector('button') as HTMLButtonElement;
+
+    // Escape after typing filter text restores value and closes menu
+    openButton.click();
+    flushSync();
+    input.value = 'kimi';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    expect(input.value).toBe('openai/gpt-oss-120b');
+    expect(target.querySelector('[role="listbox"]')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Cleanup direct ModelPicker test
+    unmount(instance);
+    target.remove();
+
+    // Changing route Base URL in Settings mid-fetch discards stale model list results
+    let staleResolve!: (models: string[]) => void;
+    let ollamaCalls = 0;
+    const settingsTarget = document.createElement('div');
+    document.body.appendChild(settingsTarget);
+    const settingsCopy = structuredClone(defaultSettings) as AppSettings;
+    const customListModels = vi.fn((provider: string) => {
+      if (provider !== 'ollama') return Promise.resolve([]);
+      ollamaCalls += 1;
+      if (ollamaCalls === 1) {
+        return new Promise<string[]>((resolve) => {
+          staleResolve = resolve;
+        });
+      }
+      return Promise.resolve(['fresh-model']);
+    });
+    const drawer = mount(SettingsDrawer, {
+      target: settingsTarget,
+      props: {
+        settings: settingsCopy,
+        stealth: { captureExcluded: true, nonActivating: true, layeredStripped: true, summary: 'ok' },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onListModels: customListModels,
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const ollamaOpen = settingsTarget.querySelector(
+      'button[aria-label="Models that Ollama (Local) lists"]'
+    ) as HTMLButtonElement;
+    ollamaOpen.click();
+    flushSync();
+
+    // Update Ollama Base URL input while first fetch is still pending -> invalidates stale fetch
+    const ollamaUrlInput = Array.from(
+      settingsTarget.querySelectorAll<HTMLInputElement>('input[placeholder="Base URL"]')
+    )[0] as HTMLInputElement;
+    ollamaUrlInput.value = 'http://127.0.0.1:11435';
+    ollamaUrlInput.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+
+    // Re-open with new Base URL -> second fetch resolves to fresh-model
+    ollamaOpen.click();
+    await vi.waitFor(() =>
+      expect(
+        Array.from(settingsTarget.querySelectorAll('[role="option"]')).map((o) =>
+          o.textContent?.trim()
+        )
+      ).toEqual(['fresh-model'])
+    );
+
+    // Late resolution of first request must not overwrite fresh-model
+    staleResolve(['stale-model']);
+    await Promise.resolve();
+    flushSync();
+    expect(
+      Array.from(settingsTarget.querySelectorAll('[role="option"]')).map((o) =>
+        o.textContent?.trim()
+      )
+    ).toEqual(['fresh-model']);
+
+    const option = settingsTarget.querySelector('[role="option"]') as HTMLButtonElement;
+    const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    option.dispatchEvent(mousedown);
+    expect(mousedown.defaultPrevented).toBe(true);
+
+    unmount(drawer);
+    settingsTarget.remove();
+  });
 });

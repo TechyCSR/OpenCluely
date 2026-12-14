@@ -381,22 +381,16 @@ pub async fn verify_provider_api_key(
             .await
             .map_err(|e| format!("Anthropic check failed: {e}"))?,
         LlmProviderId::Ollama => {
-            let base = base_url
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("http://127.0.0.1:11434")
-                .trim_end_matches('/');
+            let url = crate::ai::model_list::models_url(provider, base_url)?;
             client
-                .get(format!("{base}/api/tags"))
+                .get(url)
                 .send()
                 .await
                 .map_err(|e| format!("Ollama unreachable: {e}"))?
         }
         LlmProviderId::Custom => {
-            let base = custom_base_url(base_url)
-                .ok_or_else(|| "Set a valid Custom Base URL before testing".to_string())?
-                .trim_end_matches('/');
-            let mut req = client.get(format!("{base}/models"));
+            let url = crate::ai::model_list::models_url(provider, base_url)?;
+            let mut req = client.get(url);
             if !key.is_empty() {
                 req = req.bearer_auth(key);
             }
@@ -620,5 +614,63 @@ mod tests {
         .await
         .expect("clean stream");
         assert_eq!(text, "Shard by key.");
+    }
+
+    async fn serve_path_check(
+        expected_path: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = socket.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or_default().to_string();
+            let status = if first_line.contains(expected_path) {
+                "200 OK"
+            } else {
+                "404 Not Found"
+            };
+            let body = "{}";
+            let res = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(res.as_bytes()).await.unwrap();
+            first_line
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn verify_normalizes_ollama_and_custom_urls() {
+        let client = reqwest::Client::new();
+
+        let (ollama_base, ollama_srv) = serve_path_check("GET /api/tags ").await;
+        let ok_ollama = verify_provider_api_key(
+            &client,
+            LlmProviderId::Ollama,
+            Some(&format!("{ollama_base}/v1/")),
+            "",
+        )
+        .await
+        .expect("ollama /v1 must normalize to /api/tags");
+        assert!(ok_ollama.contains("200 OK"), "{ok_ollama}");
+        assert!(ollama_srv.await.unwrap().starts_with("GET /api/tags "));
+
+        let (custom_base, custom_srv) = serve_path_check("GET /v1/models ").await;
+        let ok_custom = verify_provider_api_key(
+            &client,
+            LlmProviderId::Custom,
+            Some(&format!("{custom_base}/v1/chat/completions")),
+            "",
+        )
+        .await
+        .expect("custom /chat/completions must normalize to /models");
+        assert!(ok_custom.contains("200 OK"), "{ok_custom}");
+        assert!(custom_srv.await.unwrap().starts_with("GET /v1/models "));
     }
 }

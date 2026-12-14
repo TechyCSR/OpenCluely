@@ -442,6 +442,7 @@ impl WindowsKeyTyper {
                 // it: only the opener stays, with or without auto-close.
                 Self::send_char(*open)?;
                 Self::send_char(closing_bracket(*open).unwrap_or(*open))?;
+                Self::release_physical_shift();
                 Self::send_vk(VK_BACK, false)
             }
             TyperStep::Newline { indent } => {

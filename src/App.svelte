@@ -138,6 +138,7 @@
       void hud.toggleSettings();
       return;
     }
+    if (e.defaultPrevented) return;
     if (surface === 'settings' && e.key === 'Escape' && !(e.target instanceof HTMLSelectElement)) {
       e.preventDefault();
       void hud.toggleSettings(false);

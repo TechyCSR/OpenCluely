@@ -2,10 +2,12 @@
 //! that loads its model list but cannot answer (no credits, retired model, wrong Base URL) shows
 //! its real error before the user asks a question.
 
-use crate::ai::providers::{InferenceRequest, endpoint_for_provider, stream_provider_response};
+use crate::ai::providers::{
+    InferenceRequest, custom_base_url, endpoint_for_provider, stream_provider_response,
+};
 use crate::ai::sanitizer::StreamSanitizer;
 use crate::config::secrets::redact_sensitive_tokens;
-use crate::config::settings::ProviderRoute;
+use crate::config::settings::{LlmProviderId, ProviderRoute};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
@@ -21,6 +23,19 @@ pub struct RouteTestReport {
     pub elapsed_ms: u64,
 }
 
+fn tested_endpoint(route: &ProviderRoute) -> Option<String> {
+    if route.provider == LlmProviderId::Custom
+        && custom_base_url(route.base_url.as_deref()).is_none()
+    {
+        return None;
+    }
+    Some(endpoint_for_provider(
+        route.provider,
+        route.base_url.as_deref(),
+        &route.model,
+    ))
+}
+
 /// Sends the test prompt with the route's model and Base URL. On failure the error names the
 /// address that was called; it never contains the key.
 pub async fn test_route(
@@ -28,7 +43,7 @@ pub async fn test_route(
     route: &ProviderRoute,
     api_key: Option<&str>,
 ) -> Result<RouteTestReport, String> {
-    let endpoint = endpoint_for_provider(route.provider, route.base_url.as_deref(), &route.model);
+    let endpoint = tested_endpoint(route);
     let req = InferenceRequest {
         system_prompt: TEST_SYSTEM_PROMPT.to_string(),
         history: Vec::new(),
@@ -58,7 +73,7 @@ pub async fn test_route(
         Ok(Err(err)) => Err(err),
         Ok(Ok(())) => summarize_reply(&reply, elapsed_ms),
     };
-    outcome.map_err(|err| failure_text(&err, &endpoint))
+    outcome.map_err(|err| failure_text(&err, endpoint.as_deref()))
 }
 
 /// Joins the reply into one line and cuts it. An empty reply is an error: the server answered,
@@ -80,11 +95,12 @@ pub fn summarize_reply(reply: &str, elapsed_ms: u64) -> Result<RouteTestReport, 
     Ok(RouteTestReport { reply, elapsed_ms })
 }
 
-pub fn failure_text(err: &str, endpoint: &str) -> String {
-    format!(
-        "{} (address: {endpoint})",
-        redact_sensitive_tokens(err.trim())
-    )
+pub fn failure_text(err: &str, endpoint: Option<&str>) -> String {
+    let safe_err = redact_sensitive_tokens(err.trim());
+    match endpoint {
+        Some(url) => format!("{safe_err} (address: {url})"),
+        None => safe_err,
+    }
 }
 
 #[cfg(test)]
@@ -113,11 +129,26 @@ mod tests {
     fn failure_names_the_address() {
         let text = failure_text(
             "Request failed (HTTP 404 Not Found from Custom): not found\n",
-            "https://example.com/chat/completions",
+            Some("https://example.com/chat/completions"),
         );
         assert_eq!(
             text,
             "Request failed (HTTP 404 Not Found from Custom): not found (address: https://example.com/chat/completions)"
         );
+        assert_eq!(
+            failure_text("Custom route has no Base URL.", None),
+            "Custom route has no Base URL."
+        );
+    }
+
+    #[test]
+    fn custom_route_without_url_omits_bogus_endpoint() {
+        let placeholder_route = ProviderRoute {
+            provider: LlmProviderId::Custom,
+            enabled: true,
+            model: "my-model".to_string(),
+            base_url: Some("https://api.example.com/v1".to_string()),
+        };
+        assert_eq!(tested_endpoint(&placeholder_route), None);
     }
 }

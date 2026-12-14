@@ -21,11 +21,16 @@
   let loadError = $state<string | null>(null);
   let query = $state('');
   let root = $state<HTMLDivElement | null>(null);
+  let inputEl = $state<HTMLInputElement | null>(null);
   let lastSource = untrack(() => listSource);
+  let loadSeq = 0;
 
   $effect(() => {
     if (listSource !== lastSource) {
       lastSource = listSource;
+      loadSeq += 1;
+      open = false;
+      loading = false;
       models = null;
       loadError = null;
     }
@@ -41,14 +46,18 @@
 
   async function load() {
     if (!loadModels || loading) return;
+    const seq = ++loadSeq;
     loading = true;
     loadError = null;
     try {
-      models = await loadModels();
+      const next = await loadModels();
+      if (seq !== loadSeq) return;
+      models = next;
     } catch (err) {
+      if (seq !== loadSeq) return;
       loadError = err instanceof Error ? err.message : String(err);
     } finally {
-      loading = false;
+      if (seq === loadSeq) loading = false;
     }
   }
 
@@ -57,17 +66,23 @@
     if (open) {
       query = '';
       if (models === null) void load();
+    } else if (inputEl) {
+      query = '';
+      inputEl.value = value;
     }
   }
 
   function pick(id: string) {
     open = false;
     query = '';
+    if (inputEl) inputEl.value = id;
     if (id !== value) onChange(id);
   }
 
   function handleDocumentPointerDown(e: PointerEvent) {
-    if (open && root && e.target instanceof Node && !root.contains(e.target)) open = false;
+    if (open && root && e.target instanceof Node && !root.contains(e.target)) {
+      open = false;
+    }
   }
 
   function handleDocumentKeyDown(e: KeyboardEvent) {
@@ -75,6 +90,8 @@
       e.stopPropagation();
       e.preventDefault();
       open = false;
+      query = '';
+      if (inputEl) inputEl.value = value;
     }
   }
 </script>
@@ -91,11 +108,13 @@
 >
   <div class="flex items-center gap-1.5">
     <input
+      bind:this={inputEl}
       type="text"
       {value}
       oninput={(e) => (query = e.currentTarget.value)}
       onchange={(e) => {
         const trimmed = e.currentTarget.value.trim();
+        query = '';
         if (!trimmed) {
           e.currentTarget.value = value;
           return;
@@ -137,6 +156,7 @@
             type="button"
             role="option"
             aria-selected={id === value}
+            onmousedown={(e) => e.preventDefault()}
             onclick={() => pick(id)}
             class="w-full rounded-lg px-2.5 py-1.5 text-left text-[11px] font-mono break-all transition-colors cursor-pointer {id === value
               ? 'bg-emerald-500/15 text-emerald-200'
