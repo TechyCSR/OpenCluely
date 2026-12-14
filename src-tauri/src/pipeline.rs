@@ -107,7 +107,10 @@ pub struct CaptureSummary {
 }
 
 pub struct PipelineRuntime {
+    /// Short requests (cloud STT, key checks) with a 90 s total limit.
     pub http_client: reqwest::Client,
+    /// Streamed AI answers: no total limit, only connect and idle limits.
+    pub stream_client: reqwest::Client,
     pub download_client: reqwest::Client,
     pub whisper: Arc<WhisperEngine>,
     pub models_dir: PathBuf,
@@ -137,6 +140,14 @@ impl PipelineRuntime {
             .build()
             .expect("failed building reqwest HTTPS client");
 
+        // A total timeout also covers the streamed body, so it cut long answers at 90 s. Only
+        // fail when the connection cannot open or the stream stays silent for too long.
+        let stream_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .read_timeout(std::time::Duration::from_secs(120))
+            .build()
+            .expect("failed building reqwest AI streaming client");
+
         // Large GGML model downloads must not hit a 90s whole-request cap mid-stream.
         let download_client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(20))
@@ -146,6 +157,7 @@ impl PipelineRuntime {
 
         Self {
             http_client,
+            stream_client,
             download_client,
             whisper: Arc::new(WhisperEngine::new(models_dir.clone())),
             models_dir,
@@ -481,7 +493,7 @@ impl PipelineRuntime {
 
         let mut full_answer = String::new();
         run_with_failover(
-            &self.http_client,
+            &self.stream_client,
             &settings.routes,
             &input.request_id,
             &req,
