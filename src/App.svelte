@@ -704,6 +704,7 @@
     }}
     onCopyText={handleCopy}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}
+    onTestRoute={(route, key) => hud.testAiRoute(route, key)}
     onSaveProfile={(nextProfile) => {
       profile = nextProfile;
       void hud.saveCandidateProfile(nextProfile);

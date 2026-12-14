@@ -14,6 +14,8 @@ import type {
   LlmProviderId,
   LogEntry,
   ModelDownloadProgress,
+  ProviderRoute,
+  RouteTestReport,
   StealthStatus,
   StreamDelta,
   TranscriptLine,
@@ -219,6 +221,10 @@ export function createHudClient() {
         apiKey: apiKey ?? null,
         baseUrl: baseUrl ?? null,
       });
+    },
+    /** Sends one short prompt through the route; throws with the reason and the address. */
+    async testAiRoute(route: ProviderRoute, apiKey?: string): Promise<RouteTestReport> {
+      return invoke<RouteTestReport>('test_ai_route', { route, apiKey: apiKey ?? null });
     },
     async getAppLogs(): Promise<LogEntry[]> {
       return invoke<LogEntry[]>('get_app_logs');
