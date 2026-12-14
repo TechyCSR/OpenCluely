@@ -36,7 +36,7 @@ tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.27"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
