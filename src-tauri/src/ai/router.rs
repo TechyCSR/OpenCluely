@@ -1,4 +1,4 @@
-use crate::ai::providers::{InferenceRequest, stream_provider_response};
+use crate::ai::providers::{InferenceRequest, custom_base_url, stream_provider_response};
 use crate::ai::sanitizer::StreamSanitizer;
 use crate::config::secrets::{load_api_key, redact_sensitive_tokens};
 use crate::config::settings::{LlmProviderId, ProviderRoute};
@@ -41,20 +41,36 @@ fn provider_label(id: LlmProviderId) -> &'static str {
     }
 }
 
-pub fn select_candidate_routes(routes: &[ProviderRoute]) -> Vec<ProviderRoute> {
-    let mut enabled: Vec<ProviderRoute> = routes.iter().filter(|r| r.enabled).cloned().collect();
-    if enabled.is_empty() {
-        enabled = routes.to_vec();
+/// True when the route has what it needs to run: a stored key for a cloud provider, or a real
+/// Base URL for Custom (never the placeholder). Ollama needs nothing.
+fn route_is_usable<F>(route: &ProviderRoute, has_key: &F) -> bool
+where
+    F: Fn(LlmProviderId) -> bool,
+{
+    match route.provider {
+        LlmProviderId::Ollama => true,
+        LlmProviderId::Custom => custom_base_url(route.base_url.as_deref()).is_some(),
+        other => has_key(other),
     }
-    enabled
 }
 
+/// Picks the routes to try, in order. Only active routes that can run are used, so a route
+/// with "Active" off never gets prompts while an active route can answer. When no active route
+/// can run, cloud routes that are not active but have a stored key are a silent backup, so a
+/// stored key never fails needlessly. Ollama and Custom routes run only when active.
 pub fn select_candidate_routes_with<F>(routes: &[ProviderRoute], has_key: F) -> Vec<ProviderRoute>
 where
     F: Fn(LlmProviderId) -> bool,
 {
-    let mut ordered = select_candidate_routes(routes);
-    // Keep non-enabled cloud routes with a stored key as silent fallback so having any key never fails unnecessarily.
+    let active: Vec<ProviderRoute> = routes
+        .iter()
+        .filter(|r| r.enabled && route_is_usable(r, &has_key))
+        .cloned()
+        .collect();
+    if !active.is_empty() {
+        return active;
+    }
+    let mut backup: Vec<ProviderRoute> = Vec::new();
     for route in routes {
         if !route.enabled
             && !matches!(
@@ -62,12 +78,12 @@ where
                 LlmProviderId::Ollama | LlmProviderId::Custom
             )
             && has_key(route.provider)
-            && !ordered.iter().any(|o| o.provider == route.provider)
+            && !backup.iter().any(|o| o.provider == route.provider)
         {
-            ordered.push(route.clone());
+            backup.push(route.clone());
         }
     }
-    ordered
+    backup
 }
 
 fn route_has_credentials_with<F>(route: &ProviderRoute, has_key: &F) -> bool
@@ -75,14 +91,8 @@ where
     F: Fn(LlmProviderId) -> bool,
 {
     match route.provider {
-        LlmProviderId::Ollama => route.enabled,
-        LlmProviderId::Custom => {
-            let has_custom_base = route
-                .base_url
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|u| !u.is_empty() && u != "https://api.example.com/v1");
-            route.enabled && has_custom_base
+        LlmProviderId::Ollama | LlmProviderId::Custom => {
+            route.enabled && route_is_usable(route, has_key)
         }
         other => has_key(other),
     }
@@ -251,23 +261,23 @@ where
 mod tests {
     use super::*;
 
+    fn route(provider: LlmProviderId, base_url: Option<&str>, enabled: bool) -> ProviderRoute {
+        ProviderRoute {
+            provider,
+            model: "model".to_string(),
+            base_url: base_url.map(str::to_string),
+            enabled,
+        }
+    }
+
     #[test]
-    fn select_candidate_routes_prioritizes_enabled_routes() {
+    fn select_candidate_routes_uses_only_active_routes_that_can_run() {
         let routes = vec![
-            ProviderRoute {
-                provider: LlmProviderId::Gemini,
-                model: "gemini-2.5-flash".to_string(),
-                base_url: None,
-                enabled: false,
-            },
-            ProviderRoute {
-                provider: LlmProviderId::Groq,
-                model: "llama-3.3-70b-versatile".to_string(),
-                base_url: None,
-                enabled: true,
-            },
+            route(LlmProviderId::Gemini, None, false),
+            route(LlmProviderId::Groq, None, true),
         ];
-        let picked = select_candidate_routes(&routes);
+        // Both keys stored: the inactive Gemini route must not get the prompt.
+        let picked = select_candidate_routes_with(&routes, |_| true);
         assert_eq!(picked.len(), 1);
         assert_eq!(picked[0].provider, LlmProviderId::Groq);
     }
@@ -275,23 +285,51 @@ mod tests {
     #[test]
     fn select_candidate_routes_with_falls_back_to_stored_key_route() {
         let routes = vec![
-            ProviderRoute {
-                provider: LlmProviderId::Gemini,
-                model: "gemini-2.5-flash".to_string(),
-                base_url: None,
-                enabled: false,
-            },
-            ProviderRoute {
-                provider: LlmProviderId::Groq,
-                model: "llama-3.3-70b-versatile".to_string(),
-                base_url: None,
-                enabled: true,
-            },
+            route(LlmProviderId::Gemini, None, false),
+            route(LlmProviderId::Groq, None, true),
         ];
+        // The active Groq route has no key, so the stored Gemini key is the silent backup.
         let picked = select_candidate_routes_with(&routes, |p| p == LlmProviderId::Gemini);
-        assert_eq!(picked.len(), 2);
-        assert_eq!(picked[0].provider, LlmProviderId::Groq);
-        assert_eq!(picked[1].provider, LlmProviderId::Gemini);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].provider, LlmProviderId::Gemini);
+    }
+
+    #[test]
+    fn inactive_or_placeholder_local_routes_never_get_prompts() {
+        let defaults = crate::config::settings::AppSettings::default().routes;
+        let mut all_off = defaults.clone();
+        for r in &mut all_off {
+            r.enabled = false;
+        }
+        // No route active and no key: nothing may run (before, every route was tried,
+        // including the Custom placeholder https://api.example.com/v1).
+        assert!(select_candidate_routes_with(&all_off, |_| false).is_empty());
+        // A stored key used as backup never pulls in the inactive Ollama or Custom routes.
+        let picked = select_candidate_routes_with(&all_off, |p| p == LlmProviderId::Openai);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].provider, LlmProviderId::Openai);
+
+        // An active Custom route with the placeholder or an empty URL is skipped.
+        let routes = vec![
+            route(
+                LlmProviderId::Custom,
+                Some("https://api.example.com/v1"),
+                true,
+            ),
+            route(LlmProviderId::Custom, Some("  "), true),
+            route(LlmProviderId::Custom, None, true),
+            route(LlmProviderId::Gemini, None, true),
+        ];
+        let picked = select_candidate_routes_with(&routes, |_| true);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].provider, LlmProviderId::Gemini);
+
+        // A real Custom URL and an active Ollama route run without a key.
+        let routes = vec![
+            route(LlmProviderId::Custom, Some("https://llm.internal/v1"), true),
+            route(LlmProviderId::Ollama, Some("http://127.0.0.1:11434"), true),
+        ];
+        assert_eq!(select_candidate_routes_with(&routes, |_| false).len(), 2);
     }
 
     #[test]

@@ -21,6 +21,16 @@ pub struct InferenceRequest {
     pub image_jpeg: Option<Vec<u8>>,
 }
 
+/// The default Custom route URL. It is a placeholder and must never receive prompts.
+pub const CUSTOM_PLACEHOLDER_BASE_URL: &str = "https://api.example.com/v1";
+
+/// Returns the Custom route Base URL only when the user set a real one.
+pub fn custom_base_url(base_url: Option<&str>) -> Option<&str> {
+    base_url
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && *u != CUSTOM_PLACEHOLDER_BASE_URL)
+}
+
 pub fn endpoint_for_provider(
     provider: LlmProviderId,
     custom_base: Option<&str>,
@@ -47,10 +57,10 @@ pub fn endpoint_for_provider(
             }
         }
         LlmProviderId::Custom => {
-            let base = custom_base
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("https://api.openai.com/v1")
+            // No fallback to a real provider: the Custom key must only go to the user's URL.
+            // stream_provider_response refuses a Custom route without a real Base URL.
+            let base = custom_base_url(custom_base)
+                .unwrap_or_default()
                 .trim_end_matches('/');
             if base.ends_with("/chat/completions") {
                 base.to_string()
@@ -157,6 +167,11 @@ pub async fn stream_provider_response<F>(
 where
     F: FnMut(&str),
 {
+    if provider == LlmProviderId::Custom && custom_base_url(base_url).is_none() {
+        return Err(
+            "Custom route has no Base URL. Set your endpoint in Settings -> AI Models.".to_string(),
+        );
+    }
     let url = endpoint_for_provider(provider, base_url, model);
 
     let response = match provider {
@@ -378,9 +393,7 @@ pub async fn verify_provider_api_key(
                 .map_err(|e| format!("Ollama unreachable: {e}"))?
         }
         LlmProviderId::Custom => {
-            let base = base_url
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && *s != "https://api.example.com/v1")
+            let base = custom_base_url(base_url)
                 .ok_or_else(|| "Set a valid Custom Base URL before testing".to_string())?
                 .trim_end_matches('/');
             let mut req = client.get(format!("{base}/models"));
@@ -423,6 +436,38 @@ mod tests {
         assert_eq!(
             extract_anthropic_sse_delta("content_block_delta", claude).as_deref(),
             Some("World")
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_route_without_a_base_url_never_goes_to_openai() {
+        for base in [
+            None,
+            Some(""),
+            Some("  "),
+            Some(CUSTOM_PLACEHOLDER_BASE_URL),
+        ] {
+            assert!(
+                !endpoint_for_provider(LlmProviderId::Custom, base, "m").contains("openai.com"),
+                "{base:?}"
+            );
+            // Refused before any request, so the Custom key goes nowhere.
+            let err = stream_provider_response(
+                &reqwest::Client::new(),
+                LlmProviderId::Custom,
+                "m",
+                base,
+                Some("custom-key"),
+                &sample_request(),
+                |_| panic!("no text expected"),
+            )
+            .await
+            .expect_err("a Custom route without a real Base URL must not run");
+            assert!(err.contains("Base URL"), "{err}");
+        }
+        assert_eq!(
+            endpoint_for_provider(LlmProviderId::Custom, Some("https://llm.internal/v1/"), "m"),
+            "https://llm.internal/v1/chat/completions"
         );
     }
 
