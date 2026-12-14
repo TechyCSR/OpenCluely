@@ -103,6 +103,48 @@ pub fn extract_anthropic_sse_delta(event_type: &str, raw_json: &str) -> Option<S
     }
 }
 
+/// Finds a failure reported inside a stream that started with HTTP 200: an Anthropic
+/// `event: error` frame, an OpenAI-style or Gemini `{"error": ...}` frame (OpenRouter sends these
+/// mid-stream), or a Gemini prompt block. Normal content frames return `None`.
+pub fn extract_sse_error(event_type: &str, raw_json: &str) -> Option<String> {
+    let parsed: Option<Value> = serde_json::from_str(raw_json).ok();
+    if let Some(reason) = parsed
+        .as_ref()
+        .and_then(|v| v.pointer("/promptFeedback/blockReason"))
+        .and_then(Value::as_str)
+    {
+        return Some(format!("prompt blocked by the provider ({reason})"));
+    }
+    let error = parsed
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .filter(|e| !e.is_null());
+    if error.is_none() && event_type != "error" {
+        return None;
+    }
+    let message = error
+        .and_then(|e| {
+            e.get("message")
+                .and_then(Value::as_str)
+                .or_else(|| e.as_str())
+        })
+        .map(str::to_string)
+        .unwrap_or_else(|| raw_json.chars().take(180).collect());
+    let kind = error.and_then(|e| {
+        ["type", "status", "code"]
+            .iter()
+            .find_map(|key| match e.get(*key) {
+                Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            })
+    });
+    Some(match kind {
+        Some(kind) => format!("{kind}: {message}"),
+        None => message,
+    })
+}
+
 pub async fn stream_provider_response<F>(
     client: &reqwest::Client,
     provider: LlmProviderId,
@@ -261,6 +303,11 @@ where
         if data.is_empty() || data == "[DONE]" {
             continue;
         }
+        // An error frame must fail the stream, so the router can fail over (before any text)
+        // or show the error (after text), instead of ending with an empty "done".
+        if let Some(err) = extract_sse_error(&event.event, data) {
+            return Err(format!("{provider:?} stream error: {err}"));
+        }
         let delta = match provider {
             LlmProviderId::Gemini => extract_gemini_sse_delta(data),
             LlmProviderId::Anthropic => extract_anthropic_sse_delta(&event.event, data),
@@ -377,5 +424,156 @@ mod tests {
             extract_anthropic_sse_delta("content_block_delta", claude).as_deref(),
             Some("World")
         );
+    }
+
+    #[test]
+    fn finds_error_frames_inside_a_200_stream() {
+        let anthropic =
+            r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
+        assert_eq!(
+            extract_sse_error("error", anthropic).as_deref(),
+            Some("overloaded_error: Overloaded")
+        );
+
+        let openrouter = r#"{"id":"gen-1","error":{"code":502,"message":"Provider returned error"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}"#;
+        assert_eq!(
+            extract_sse_error("", openrouter).as_deref(),
+            Some("502: Provider returned error")
+        );
+
+        let gemini =
+            r#"{"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}"#;
+        assert_eq!(
+            extract_sse_error("", gemini).as_deref(),
+            Some("UNAVAILABLE: The model is overloaded.")
+        );
+
+        let gemini_blocked = r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#;
+        assert_eq!(
+            extract_sse_error("", gemini_blocked).as_deref(),
+            Some("prompt blocked by the provider (SAFETY)")
+        );
+    }
+
+    #[test]
+    fn content_frames_are_not_errors() {
+        let frames = [
+            ("", r#"{"choices":[{"delta":{"content":"Hello"}}]}"#),
+            (
+                "",
+                r#"{"choices":[{"delta":{"content":"Hi"}}],"error":null}"#,
+            ),
+            (
+                "",
+                r#"{"candidates":[{"content":{"parts":[{"text":"Hi"}]}}],"modelVersion":"gemini-2.5-flash"}"#,
+            ),
+            (
+                "content_block_delta",
+                r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}"#,
+            ),
+            ("ping", r#"{"type":"ping"}"#),
+        ];
+        for (event, frame) in frames {
+            assert_eq!(extract_sse_error(event, frame), None, "{frame}");
+        }
+    }
+
+    /// Serves one canned HTTP response on a local port and returns its base URL.
+    async fn serve_once(body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            // Read the headers and the JSON body, then answer once.
+            loop {
+                let n = socket.read(&mut buf).await.unwrap();
+                request.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            let _ = socket.shutdown().await;
+        });
+        format!("http://{addr}/v1")
+    }
+
+    fn sample_request() -> InferenceRequest {
+        InferenceRequest {
+            system_prompt: "You are helpful.".into(),
+            history: Vec::new(),
+            user_prompt: "Explain sharding".into(),
+            image_jpeg: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mid_stream_error_frame_fails_the_stream() {
+        let base = serve_once(concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Shard by \"}}]}\n\n",
+            "data: {\"error\":{\"code\":502,\"message\":\"Provider returned error\"},\"choices\":[{\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ))
+        .await;
+        let client = reqwest::Client::new();
+        let mut text = String::new();
+        let result = stream_provider_response(
+            &client,
+            LlmProviderId::Custom,
+            "test-model",
+            Some(&base),
+            None,
+            &sample_request(),
+            |chunk| text.push_str(chunk),
+        )
+        .await;
+        assert_eq!(text, "Shard by ");
+        let err = result.expect_err("the error frame must fail the stream");
+        assert!(err.contains("502: Provider returned error"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_clean_stream_still_succeeds() {
+        let base = serve_once(concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Shard by key.\"}}]}\n\n",
+            "data: [DONE]\n\n",
+        ))
+        .await;
+        let client = reqwest::Client::new();
+        let mut text = String::new();
+        stream_provider_response(
+            &client,
+            LlmProviderId::Custom,
+            "test-model",
+            Some(&base),
+            None,
+            &sample_request(),
+            |chunk| text.push_str(chunk),
+        )
+        .await
+        .expect("clean stream");
+        assert_eq!(text, "Shard by key.");
     }
 }
