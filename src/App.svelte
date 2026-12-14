@@ -6,6 +6,7 @@
   import { clonePlain } from './lib/clone';
   import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
+  import { createSingleFlight } from './lib/singleFlight';
   import type {
     AppSettings,
     AppUpdateState,
@@ -283,11 +284,19 @@
     }
   }
 
+  // One Auto-Watch capture and answer at a time; a tick that comes while one runs is skipped.
+  const autoWatchTicks = createSingleFlight();
+
   $effect(() => {
     if (surface !== 'pill' || !settings.liveWatchEnabled) return;
     const ms = Math.max(1200, settings.liveWatchIntervalMs || 2500);
     const id = setInterval(() => {
-      void hud.captureAndSolve(undefined, undefined, true);
+      void autoWatchTicks
+        .run(() => hud.captureAndSolve(undefined, undefined, true))
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          void hud.logFrontendEvent('ERROR', surface, `Auto-Watch error: ${msg}`);
+        });
     }, ms);
     return () => clearInterval(id);
   });
