@@ -29,6 +29,7 @@
     CODING_LANGUAGES,
     GLOBAL_SHORTCUTS,
     PROVIDER_PRESETS,
+    WHISPER_LANGUAGES,
   } from '../lib/catalog';
   import type {
     AppSettings,
@@ -677,6 +678,36 @@
             {#if openInfoKey === 'audioSource'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
                 Pick "Both" for live calls/interviews, "Computer Speaker Only" to capture video/meeting audio, or "Microphone Only" for voice chat.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Speech Language</span>
+                  <button type="button" onclick={() => toggleInfo('whisperLanguage')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Spoken language for voice transcription</div>
+              </div>
+              <DropdownMenu
+                compact={false}
+                align="right"
+                value={draft.whisperLanguage || 'en'}
+                options={WHISPER_LANGUAGES}
+                onSelect={(id) => {
+                  const next = clonePlain(draft);
+                  next.whisperLanguage = id;
+                  commit(next);
+                }}
+              />
+            </div>
+            {#if openInfoKey === 'whisperLanguage'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Choose the spoken language or Auto-Detect. For non-English speech with Offline Voice, use small.q5_0 or large-v3-turbo-q5_0 instead of English-only base.en.q5_1.
               </p>
             {/if}
           </div>

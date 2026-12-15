@@ -160,3 +160,17 @@ export function findSkill(skillId: string): SkillMeta {
 export function findLanguage(languageId: string): CodingLanguageMeta {
   return CODING_LANGUAGES.find((l) => l.id === languageId) ?? CODING_LANGUAGES[0];
 }
+
+export interface WhisperLanguageMeta {
+  id: string;
+  label: string;
+}
+
+export const WHISPER_LANGUAGES: readonly WhisperLanguageMeta[] = [
+  { id: 'en', label: 'English' },
+  { id: 'auto', label: 'Auto-Detect' },
+  { id: 'hi', label: 'Hindi' },
+  { id: 'es', label: 'Spanish' },
+  { id: 'fr', label: 'French' },
+  { id: 'de', label: 'German' },
+];
