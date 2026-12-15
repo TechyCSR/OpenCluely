@@ -711,6 +711,8 @@
       profile = nextProfile;
       void hud.saveCandidateProfile(nextProfile);
     }}
+    onLoadSkillPrompt={(skillId) => hud.loadSkillPrompt(skillId)}
+    onSaveSkillPrompt={(skillId, markdown) => hud.saveSkillPrompt(skillId, markdown)}
     onResetDefaults={() =>
       void hud.resetSettingsToDefaults().then((boot) => {
         settings = boot.settings;

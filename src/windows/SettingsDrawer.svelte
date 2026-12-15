@@ -77,6 +77,8 @@
     /** Sends one short prompt through a route; throws with the reason on failure. */
     onTestRoute?: (route: ProviderRoute, key?: string) => Promise<RouteTestReport>;
     onSaveProfile: (profile: CandidateProfile) => void;
+    onLoadSkillPrompt?: (skillId: string) => Promise<string>;
+    onSaveSkillPrompt?: (skillId: string, markdown: string) => Promise<string>;
     onResetDefaults?: () => void;
     onRestartOnboarding?: () => void;
     onClose: () => void;
@@ -113,6 +115,8 @@
     onOpenUrl,
     onTestRoute,
     onSaveProfile,
+    onLoadSkillPrompt,
+    onSaveSkillPrompt,
     onResetDefaults,
     onRestartOnboarding,
     onClose,
@@ -145,6 +149,64 @@
   let lastSettingsJson = '';
   let lastProfileJson = '';
   let lastTabTick = 0;
+  let customSkillDraft = $state('');
+  let customSkillLoaded = false;
+  let customSkillLoading = $state(false);
+  let customSkillSaving = $state(false);
+  let customSkillStatus = $state<string | null>(null);
+  let customSkillError = $state(false);
+
+  $effect(() => {
+    if (activeTab !== 'skills' || customSkillLoaded || !onLoadSkillPrompt) return;
+    let cancelled = false;
+    let settled = false;
+    customSkillLoaded = true;
+    customSkillLoading = true;
+    onLoadSkillPrompt('custom')
+      .then((text) => {
+        if (!cancelled) {
+          customSkillDraft = text ?? '';
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          customSkillLoaded = false;
+          customSkillError = true;
+          customSkillStatus = err instanceof Error ? err.message : String(err);
+        }
+      })
+      .finally(() => {
+        settled = true;
+        if (!cancelled) {
+          customSkillLoading = false;
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (!settled) {
+        customSkillLoaded = false;
+        customSkillLoading = false;
+      }
+    };
+  });
+
+  async function handleSaveCustomSkill(markdown: string) {
+    if (!onSaveSkillPrompt) return;
+    customSkillSaving = true;
+    customSkillError = false;
+    customSkillStatus = null;
+    try {
+      await onSaveSkillPrompt('custom', markdown);
+      customSkillStatus = markdown.trim()
+        ? 'Saved to skills/custom.md'
+        : 'Cleared custom prompt (using built-in default)';
+    } catch (err) {
+      customSkillError = true;
+      customSkillStatus = err instanceof Error ? err.message : String(err);
+    } finally {
+      customSkillSaving = false;
+    }
+  }
 
   $effect(() => {
     if (requestedTab && requestedTab.tick !== lastTabTick) {
@@ -1140,6 +1202,64 @@
                 How it works: when enabled and ticked on a snippet in the Code Sidebar, Windows installs a temporary low-level keyboard hook that intercepts printable letters, numbers, and Space (ignoring Ctrl/Alt/Win shortcuts) and types one character of the selected snippet per tap at your exact hand pace, pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
               </p>
             {/if}
+          </div>
+
+          <div class="pt-3 border-t border-white/10 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 font-medium">
+                <span>Custom Prompt (custom.md)</span>
+                <button type="button" onclick={() => toggleInfo('customSkill')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                  <Info class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {#if draft.activeSkill === 'custom'}
+                <span class="text-[10px] font-mono text-emerald-300">Active Style</span>
+              {/if}
+            </div>
+            {#if openInfoKey === 'customSkill'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Saved locally in skills/custom.md and used whenever Answer Style is set to Custom Prompt. Clear and save to revert to the built-in default.
+              </p>
+            {/if}
+            <textarea
+              rows="3"
+              aria-label="Custom Skill Prompt"
+              bind:value={customSkillDraft}
+              disabled={customSkillLoading || customSkillSaving}
+              placeholder="Write custom system instructions (used when Answer Style is Custom Prompt)..."
+              class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none disabled:opacity-50"
+            ></textarea>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={customSkillLoading || customSkillSaving || !onSaveSkillPrompt}
+                  onclick={() => void handleSaveCustomSkill(customSkillDraft)}
+                  class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 disabled:opacity-45 px-3 py-1 text-[11px] font-medium text-emerald-200 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {customSkillSaving ? 'Saving...' : 'Save Custom Prompt'}
+                </button>
+                <button
+                  type="button"
+                  disabled={customSkillLoading || customSkillSaving || !onSaveSkillPrompt || !customSkillDraft}
+                  onclick={() => {
+                    customSkillDraft = '';
+                    void handleSaveCustomSkill('');
+                  }}
+                  class="rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-45 px-2.5 py-1 text-[11px] font-medium text-slate-200 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  Clear
+                </button>
+              </div>
+              {#if customSkillStatus}
+                <span
+                  data-testid="custom-skill-status"
+                  class="text-[10px] font-mono {customSkillError ? 'text-rose-300' : 'text-emerald-300'}"
+                >
+                  {customSkillStatus}
+                </span>
+              {/if}
+            </div>
           </div>
 
           <div class="pt-3 border-t border-white/10 space-y-2">

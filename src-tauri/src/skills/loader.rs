@@ -1,6 +1,17 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
+
+fn sanitize_skill_id(skill_id: &str) -> Result<String, String> {
+    let safe_id: String = skill_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if safe_id.is_empty() {
+        return Err("Skill ID must contain at least one letter, digit, `_`, or `-`".to_string());
+    }
+    Ok(safe_id)
+}
 
 fn is_pseudocode_lang(lang: &str) -> bool {
     matches!(
@@ -74,7 +85,8 @@ pub fn resolve_system_prompt(
 ) -> String {
     let custom_override = app
         .and_then(|h| h.path().app_config_dir().ok())
-        .map(|dir| dir.join("skills").join(format!("{skill_id}.md")))
+        .zip(sanitize_skill_id(skill_id).ok())
+        .map(|(dir, safe_id)| dir.join("skills").join(format!("{safe_id}.md")))
         .filter(|p| p.is_file())
         .and_then(|p| fs::read_to_string(p).ok())
         .filter(|s| !s.trim().is_empty());
@@ -94,24 +106,58 @@ pub fn resolve_system_prompt(
     prompt
 }
 
+fn skills_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("failed resolving config dir: {e}"))?
+        .join("skills"))
+}
+
+pub fn load_custom_skill_in_dir(dir: &Path, skill_id: &str) -> Result<String, String> {
+    let safe_id = sanitize_skill_id(skill_id)?;
+    let path = dir.join(format!("{safe_id}.md"));
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    let content =
+        fs::read_to_string(&path).map_err(|e| format!("failed reading custom skill: {e}"))?;
+    if content.trim().is_empty() {
+        return Ok(String::new());
+    }
+    Ok(content)
+}
+
+pub fn load_custom_skill(app: &AppHandle, skill_id: &str) -> Result<String, String> {
+    let dir = skills_dir(app)?;
+    load_custom_skill_in_dir(&dir, skill_id)
+}
+
+pub fn save_custom_skill_in_dir(
+    dir: &Path,
+    skill_id: &str,
+    markdown: &str,
+) -> Result<PathBuf, String> {
+    let safe_id = sanitize_skill_id(skill_id)?;
+    fs::create_dir_all(dir).map_err(|e| format!("failed creating skills dir: {e}"))?;
+    let path = dir.join(format!("{safe_id}.md"));
+    if markdown.trim().is_empty() {
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| format!("failed clearing custom skill: {e}"))?;
+        }
+        return Ok(path);
+    }
+    fs::write(&path, markdown).map_err(|e| format!("failed writing custom skill: {e}"))?;
+    Ok(path)
+}
+
 pub fn save_custom_skill(
     app: &AppHandle,
     skill_id: &str,
     markdown: &str,
 ) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("failed resolving config dir: {e}"))?
-        .join("skills");
-    fs::create_dir_all(&dir).map_err(|e| format!("failed creating skills dir: {e}"))?;
-    let safe_id: String = skill_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .collect();
-    let path = dir.join(format!("{safe_id}.md"));
-    fs::write(&path, markdown).map_err(|e| format!("failed writing custom skill: {e}"))?;
-    Ok(path)
+    let dir = skills_dir(app)?;
+    save_custom_skill_in_dir(&dir, skill_id, markdown)
 }
 
 #[cfg(test)]
@@ -147,5 +193,35 @@ mod tests {
         assert!(out.contains("STAR"));
         assert!(out.contains("Built distributed Rust audio engine"));
         assert!(out.contains("NEVER write `#`, `//`"));
+    }
+
+    #[test]
+    fn sanitize_skill_id_rejects_empty_or_punctuation_only_ids() {
+        assert_eq!(sanitize_skill_id("custom").unwrap(), "custom");
+        assert_eq!(sanitize_skill_id("../custom_1-a").unwrap(), "custom_1-a");
+        assert!(sanitize_skill_id("").is_err());
+        assert!(sanitize_skill_id("../..").is_err());
+    }
+
+    #[test]
+    fn save_and_load_custom_skill_round_trip_and_clear_removes_file() {
+        let dir = std::env::temp_dir().join("opencluely-custom-skill-test");
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(load_custom_skill_in_dir(&dir, "custom").unwrap(), "");
+
+        let path = save_custom_skill_in_dir(&dir, "custom", "Always answer in concise bullets.")
+            .expect("save custom skill");
+        assert!(path.is_file());
+        assert_eq!(
+            load_custom_skill_in_dir(&dir, "custom").unwrap(),
+            "Always answer in concise bullets."
+        );
+
+        save_custom_skill_in_dir(&dir, "custom", "   ").expect("clear custom skill");
+        assert!(!path.exists());
+        assert_eq!(load_custom_skill_in_dir(&dir, "custom").unwrap(), "");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

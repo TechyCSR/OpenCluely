@@ -19,7 +19,7 @@ use logger::LogEntry;
 use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput, read_dropped_text_file};
 use platform::traits::{CaptureRect, KeyTyper, StealthStatus, TyperOptions};
 use serde::Serialize;
-use skills::loader::save_custom_skill;
+use skills::loader::{load_custom_skill, save_custom_skill};
 use skills::profile::{CandidateProfile, load_profile, save_profile};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1318,6 +1318,11 @@ fn save_candidate_profile(
 }
 
 #[tauri::command]
+fn load_skill_prompt(app: AppHandle, skill_id: String) -> Result<String, String> {
+    load_custom_skill(&app, &skill_id)
+}
+
+#[tauri::command]
 fn save_skill_prompt(app: AppHandle, skill_id: String, markdown: String) -> Result<String, String> {
     let path = save_custom_skill(&app, &skill_id, &markdown)?;
     Ok(path.to_string_lossy().into_owned())
@@ -1864,6 +1869,7 @@ pub fn run() {
             get_candidate_profile,
             save_candidate_profile,
             list_provider_models,
+            load_skill_prompt,
             save_skill_prompt,
             auto_type_text,
             start_tap_type,

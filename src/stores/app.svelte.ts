@@ -256,6 +256,12 @@ export function createHudClient() {
     async saveCandidateProfile(profile: CandidateProfile): Promise<void> {
       return invoke('save_candidate_profile', { profile });
     },
+    async loadSkillPrompt(skillId: string): Promise<string> {
+      return invoke<string>('load_skill_prompt', { skillId });
+    },
+    async saveSkillPrompt(skillId: string, markdown: string): Promise<string> {
+      return invoke<string>('save_skill_prompt', { skillId, markdown });
+    },
     async autoTypeText(text: string): Promise<void> {
       return invoke('auto_type_text', { text });
     },
