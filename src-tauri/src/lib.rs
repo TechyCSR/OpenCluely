@@ -339,7 +339,10 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
     state.typer.cancel();
     // Panic also stops an update: a finished install would restart the app and show it again.
     let _ = state.updater.cancel_download(app);
-    state.coordinator.panic_wipe(app)
+    let result = state.coordinator.panic_wipe(app);
+    let whisper = Arc::clone(&state.pipeline.whisper);
+    tauri::async_runtime::spawn_blocking(move || whisper.unload());
+    result
 }
 
 #[tauri::command]
@@ -1797,6 +1800,16 @@ pub fn run() {
 
                 tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
                 let _ = st.updater.check_for_update(&startup_handle, true).await;
+            });
+            let whisper_idle = Arc::clone(&app.state::<AppState>().pipeline.whisper);
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                interval.tick().await;
+                loop {
+                    interval.tick().await;
+                    whisper_idle.unload_if_idle();
+                }
             });
             info!("@OpenCluely V2 HUD & Native Core active");
             Ok(())
