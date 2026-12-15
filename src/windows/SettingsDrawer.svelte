@@ -1156,14 +1156,23 @@
             {/if}
             <input
               type="text"
+              aria-label="Target Role"
               bind:value={profileDraft.targetRole}
               placeholder="Target Role (e.g. Senior Systems Engineer)"
               class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50"
             />
             <textarea
               rows="3"
+              aria-label="Resume Summary"
               bind:value={profileDraft.resumeSummary}
               placeholder="Paste key resume highlights / projects (stored strictly locally)..."
+              class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none"
+            ></textarea>
+            <textarea
+              rows="3"
+              aria-label="Job Description"
+              bind:value={profileDraft.jobDescription}
+              placeholder="Paste target job description / requirements (stored strictly locally)..."
               class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none"
             ></textarea>
             <button
