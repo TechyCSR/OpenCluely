@@ -294,7 +294,10 @@ impl PipelineRuntime {
                                         // A caption re-reads the whole utterance and blocks this loop.
                                         // Skip it while older audio waits, so captions never make
                                         // the worker fall further behind; final turns always run.
-                                        if caption_backlog_too_long(rx.len(), chunk.samples.len()) {
+                                        // With live captions off there are none at all.
+                                        if !settings.live_captions
+                                            || caption_backlog_too_long(rx.len(), chunk.samples.len())
+                                        {
                                             continue;
                                         }
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);

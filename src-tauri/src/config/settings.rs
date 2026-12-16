@@ -57,6 +57,10 @@ fn default_typer_delay_secs() -> u8 {
     5
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -67,6 +71,10 @@ pub struct AppSettings {
     pub whisper_model: WhisperModelId,
     pub whisper_language: String,
     pub vad_silence_ms: u32,
+    /// Transcribe speech while it is spoken, for live captions. Off: each utterance is
+    /// transcribed once, when it ends, which costs the speech engine (and GPU) far less.
+    #[serde(default = "default_true")]
+    pub live_captions: bool,
     pub ocr_prefer_text_fast_path: bool,
     pub live_watch_enabled: bool,
     pub live_watch_interval_ms: u32,
@@ -92,6 +100,7 @@ impl Default for AppSettings {
             whisper_model: WhisperModelId::SmallQ5,
             whisper_language: "en".to_string(),
             vad_silence_ms: 1800,
+            live_captions: true,
             ocr_prefer_text_fast_path: true,
             live_watch_enabled: false,
             live_watch_interval_ms: 2500,
@@ -294,5 +303,18 @@ mod tests {
                 .iter()
                 .any(|r| r.provider == LlmProviderId::Groq && r.model == "qwen/qwen3.6-27b")
         );
+    }
+
+    #[test]
+    fn settings_saved_before_live_captions_keep_them_on() {
+        let mut value = serde_json::to_value(AppSettings {
+            live_captions: false,
+            ..Default::default()
+        })
+        .expect("serialize settings");
+        value.as_object_mut().unwrap().remove("liveCaptions");
+
+        let parsed: AppSettings = serde_json::from_value(value).expect("deserialize old settings");
+        assert!(parsed.live_captions);
     }
 }
