@@ -1,5 +1,8 @@
 import type { AppSettings, LlmProviderId, WhisperModelSpec } from './types';
 
+/** The default Custom route URL (`CUSTOM_PLACEHOLDER_BASE_URL` in providers.rs): not a real endpoint. */
+export const CUSTOM_PLACEHOLDER_BASE_URL = 'https://api.example.com/v1';
+
 export interface FeatureReadiness {
   ready: boolean;
   shortReason: string;
@@ -118,7 +121,7 @@ export function checkAiReadiness(
     if (route.provider === 'ollama') return true;
     if (route.provider === 'custom') {
       const base = route.baseUrl?.trim() ?? '';
-      return base.length > 0 && base !== 'https://api.example.com/v1';
+      return base.length > 0 && base !== CUSTOM_PLACEHOLDER_BASE_URL;
     }
     return false;
   });

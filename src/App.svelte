@@ -730,7 +730,7 @@
     resetTick={onboardingResetTick}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
-    onVerifyKey={(provider, key) => hud.verifyProviderKey(provider, key)}
+    onVerifyKey={(provider, key, baseUrl) => hud.verifyProviderKey(provider, key, baseUrl)}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}
     onFinish={(next) => void hud.completeOnboarding(next)}
   />

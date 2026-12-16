@@ -19,6 +19,7 @@
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { clonePlain } from '../lib/clone';
+  import { CUSTOM_PLACEHOLDER_BASE_URL } from '../lib/readiness';
   import type { AppSettings, GitHubRepoStats, LlmProviderId, StealthStatus } from '../lib/types';
 
   interface Props {
@@ -29,7 +30,7 @@
     resetTick?: number;
     skipLoader?: boolean;
     onSaveKey?: (provider: string, key: string) => void;
-    onVerifyKey?: (provider: LlmProviderId, key?: string) => Promise<string>;
+    onVerifyKey?: (provider: LlmProviderId, key?: string, baseUrl?: string) => Promise<string>;
     onOpenUrl?: (url: string) => void;
     onFinish: (next: AppSettings) => void;
   }
@@ -65,6 +66,25 @@
   const activeProvider = $derived(
     (draft.routes.find((r) => r.enabled)?.provider ?? 'gemini') as LlmProviderId
   );
+  const customRoute = $derived(draft.routes.find((r) => r.provider === 'custom'));
+  // The default Base URL is a placeholder: show the field empty, so its hint shows instead.
+  const customBaseUrl = $derived(
+    customRoute?.baseUrl === CUSTOM_PLACEHOLDER_BASE_URL ? '' : (customRoute?.baseUrl ?? '')
+  );
+
+  // Runs on change (blur or Enter), so typing is never trimmed under the cursor.
+  function setCustomRoute(field: 'baseUrl' | 'model', input: HTMLInputElement) {
+    const value = input.value.trim();
+    // An empty model would break every request: keep the one already set.
+    if (field === 'model' && !value) {
+      input.value = customRoute?.model ?? '';
+      return;
+    }
+    input.value = value;
+    draftEdited = true;
+    draft.routes = draft.routes.map((r) => (r.provider === 'custom' ? { ...r, [field]: value } : r));
+    verifyState = null;
+  }
 
   const stepsMeta = [
     { id: 1, label: 'Privacy' },
@@ -153,7 +173,8 @@
     verifying = true;
     verifyState = null;
     try {
-      const msg = await onVerifyKey(targetProvider, typed);
+      const baseUrl = targetProvider === 'custom' ? customRoute?.baseUrl : undefined;
+      const msg = await onVerifyKey(targetProvider, typed, baseUrl);
       if (typed && onSaveKey) {
         onSaveKey(targetProvider, typed);
         if (activeProvider === targetProvider) {
@@ -412,6 +433,7 @@
                   { id: 'groq', title: 'Groq', sub: 'Ultra-low latency Llama / Whisper' },
                   { id: 'openrouter', title: 'OpenRouter', sub: 'All models via single key' },
                   { id: 'ollama', title: 'Local Ollama', sub: '100% offline · No API key' },
+                  { id: 'custom', title: 'OpenAI-compatible', sub: 'Any /v1 endpoint · Local proxy, LM Studio, vLLM' },
                 ] as item (item.id)}
                   <button
                     type="button"
@@ -425,7 +447,7 @@
                       keySavedNotice = null;
                       verifyState = null;
                     }}
-                    class="rounded-xl border p-3 text-left text-xs transition-all cursor-pointer {draft.routes.find((r) => r.provider === item.id)?.enabled
+                    class="rounded-xl border p-3 text-left text-xs transition-all cursor-pointer {item.id === 'custom' ? 'col-span-2' : ''} {draft.routes.find((r) => r.provider === item.id)?.enabled
                       ? 'border-emerald-400/55 bg-emerald-500/15 text-emerald-100 shadow-sm shadow-emerald-950/40'
                       : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'}"
                   >
@@ -448,10 +470,30 @@
                 </div>
               {:else}
                 <div class="rounded-xl border border-white/10 bg-black/30 p-3.5 space-y-2">
+                  {#if activeProvider === 'custom'}
+                    <div class="grid grid-cols-5 gap-1.5">
+                      <input
+                        type="text"
+                        aria-label="Base URL"
+                        value={customBaseUrl}
+                        onchange={(e) => setCustomRoute('baseUrl', e.currentTarget)}
+                        placeholder="Base URL, e.g. http://127.0.0.1:8080/v1"
+                        class="col-span-3 rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50 select-text"
+                      />
+                      <input
+                        type="text"
+                        aria-label="Model"
+                        value={customRoute?.model ?? ''}
+                        onchange={(e) => setCustomRoute('model', e.currentTarget)}
+                        placeholder="Model"
+                        class="col-span-2 rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50 select-text"
+                      />
+                    </div>
+                  {/if}
                   <div class="flex items-center justify-between text-[11px]">
                     <span class="inline-flex items-center gap-1.5 font-medium text-slate-200 capitalize">
                       <KeyRound class="w-3.5 h-3.5 text-emerald-300" />
-                      {activeProvider} API Key
+                      {activeProvider} API Key{activeProvider === 'custom' ? ' (optional)' : ''}
                     </span>
                     {#if apiKeysConfigured[activeProvider]}
                       <span class="text-[10px] font-mono text-emerald-300">Key Stored Securely</span>
@@ -478,7 +520,8 @@
                     {#if onVerifyKey}
                       <button
                         type="button"
-                        disabled={verifying || (!apiKeyDraft.trim() && !apiKeysConfigured[activeProvider])}
+                        disabled={verifying ||
+                          (!apiKeyDraft.trim() && !apiKeysConfigured[activeProvider] && activeProvider !== 'custom')}
                         onclick={() => void testInlineKey()}
                         class="rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer"
                       >
@@ -486,17 +529,19 @@
                       </button>
                     {/if}
                   </div>
-                  <p class="text-[10px] text-slate-400">
-                    {#if activeProvider === 'gemini'}
-                      Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">AIza...</span>
-                    {:else if activeProvider === 'groq'}
-                      Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">gsk_...</span>
-                    {:else if activeProvider === 'openrouter'}
-                      Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">sk-or-...</span>
-                    {:else}
-                      Stored locally in Windows Credential Manager · Optional URL & extra options in Settings
-                    {/if}
-                  </p>
+                  {#if activeProvider !== 'custom'}
+                    <p class="text-[10px] text-slate-400">
+                      {#if activeProvider === 'gemini'}
+                        Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">AIza...</span>
+                      {:else if activeProvider === 'groq'}
+                        Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">gsk_...</span>
+                      {:else if activeProvider === 'openrouter'}
+                        Stored locally in Windows Credential Manager · Starts with <span class="font-mono text-slate-300">sk-or-...</span>
+                      {:else}
+                        Stored locally in Windows Credential Manager · Optional URL & extra options in Settings
+                      {/if}
+                    </p>
+                  {/if}
                   {#if keySavedNotice}
                     <div class="text-[10px] text-emerald-300">{keySavedNotice}</div>
                   {/if}
