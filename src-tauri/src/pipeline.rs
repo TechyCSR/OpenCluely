@@ -274,6 +274,10 @@ impl PipelineRuntime {
                 // Keep independent VAD and TurnDetector state per channel so Dual mode never mixes sources.
                 let mut mic = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
                 let mut loopback = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
+                if settings.send_on_stop {
+                    mic.detector.hold_until_stop();
+                    loopback.detector.hold_until_stop();
+                }
                 let mut last_err_emit = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(10))
                     .unwrap_or_else(std::time::Instant::now);

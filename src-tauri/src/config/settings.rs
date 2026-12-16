@@ -79,6 +79,9 @@ pub struct AppSettings {
     pub typer_delay_secs: u8,
     #[serde(default)]
     pub typer_tap_enabled: bool,
+    /// Pauses never end a question: what is said until the user stops listening is one turn.
+    #[serde(default)]
+    pub send_on_stop: bool,
     pub onboarding_completed: bool,
 }
 
@@ -145,6 +148,7 @@ impl Default for AppSettings {
             typer_trim_indent: true,
             typer_delay_secs: default_typer_delay_secs(),
             typer_tap_enabled: false,
+            send_on_stop: false,
             onboarding_completed: false,
         }
     }
@@ -221,6 +225,15 @@ mod tests {
         assert_eq!(parsed.coding_language, "rust");
         assert!(parsed.stealth.opaque_mode);
         assert!((parsed.stealth.opacity - 0.85).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn settings_saved_before_send_on_stop_still_load() {
+        let mut value = serde_json::to_value(AppSettings::default()).expect("serialize settings");
+        value.as_object_mut().unwrap().remove("sendOnStop");
+
+        let parsed: AppSettings = serde_json::from_value(value).expect("deserialize old settings");
+        assert!(!parsed.send_on_stop);
     }
 
     #[test]

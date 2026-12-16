@@ -180,6 +180,13 @@ impl TurnDetector {
         self.silence_hangover_ms = hangover_ms.clamp(400, 5000);
     }
 
+    /// Pauses no longer end a turn: it stays open until `drain` (the user stops listening).
+    // shortcut: a 10-minute cap still ends a turn, so a forgotten mic cannot grow memory without limit.
+    pub fn hold_until_stop(&mut self) {
+        self.silence_hangover_ms = u32::MAX;
+        self.max_segment_ms = 600_000;
+    }
+
     /// Feeds one PCM frame (`~32ms` recommended) and returns a live partial or finalized turn.
     pub fn push_frame(
         &mut self,
@@ -318,6 +325,25 @@ mod tests {
         let (src, len) = finalized.expect("expected finalized turn after silence hangover");
         assert_eq!(src, AudioSourceKind::Loopback);
         assert!(len >= 16_000);
+    }
+
+    #[test]
+    fn turn_detector_hold_until_stop_ignores_pauses() {
+        let mut detector = TurnDetector::new(16_000, 800);
+        detector.hold_until_stop();
+        let speech = vec![0.3f32; 1600];
+        let silence = vec![0.0f32; 1600];
+        for _ in 0..10 {
+            let _ = detector.push_frame(AudioSourceKind::Loopback, &speech, 0.9);
+        }
+        for _ in 0..100 {
+            let act = detector.push_frame(AudioSourceKind::Loopback, &silence, 0.05);
+            assert!(
+                !matches!(act, TurnAction::FinalizeTurn { .. }),
+                "a pause ended the turn"
+            );
+        }
+        assert!(matches!(detector.drain(), TurnAction::FinalizeTurn { .. }));
     }
 
     #[test]

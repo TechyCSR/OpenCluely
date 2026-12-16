@@ -222,5 +222,6 @@ export interface AppSettings {
   typerTrimIndent: boolean;
   typerDelaySecs: number;
   typerTapEnabled: boolean;
+  sendOnStop: boolean;
   onboardingCompleted: boolean;
 }
