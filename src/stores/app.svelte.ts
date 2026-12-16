@@ -6,6 +6,7 @@ import type {
   AppSettings,
   AppUpdateState,
   CandidateProfile,
+  SkillFile,
   CaptureRect,
   ChatSession,
   ChatStorePayload,
@@ -250,6 +251,9 @@ export function createHudClient() {
         apiKey: apiKey ?? null,
         baseUrl: baseUrl ?? null,
       });
+    },
+    async listSkillFiles(): Promise<SkillFile[]> {
+      return invoke<SkillFile[]>('list_skill_files');
     },
     async getCandidateProfile(): Promise<CandidateProfile> {
       return invoke<CandidateProfile>('get_candidate_profile');

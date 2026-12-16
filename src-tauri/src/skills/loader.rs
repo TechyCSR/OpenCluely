@@ -1,5 +1,6 @@
+use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 fn is_pseudocode_lang(lang: &str) -> bool {
@@ -94,6 +95,55 @@ pub fn resolve_system_prompt(
     prompt
 }
 
+/// A prompt file in the skills folder, offered as a mode in the skill menu.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SkillFile {
+    pub id: String,
+    pub name: String,
+}
+
+/// Every `<id>.md` in `dir` (any case of `.md`), named by its first line when that is a `# Title`
+/// heading, else by its id. Lets users add a mode by dropping a Markdown file, without a rebuild.
+/// Empty files are left out, as `resolve_system_prompt` ignores them.
+pub fn list_skill_files(dir: &Path) -> Vec<SkillFile> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<SkillFile> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.extension()?.to_str()?.eq_ignore_ascii_case("md") {
+                return None;
+            }
+            let id = path.file_stem()?.to_str()?.to_string();
+            if !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                return None;
+            }
+            let text = fs::read_to_string(&path).ok()?;
+            // Notepad saves UTF-8 with a BOM, which would hide the `# ` of the title.
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            if text.trim().is_empty() {
+                return None;
+            }
+            let name = text
+                .lines()
+                .next()
+                .and_then(|line| line.strip_prefix("# "))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&id)
+                .to_string();
+            Some(SkillFile { id, name })
+        })
+        .collect();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    files
+}
+
 pub fn save_custom_skill(
     app: &AppHandle,
     skill_id: &str,
@@ -134,6 +184,42 @@ mod tests {
         let webdev = builtin_skill_prompt("webdev", "pseudocode");
         assert!(webdev.contains("Pseudo Code"));
         assert!(webdev.contains("```pseudocode"));
+    }
+
+    #[test]
+    fn list_skill_files_names_modes_by_heading_or_id() {
+        let dir = std::env::temp_dir().join(format!("opencluely_skills_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("job_search.md"),
+            "# Job interview\n\nAnswer as me.",
+        )
+        .unwrap();
+        fs::write(dir.join("plain.md"), "No heading here.").unwrap();
+        fs::write(dir.join("Notepad.MD"), "\u{feff}# Saved by Notepad\n\nHi.").unwrap();
+        fs::write(dir.join("empty.md"), " \r\n\t\n").unwrap();
+        fs::write(dir.join("notes.txt"), "# Not a mode").unwrap();
+        fs::write(dir.join("bad name.md"), "# Unsafe id").unwrap();
+        let files = list_skill_files(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            files,
+            vec![
+                SkillFile {
+                    id: "job_search".into(),
+                    name: "Job interview".into()
+                },
+                SkillFile {
+                    id: "Notepad".into(),
+                    name: "Saved by Notepad".into()
+                },
+                SkillFile {
+                    id: "plain".into(),
+                    name: "plain".into()
+                },
+            ]
+        );
+        assert!(list_skill_files(&dir).is_empty());
     }
 
     #[test]

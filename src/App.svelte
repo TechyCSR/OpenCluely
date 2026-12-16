@@ -3,6 +3,8 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { writeText } from '@tauri-apps/plugin-clipboard-manager';
   import { createHudClient, defaultSettings } from './stores/app.svelte';
+  import { withSkillFiles } from './lib/catalog';
+  import type { SkillFile } from './lib/types';
   import { clonePlain } from './lib/clone';
   import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
@@ -58,6 +60,8 @@
   });
   let apiKeysConfigured = $state<Record<string, boolean>>({});
   let whisperModels = $state<WhisperModelSpec[]>([]);
+  let skillFiles = $state<SkillFile[]>([]);
+  const skills = $derived(withSkillFiles(skillFiles));
   let downloadProgress = $state<ModelDownloadProgress | null>(null);
   let appLogs = $state<LogEntry[]>([]);
   let profile = $state<CandidateProfile>({ resumeSummary: '', targetRole: '', jobDescription: '' });
@@ -302,6 +306,18 @@
     return () => clearInterval(id);
   });
 
+  // Read at boot and on every readiness refresh (focus, settings saved), so a new
+  // skills/<id>.md shows up as a mode without restarting the app.
+  function refreshSkillFiles() {
+    if (surface !== 'pill' && surface !== 'settings') return;
+    void hud
+      .listSkillFiles()
+      .then((files) => {
+        skillFiles = files ?? [];
+      })
+      .catch(() => {});
+  }
+
   async function refreshLiveReadiness() {
     try {
       const boot = await hud.bootstrap();
@@ -311,6 +327,7 @@
       apiKeysConfigured = boot.apiKeysConfigured;
       syncChatsFromBackend(boot.chats, boot.activeChatId);
       bootLoaded = true;
+      refreshSkillFiles();
       if (surface === 'pill' || surface === 'answer' || surface === 'settings') {
         whisperModels = await hud.listWhisperModels();
       }
@@ -488,6 +505,7 @@
         if (surface === 'pill' || surface === 'answer' || surface === 'settings') {
           whisperModels = await hud.listWhisperModels();
         }
+        refreshSkillFiles();
         if (surface === 'settings') {
           profile = await hud.getCandidateProfile();
           appLogs = await hud.getAppLogs();
@@ -586,6 +604,7 @@
 {#if surface === 'pill'}
   <CommandPill
     {settings}
+    {skills}
     {stealth}
     {listening}
     {answerOpen}
@@ -668,6 +687,7 @@
 {:else if surface === 'settings'}
   <SettingsDrawer
     {settings}
+    {skills}
     {stealth}
     {apiKeysConfigured}
     {whisperModels}
