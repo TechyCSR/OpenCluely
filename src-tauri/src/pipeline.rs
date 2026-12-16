@@ -272,8 +272,9 @@ impl PipelineRuntime {
                     }
                 };
                 // Keep independent VAD and TurnDetector state per channel so Dual mode never mixes sources.
-                let mut mic = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
-                let mut loopback = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
+                let hold = settings.end_question_on_stop;
+                let mut mic = VoiceChannel::new(load_scorer(), settings.vad_silence_ms, hold);
+                let mut loopback = VoiceChannel::new(load_scorer(), settings.vad_silence_ms, hold);
                 let mut last_err_emit = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(10))
                     .unwrap_or_else(std::time::Instant::now);
@@ -308,7 +309,7 @@ impl PipelineRuntime {
                                                     TranscriptEventPayload {
                                                         id: format!("live-{turn_seq}"),
                                                         speaker: speaker_label(source),
-                                                        text,
+                                                        text: channel.held_with(&text),
                                                         is_final: false,
                                                         timestamp: now_ms(),
                                                     },
@@ -324,6 +325,14 @@ impl PipelineRuntime {
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
                                         match transcribe_turn(&whisper, &http, &settings, samples).await {
                                             Ok(text) if !text.is_empty() => {
+                                                // End Question on Stop: a pause ends a turn, not the
+                                                // question; show the question so far as a caption.
+                                                if let Some(question) = channel.hold(&text) {
+                                                    if settings.live_captions {
+                                                        emit_transcript(&app, format!("live-{turn_seq}"), source, question, false);
+                                                    }
+                                                    continue;
+                                                }
                                                 let _ = app.emit(
                                                     "hud:transcript-line",
                                                     TranscriptEventPayload {
@@ -378,6 +387,13 @@ impl PipelineRuntime {
                     let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
                     match transcribe_turn(&whisper, &http, &settings, samples).await {
                         Ok(text) if !text.is_empty() => {
+                            let channel = match source {
+                                AudioSourceKind::Microphone => &mut mic,
+                                AudioSourceKind::Loopback => &mut loopback,
+                            };
+                            if channel.hold(&text).is_some() {
+                                continue;
+                            }
                             let _ = app.emit(
                                 "hud:transcript-line",
                                 TranscriptEventPayload {
@@ -392,6 +408,11 @@ impl PipelineRuntime {
                         Err(err) => warn!(error = %err, "drain transcription warning"),
                         _ => {}
                     }
+                }
+                // End Question on Stop: each source's question ends now, as one final line.
+                for (source, question) in take_questions(&mut mic, &mut loopback) {
+                    let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
+                    emit_transcript(&app, format!("turn-{turn_seq}"), source, question, true);
                 }
             });
 
@@ -768,15 +789,36 @@ struct VoiceChannel {
     buf: Vec<f32>,
     scorer: Box<dyn VadScorer>,
     detector: TurnDetector,
+    /// End Question on Stop: the text of the turns ended since listening started, which make
+    /// one question. Only text is kept; each turn's audio is freed once it is transcribed.
+    /// `None` when every turn is a question of its own.
+    question: Option<Vec<String>>,
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 impl VoiceChannel {
-    fn new(scorer: Box<dyn VadScorer>, vad_silence_ms: u32) -> Self {
+    fn new(scorer: Box<dyn VadScorer>, vad_silence_ms: u32, end_question_on_stop: bool) -> Self {
         Self {
             buf: Vec::with_capacity(1024),
             scorer,
             detector: TurnDetector::new(16_000, vad_silence_ms),
+            question: end_question_on_stop.then(Vec::new),
+        }
+    }
+
+    /// With End Question on Stop, keeps the text of a turn that ended and returns the question
+    /// so far. Otherwise returns `None`: the turn is a question of its own.
+    fn hold(&mut self, text: &str) -> Option<String> {
+        let parts = self.question.as_mut()?;
+        parts.push(text.to_string());
+        Some(parts.join(" "))
+    }
+
+    /// A live caption: the question held so far, then the turn being spoken.
+    fn held_with(&self, partial: &str) -> String {
+        match &self.question {
+            Some(parts) if !parts.is_empty() => format!("{} {partial}", parts.join(" ")),
+            _ => partial.to_string(),
         }
     }
 
@@ -834,6 +876,45 @@ fn flush_open_turns(
         .collect()
 }
 
+/// Ends the questions held with End Question on Stop. The interviewer's comes last, so it is
+/// the transcript line the Answer button sends.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn take_questions(
+    mic: &mut VoiceChannel,
+    loopback: &mut VoiceChannel,
+) -> Vec<(AudioSourceKind, String)> {
+    [
+        (AudioSourceKind::Microphone, mic),
+        (AudioSourceKind::Loopback, loopback),
+    ]
+    .into_iter()
+    .filter_map(|(source, channel)| {
+        let question = std::mem::take(channel.question.as_mut()?).join(" ");
+        (!question.is_empty()).then_some((source, question))
+    })
+    .collect()
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn emit_transcript(
+    app: &AppHandle,
+    id: String,
+    source: AudioSourceKind,
+    text: String,
+    is_final: bool,
+) {
+    let _ = app.emit(
+        "hud:transcript-line",
+        TranscriptEventPayload {
+            id,
+            speaker: speaker_label(source),
+            text,
+            is_final,
+            timestamp: now_ms(),
+        },
+    );
+}
+
 fn speaker_label(source: AudioSourceKind) -> &'static str {
     match source {
         AudioSourceKind::Microphone => "you",
@@ -864,7 +945,11 @@ mod tests {
     }
 
     fn channel() -> VoiceChannel {
-        VoiceChannel::new(Box::new(LoudIsSpeech), 1800)
+        VoiceChannel::new(Box::new(LoudIsSpeech), 1800, false)
+    }
+
+    fn holding_channel() -> VoiceChannel {
+        VoiceChannel::new(Box::new(LoudIsSpeech), 1800, true)
     }
 
     fn chunk(source: AudioSourceKind, ms: usize, amplitude: f32) -> AudioChunk {
@@ -905,6 +990,67 @@ mod tests {
             sources,
             [AudioSourceKind::Microphone, AudioSourceKind::Loopback]
         );
+    }
+
+    #[test]
+    fn end_question_on_stop_still_ends_turns_at_pauses_and_the_segment_cap() {
+        let mut mic = holding_channel();
+        let speech_pause_speech = [(1000, 0.3), (2000, 0.0), (1000, 0.3), (2000, 0.0)];
+        let mut turns = 0;
+        for (ms, amplitude) in speech_pause_speech {
+            let chunk = chunk(AudioSourceKind::Microphone, ms, amplitude);
+            turns += mic
+                .push(chunk.source, &chunk.samples)
+                .iter()
+                .filter(|a| matches!(a, TurnAction::FinalizeTurn { .. }))
+                .count();
+        }
+        // Each turn is transcribed and its audio freed: only the text waits for the stop.
+        assert_eq!(turns, 2);
+
+        let long_speech = chunk(AudioSourceKind::Microphone, 25_000, 0.3);
+        let capped = mic.push(long_speech.source, &long_speech.samples);
+        let Some(TurnAction::FinalizeTurn { samples, .. }) = capped
+            .into_iter()
+            .find(|a| matches!(a, TurnAction::FinalizeTurn { .. }))
+        else {
+            panic!("a 25 s turn must be cut at the segment cap");
+        };
+        assert!(samples.len() <= 16 * 20_000 + VAD_FRAME_SAMPLES);
+    }
+
+    #[test]
+    fn end_question_on_stop_joins_turns_into_one_question_per_source() {
+        let (mut mic, mut loopback) = (holding_channel(), holding_channel());
+        assert_eq!(
+            loopback.hold("Tell me about").as_deref(),
+            Some("Tell me about")
+        );
+        assert_eq!(loopback.held_with("a hard"), "Tell me about a hard");
+        assert_eq!(
+            loopback.hold("a hard bug.").as_deref(),
+            Some("Tell me about a hard bug.")
+        );
+        mic.hold("Sure.");
+
+        let questions = take_questions(&mut mic, &mut loopback);
+        assert_eq!(
+            questions,
+            [
+                (AudioSourceKind::Microphone, "Sure.".to_string()),
+                (
+                    AudioSourceKind::Loopback,
+                    "Tell me about a hard bug.".to_string()
+                ),
+            ]
+        );
+        assert!(take_questions(&mut mic, &mut loopback).is_empty());
+
+        // Without the setting every turn is a question of its own.
+        let mut plain = channel();
+        assert_eq!(plain.hold("Tell me about"), None);
+        assert_eq!(plain.held_with("a hard"), "a hard");
+        assert!(take_questions(&mut plain, &mut channel()).is_empty());
     }
 
     #[test]

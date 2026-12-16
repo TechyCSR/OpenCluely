@@ -78,6 +78,7 @@ export const defaultSettings: AppSettings = {
   typerTrimIndent: true,
   typerDelaySecs: 5,
   typerTapEnabled: false,
+  endQuestionOnStop: false,
   onboardingCompleted: false,
 };
 
