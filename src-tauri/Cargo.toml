@@ -11,6 +11,13 @@ rust-version = "1.92"
 name = "opencluely_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Optional GPU backends for local Whisper. The default build stays CPU-only, so the
+# installer needs no GPU runtime. Build with e.g. `npx tauri build --features gpu-cuda`.
+# With a GPU feature on, whisper-rs turns `use_gpu` on by default.
+[features]
+gpu-cuda = ["whisper-rs/cuda"]
+gpu-vulkan = ["whisper-rs/vulkan"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
