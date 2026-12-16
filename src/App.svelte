@@ -7,6 +7,7 @@
   import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
   import { createSingleFlight } from './lib/singleFlight';
+  import { createInterviewerQuestion } from './lib/interviewer-question';
   import type {
     AppSettings,
     AppUpdateState,
@@ -84,6 +85,8 @@
   let panicWipeTick = $state(0);
   let githubStats = $state<GitHubRepoStats | null>(null);
   let liveTranscript = $state<TranscriptLine | null>(null);
+  // What the interviewer said since the last answer; only the answer window sends it.
+  const interviewerQuestion = createInterviewerQuestion();
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
   let collapsePopoversTick = $state(0);
@@ -411,6 +414,9 @@
       }),
       hud.onTranscriptLine((line) => {
         liveTranscript = line;
+        if (surface === 'answer' && interviewerQuestion.add(line) && settings.autoAnswer) {
+          void handleAskAiPrompt(interviewerQuestion.take(), 'voice');
+        }
       }),
       hud.onShortcutSnap(() => {
         if (surface === 'pill') {
@@ -424,6 +430,7 @@
       }),
       hud.onPanicWipe(() => {
         liveTranscript = null;
+        interviewerQuestion.take();
         listening = false;
         answerOpen = false;
         activeIndex = 0;
@@ -637,7 +644,11 @@
     onDeleteSession={(sessionId) => void hud.deleteChatSession(sessionId)}
     onChangeIndex={(idx) => (activeIndex = idx)}
     onSubmitFollowUp={(prompt) => void handleAskAiPrompt(prompt, 'chat')}
-    onSolveTranscript={(text) => void handleAskAiPrompt(text, 'voice')}
+    onSolveTranscript={(text) =>
+      void handleAskAiPrompt(
+        (liveTranscript?.speaker === 'interviewer' && interviewerQuestion.take()) || text,
+        'voice'
+      )}
     onToggleMic={() => void toggleMicListening()}
     onOpenSettings={() => void hud.toggleSettings(true)}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}

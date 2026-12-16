@@ -713,6 +713,35 @@
             {/if}
           </div>
 
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Auto-Answer Interviewer</span>
+                  <button type="button" onclick={() => toggleInfo('autoAnswer')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Send each question to the AI when the interviewer stops talking</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.autoAnswer}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.autoAnswer = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'autoAnswer'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Uses the computer audio (the interviewer). A question ends after the Pause Wait Time above. When off, the Answer button sends everything the interviewer said since the last answer.
+              </p>
+            {/if}
+          </div>
+
           {#if draft.sttEngine === 'deepgram' || draft.sttEngine === 'azure_rest'}
             <div class="pt-2 border-t border-white/10 space-y-2">
               <div class="flex items-center justify-between text-[11px]">
