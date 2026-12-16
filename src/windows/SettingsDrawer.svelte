@@ -40,6 +40,7 @@
     ModelDownloadProgress,
     ProviderRoute,
     RouteTestReport,
+    SkillMeta,
     StealthStatus,
     WhisperModelId,
     WhisperModelSpec,
@@ -47,6 +48,7 @@
 
   interface Props {
     settings: AppSettings;
+    skills?: readonly SkillMeta[];
     stealth: StealthStatus;
     apiKeysConfigured: Record<string, boolean>;
     whisperModels: WhisperModelSpec[];
@@ -85,6 +87,7 @@
 
   let {
     settings,
+    skills = BUILTIN_SKILLS,
     stealth,
     apiKeysConfigured,
     whisperModels,
@@ -912,7 +915,7 @@
               compact={false}
               align="right"
               value={draft.activeSkill}
-              options={BUILTIN_SKILLS.map((s) => ({ id: s.id, label: s.name }))}
+              options={skills.map((s) => ({ id: s.id, label: s.name }))}
               onSelect={(id) => {
                 const next = clonePlain(draft);
                 next.activeSkill = id;
@@ -922,7 +925,7 @@
           </div>
           {#if openInfoKey === 'defaultSkill'}
             <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-              Sets the default answering style (Coding, System Design, Behavioral, Quiz, etc.). General questions always still work.
+              Sets the default answering style (Coding, System Design, Behavioral, Quiz, etc.). General questions always still work. To add a style of your own, put a Markdown file in the skills folder next to OpenCluely's settings, with its name on the first line (# My style), and restart the app.
             </p>
           {/if}
 

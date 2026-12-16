@@ -1,4 +1,4 @@
-import type { CodingLanguageMeta, LlmProviderId, SkillMeta } from './types';
+import type { CodingLanguageMeta, LlmProviderId, SkillFile, SkillMeta } from './types';
 
 export const CODING_LANGUAGES: readonly CodingLanguageMeta[] = [
   { id: 'cpp', label: 'C++', shortLabel: 'C++', shikiLang: 'cpp' },
@@ -72,6 +72,20 @@ export const BUILTIN_SKILLS: readonly SkillMeta[] = [
     description: 'User-authored system instruction profile.',
   },
 ];
+
+/** Built-in modes, then one per skills/<id>.md file that is not a built-in override: new modes need no rebuild. */
+export function withSkillFiles(files: readonly SkillFile[]): SkillMeta[] {
+  const extra = files
+    .filter((f) => !BUILTIN_SKILLS.some((s) => s.id === f.id))
+    .map((f) => ({
+      id: f.id,
+      name: f.name,
+      shortLabel: f.name,
+      description: `Your prompt in skills/${f.id}.md`,
+      requiresCodeLanguage: false,
+    }));
+  return [...BUILTIN_SKILLS, ...extra];
+}
 
 export interface ProviderPresetMeta {
   id: LlmProviderId;
@@ -153,8 +167,8 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutMeta[] = [
   { keys: 'Esc', action: 'Stop auto-typing or cancel snip' },
 ];
 
-export function findSkill(skillId: string): SkillMeta {
-  return BUILTIN_SKILLS.find((s) => s.id === skillId) ?? BUILTIN_SKILLS[0];
+export function findSkill(skillId: string, skills: readonly SkillMeta[] = BUILTIN_SKILLS): SkillMeta {
+  return skills.find((s) => s.id === skillId) ?? BUILTIN_SKILLS[0];
 }
 
 export function findLanguage(languageId: string): CodingLanguageMeta {
