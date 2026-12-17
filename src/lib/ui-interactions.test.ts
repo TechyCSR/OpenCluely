@@ -188,6 +188,51 @@ describe('SettingsDrawer tabs & API key UI', () => {
     unmount(instance);
     target.remove();
   });
+
+  it('turns Pause Wait Time off, visibly, while End Question on Stop is on', () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onSave = vi.fn();
+    const instance = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: { captureExcluded: true, nonActivating: true, layeredStripped: true, summary: 'ok' },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { resumeSummary: '', targetRole: '', jobDescription: '' },
+        onSave,
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile: vi.fn(),
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+    (
+      Array.from(target.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Audio & Whisper')
+      ) as HTMLButtonElement
+    ).click();
+    flushSync();
+
+    const slider = target.querySelector('input[aria-label="Pause Wait Time"]') as HTMLInputElement;
+    expect(slider.disabled).toBe(false);
+    expect(target.textContent).not.toContain('Not used while End Question on Stop is on');
+
+    (target.querySelector('input[aria-label="End Question on Stop"]') as HTMLInputElement).click();
+    flushSync();
+
+    expect(onSave.mock.calls.at(-1)?.[0].endQuestionOnStop).toBe(true);
+    expect(slider.disabled).toBe(true);
+    expect(target.textContent).toContain('Not used while End Question on Stop is on');
+
+    unmount(instance);
+    target.remove();
+  });
 });
 
 describe('Onboarding Step 2 API key setup', () => {
