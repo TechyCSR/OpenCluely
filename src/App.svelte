@@ -112,8 +112,10 @@
     const sig = [
       settings.sttEngine,
       settings.whisperModel,
+      settings.geminiLiveModel,
       settings.audioSourceMode,
       installed,
+      Boolean(apiKeysConfigured.gemini),
       Boolean(apiKeysConfigured.groq),
       Boolean(apiKeysConfigured.deepgram),
       Boolean(apiKeysConfigured.azure_speech),

@@ -635,6 +635,7 @@
                   { id: 'groq_whisper', label: 'Groq Cloud Voice' },
                   { id: 'deepgram', label: 'Deepgram Nova-3' },
                   { id: 'azure_rest', label: 'Azure Speech' },
+                  { id: 'gemini_live', label: 'Gemini Live (Real-Time)' },
                 ]}
                 onSelect={(id) => {
                   const next = clonePlain(draft);
@@ -645,7 +646,7 @@
             </div>
             {#if openInfoKey === 'sttEngine'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Choose Offline Voice to convert speech to text privately on your PC with zero API cost, or pick a cloud service if you already have a key.
+                Choose Offline Voice to convert speech to text privately on your PC with zero API cost, or pick a cloud service if you already have a key. Gemini Live streams your audio to Google while you listen, so captions appear as people speak. It uses the Gemini key from the AI Models tab.
               </p>
             {/if}
           </div>
@@ -708,7 +709,7 @@
             </div>
             {#if openInfoKey === 'liveCaptions'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                On: the speech engine re-reads the sentence about every second to show live text. Off: each sentence is transcribed once, when it ends, so a local Whisper model does several times less work. Applies the next time you start listening.
+                On: the speech engine re-reads the sentence about every second to show live text. Off: each sentence is transcribed once, when it ends, so a local Whisper model does several times less work. Gemini Live streams all audio either way; Off only hides its live words. Applies the next time you start listening.
               </p>
             {/if}
           </div>
@@ -740,7 +741,7 @@
             </div>
             {#if openInfoKey === 'vadSilence'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts.
+                Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts. Gemini Live also uses it to join short spoken pieces into one question.
               </p>
             {/if}
           </div>
@@ -818,6 +819,32 @@
                   </div>
                 </div>
               {/if}
+            </div>
+          {/if}
+
+          {#if draft.sttEngine === 'gemini_live'}
+            <div class="pt-2 border-t border-white/10 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-medium">Gemini Live Model</span>
+                <span class="text-[10px] font-mono {apiKeysConfigured.gemini ? 'text-emerald-300' : 'text-amber-300'}">
+                  {apiKeysConfigured.gemini ? 'Gemini Key Stored' : 'Gemini Key Needed (AI Models tab)'}
+                </span>
+              </div>
+              <input
+                type="text"
+                aria-label="Gemini Live Model"
+                value={draft.geminiLiveModel}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.geminiLiveModel = e.currentTarget.value.trim();
+                  commit(next);
+                }}
+                placeholder="gemini-3.5-transcribe-live"
+                class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+              />
+              <p class="text-[10px] text-slate-400">
+                Your mic and the speaker audio each get their own live session, so captions keep the right speaker. Sessions renew by themselves before Google's 10-minute limit.
+              </p>
             </div>
           {/if}
 
