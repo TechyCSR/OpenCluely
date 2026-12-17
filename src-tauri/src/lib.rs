@@ -1324,6 +1324,14 @@ async fn list_provider_models(
 }
 
 #[tauri::command]
+fn list_skill_files(app: AppHandle) -> Vec<skills::loader::SkillFile> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| skills::loader::list_skill_files(&dir.join("skills")))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
 fn get_candidate_profile(state: State<AppState>) -> CandidateProfile {
     state.profile.lock().map(|p| p.clone()).unwrap_or_default()
 }
@@ -1899,6 +1907,7 @@ pub fn run() {
             save_candidate_profile,
             list_provider_models,
             save_skill_prompt,
+            list_skill_files,
             auto_type_text,
             start_tap_type,
             pause_auto_type,

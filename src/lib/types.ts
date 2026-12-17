@@ -57,6 +57,11 @@ export interface CodingLanguageMeta {
   shikiLang: string;
 }
 
+export interface SkillFile {
+  id: string;
+  name: string;
+}
+
 export interface SkillMeta {
   id: string;
   name: string;
