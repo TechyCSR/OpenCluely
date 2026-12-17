@@ -42,6 +42,7 @@ export const defaultSettings: AppSettings = {
   whisperModel: 'small.q5_0',
   whisperLanguage: 'en',
   vadSilenceMs: 1800,
+  liveCaptions: true,
   ocrPreferTextFastPath: true,
   liveWatchEnabled: false,
   liveWatchIntervalMs: 2500,

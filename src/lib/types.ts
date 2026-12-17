@@ -212,6 +212,7 @@ export interface AppSettings {
   whisperModel: WhisperModelId;
   whisperLanguage: string;
   vadSilenceMs: number;
+  liveCaptions: boolean;
   ocrPreferTextFastPath: boolean;
   liveWatchEnabled: boolean;
   liveWatchIntervalMs: number;

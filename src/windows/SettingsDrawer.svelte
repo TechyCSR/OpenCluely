@@ -686,6 +686,35 @@
             <div class="flex items-center justify-between gap-4">
               <div>
                 <div class="flex items-center gap-1.5 font-medium">
+                  <span>Live Captions</span>
+                  <button type="button" onclick={() => toggleInfo('liveCaptions')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Show words while they are spoken (heavier on CPU/GPU)</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.liveCaptions}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.liveCaptions = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'liveCaptions'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                On: the speech engine re-reads the sentence about every second to show live text. Off: each sentence is transcribed once, when it ends, so a local Whisper model does several times less work. Applies the next time you start listening.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
                   <span>Pause Wait Time ({draft.vadSilenceMs} ms)</span>
                   <button type="button" onclick={() => toggleInfo('vadSilence')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
                     <Info class="w-3.5 h-3.5" />
