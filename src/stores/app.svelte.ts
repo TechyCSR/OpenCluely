@@ -40,6 +40,7 @@ export const defaultSettings: AppSettings = {
   audioSourceMode: 'dual',
   sttEngine: 'local_whisper',
   whisperModel: 'small.q5_0',
+  geminiLiveModel: 'gemini-3.5-transcribe-live',
   whisperLanguage: 'en',
   vadSilenceMs: 1800,
   liveCaptions: true,
