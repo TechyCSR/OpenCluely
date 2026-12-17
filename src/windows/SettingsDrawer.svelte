@@ -20,6 +20,7 @@
     Trash2,
     X,
   } from 'lucide-svelte';
+  import { version as packageVersion } from '../../package.json';
   import DropdownMenu from '../components/DropdownMenu.svelte';
   import ModelPicker from '../components/ModelPicker.svelte';
   import { clonePlain } from '../lib/clone';
@@ -1470,7 +1471,7 @@
                   <div class="flex items-center gap-2">
                     <h2 class="text-sm font-semibold text-white">@OpenCluely V2</h2>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
-                      v{updateState?.currentVersion ?? '2.0.3'}
+                      v{updateState?.currentVersion ?? packageVersion}
                     </span>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
                       Windows x64
@@ -1530,7 +1531,7 @@
                   {:else if updateState?.status === 'error'}
                     <span class="text-rose-300">{updateState.error}</span>
                   {:else}
-                    Installed version <span class="font-mono text-slate-200">v{updateState?.currentVersion ?? '2.0.3'}</span>.
+                    Installed version <span class="font-mono text-slate-200">v{updateState?.currentVersion ?? packageVersion}</span>.
                   {/if}
                 </div>
               </div>
