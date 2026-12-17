@@ -121,8 +121,8 @@ jobs:
         run: cargo test
 
       # ---------- Build ----------
-      # The installer hooks take sherpa-onnx-c-api.dll and onnxruntime.dll from
-      # src-tauri/sherpa-onnx; the build stops if they are missing.
+      # The installer hooks take sherpa-onnx-c-api.dll, onnxruntime.dll and their license
+      # texts from src-tauri/sherpa-onnx; the build stops if they are missing.
       - name: Fetch the sherpa-onnx runtime DLLs
         run: npm run fetch:sherpa-onnx
 

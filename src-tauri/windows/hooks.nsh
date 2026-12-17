@@ -13,6 +13,9 @@
 !if ! /FileExists "${OPENCLUELY_SHERPA_DIR}\onnxruntime.dll"
   !error "onnxruntime.dll is missing in ${OPENCLUELY_SHERPA_DIR}. Run: npm run fetch:sherpa-onnx"
 !endif
+!if ! /FileExists "${OPENCLUELY_SHERPA_DIR}\onnxruntime-ThirdPartyNotices.txt"
+  !error "The license texts are missing in ${OPENCLUELY_SHERPA_DIR}. Run: npm run fetch:sherpa-onnx"
+!endif
 
 !macro NSIS_HOOK_PREINSTALL
   ; Stop any running app instances so files can always be overwritten cleanly
@@ -44,6 +47,10 @@
   SetOutPath "$INSTDIR"
   File "${OPENCLUELY_SHERPA_DIR}\sherpa-onnx-c-api.dll"
   File "${OPENCLUELY_SHERPA_DIR}\onnxruntime.dll"
+  ; Their licenses ask for these texts in every copy.
+  File "${OPENCLUELY_SHERPA_DIR}\sherpa-onnx-LICENSE.txt"
+  File "${OPENCLUELY_SHERPA_DIR}\onnxruntime-LICENSE.txt"
+  File "${OPENCLUELY_SHERPA_DIR}\onnxruntime-ThirdPartyNotices.txt"
   ; Add them to the app size that Windows shows. The installer counted only the exe.
   ${GetSize} "$INSTDIR" "/M=sherpa-onnx-c-api.dll /S=0K /G=0" $1 $2 $3
   ${GetSize} "$INSTDIR" "/M=onnxruntime.dll /S=0K /G=0" $2 $3 $4
@@ -58,5 +65,8 @@
   ; Remove the Nemotron runtime, then the install folder if it is now empty.
   Delete "$INSTDIR\sherpa-onnx-c-api.dll"
   Delete "$INSTDIR\onnxruntime.dll"
+  Delete "$INSTDIR\sherpa-onnx-LICENSE.txt"
+  Delete "$INSTDIR\onnxruntime-LICENSE.txt"
+  Delete "$INSTDIR\onnxruntime-ThirdPartyNotices.txt"
   RMDir "$INSTDIR"
 !macroend

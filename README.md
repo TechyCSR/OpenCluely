@@ -142,7 +142,7 @@ npm run tauri dev
 
 ### Build Local Windows NSIS Setup `.exe`
 
-Because release artifacts enable updater signing (`createUpdaterArtifacts: true`), pass an inline config override when building unsigned installers locally without `TAURI_SIGNING_PRIVATE_KEY`. The installer also ships the sherpa-onnx runtime DLLs of the Nemotron voice model, so fetch them first:
+Because release artifacts enable updater signing (`createUpdaterArtifacts: true`), pass an inline config override when building unsigned installers locally without `TAURI_SIGNING_PRIVATE_KEY`. The installer also ships the sherpa-onnx runtime DLLs of the Nemotron voice model and their license texts, so fetch them first:
 
 ```powershell
 npm run fetch:sherpa-onnx
