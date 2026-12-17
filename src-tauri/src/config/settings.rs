@@ -1,8 +1,10 @@
 use crate::platform::traits::StealthConfig;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+use tracing::warn;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -192,8 +194,65 @@ pub fn load_settings(app: &AppHandle) -> AppSettings {
     let Ok(raw) = fs::read_to_string(path) else {
         return AppSettings::default();
     };
-    let parsed: AppSettings = serde_json::from_str(&raw).unwrap_or_default();
-    normalize_loaded_settings(parsed)
+    normalize_loaded_settings(parse_saved_settings(&raw))
+}
+
+/// Reads the text of a saved settings file.
+///
+/// A saved value that this version cannot read, such as a model id that only a newer
+/// version knows, gets its default. All other saved values stay, and a list such as
+/// `routes` keeps each item that this version can read. So a hand edit, or a return to
+/// an older version, does not reset every setting.
+pub fn parse_saved_settings(raw: &str) -> AppSettings {
+    if let Ok(settings) = serde_json::from_str::<AppSettings>(raw) {
+        return settings;
+    }
+    let (Ok(Value::Object(saved)), Ok(Value::Object(mut merged))) = (
+        serde_json::from_str::<Value>(raw),
+        serde_json::to_value(AppSettings::default()),
+    ) else {
+        warn!("the settings file is not a JSON object; using the default settings");
+        return AppSettings::default();
+    };
+    for (key, value) in saved {
+        keep_readable_value(&mut merged, &key, value);
+    }
+    AppSettings::deserialize(&merged).unwrap_or_default()
+}
+
+fn settings_readable(fields: &Map<String, Value>) -> bool {
+    AppSettings::deserialize(fields).is_ok()
+}
+
+/// Puts one saved value into `merged` if the settings can still be read. A list
+/// keeps each item that can be read. Otherwise the default value stays.
+fn keep_readable_value(merged: &mut Map<String, Value>, key: &str, value: Value) {
+    let items = value.as_array().cloned();
+    let default = merged.insert(key.to_owned(), value);
+    if settings_readable(merged) {
+        return;
+    }
+    if let Some(items) = items {
+        merged.insert(key.to_owned(), Value::Array(Vec::new()));
+        if settings_readable(merged) {
+            let mut kept = Vec::new();
+            for item in items {
+                kept.push(item);
+                merged.insert(key.to_owned(), Value::Array(kept.clone()));
+                if !settings_readable(merged) {
+                    kept.pop();
+                }
+            }
+            merged.insert(key.to_owned(), Value::Array(kept));
+            warn!(setting = %key, "dropped saved items that this version cannot read");
+            return;
+        }
+    }
+    match default {
+        Some(default) => merged.insert(key.to_owned(), default),
+        None => merged.remove(key),
+    };
+    warn!(setting = %key, "this version cannot read a saved setting; using its default");
 }
 
 pub fn save_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -294,5 +353,99 @@ mod tests {
                 .iter()
                 .any(|r| r.provider == LlmProviderId::Groq && r.model == "qwen/qwen3.6-27b")
         );
+    }
+
+    /// A saved settings file with a few values that differ from the defaults, changed by `edit`.
+    fn saved_settings_json(edit: impl FnOnce(&mut Value)) -> String {
+        let mut saved = AppSettings {
+            coding_language: "rust".to_string(),
+            vad_silence_ms: 2400,
+            ..Default::default()
+        };
+        for route in &mut saved.routes {
+            match route.provider {
+                LlmProviderId::Gemini => route.model = "gemini-3.8-flash".to_string(),
+                LlmProviderId::Custom => route.model = "my-model".to_string(),
+                _ => {}
+            }
+        }
+        let mut json = serde_json::to_value(saved).expect("serialize settings");
+        edit(&mut json);
+        json.to_string()
+    }
+
+    fn model_of(settings: &AppSettings, provider: LlmProviderId) -> Option<&str> {
+        settings
+            .routes
+            .iter()
+            .find(|r| r.provider == provider)
+            .map(|r| r.model.as_str())
+    }
+
+    fn assert_saved_values_kept(loaded: &AppSettings) {
+        assert_eq!(loaded.coding_language, "rust");
+        assert_eq!(loaded.vad_silence_ms, 2400);
+        assert_eq!(
+            model_of(loaded, LlmProviderId::Gemini),
+            Some("gemini-3.8-flash")
+        );
+        assert_eq!(model_of(loaded, LlmProviderId::Custom), Some("my-model"));
+    }
+
+    #[test]
+    fn a_readable_settings_file_loads_as_saved() {
+        assert_saved_values_kept(&parse_saved_settings(&saved_settings_json(|_| {})));
+    }
+
+    #[test]
+    fn a_value_this_version_cannot_read_gets_its_default_and_the_rest_stays() {
+        let raw = saved_settings_json(|json| {
+            json["whisperModel"] = "a-model-from-a-newer-version".into();
+            json["typerWpm"] = "fast".into();
+        });
+        let loaded = parse_saved_settings(&raw);
+        let defaults = AppSettings::default();
+        assert_eq!(loaded.whisper_model, defaults.whisper_model);
+        assert_eq!(loaded.typer_wpm, defaults.typer_wpm);
+        assert_saved_values_kept(&loaded);
+    }
+
+    #[test]
+    fn a_route_this_version_cannot_read_is_dropped_and_the_other_routes_stay() {
+        let raw = saved_settings_json(|json| {
+            let routes = json["routes"].as_array_mut().expect("routes");
+            routes.insert(
+                1,
+                serde_json::json!({
+                    "provider": "a-provider-from-a-newer-version",
+                    "model": "m",
+                    "baseUrl": null,
+                    "enabled": true
+                }),
+            );
+        });
+        let loaded = normalize_loaded_settings(parse_saved_settings(&raw));
+        assert_eq!(loaded.routes.len(), AppSettings::default().routes.len());
+        assert_saved_values_kept(&loaded);
+    }
+
+    #[test]
+    fn a_missing_setting_gets_its_default_and_the_rest_stays() {
+        let raw = saved_settings_json(|json| {
+            json.as_object_mut()
+                .expect("settings object")
+                .remove("windowGapPx");
+        });
+        let loaded = parse_saved_settings(&raw);
+        assert_eq!(loaded.window_gap_px, AppSettings::default().window_gap_px);
+        assert_saved_values_kept(&loaded);
+    }
+
+    #[test]
+    fn text_that_is_not_a_settings_object_gives_the_defaults() {
+        for raw in ["", "not json", "[]", "{\"codingLanguage\":"] {
+            let loaded = parse_saved_settings(raw);
+            assert_eq!(loaded.coding_language, "cpp", "{raw:?}");
+        }
     }
 }
