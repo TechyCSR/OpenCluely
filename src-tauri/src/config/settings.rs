@@ -1,4 +1,5 @@
 use crate::platform::traits::StealthConfig;
+use crate::stt::gemini_live::DEFAULT_GEMINI_LIVE_MODEL;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs;
@@ -33,6 +34,8 @@ pub enum SttEngineMode {
     GroqWhisper,
     Deepgram,
     AzureRest,
+    /// Real-time streaming transcription through the Gemini Live API.
+    GeminiLive,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +66,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_gemini_live_model() -> String {
+    DEFAULT_GEMINI_LIVE_MODEL.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -71,6 +78,9 @@ pub struct AppSettings {
     pub audio_source_mode: AudioSourceMode,
     pub stt_engine: SttEngineMode,
     pub whisper_model: WhisperModelId,
+    /// Live API model for the Gemini Live voice engine.
+    #[serde(default = "default_gemini_live_model")]
+    pub gemini_live_model: String,
     pub whisper_language: String,
     pub vad_silence_ms: u32,
     /// Transcribe speech while it is spoken, for live captions. Off: each utterance is
@@ -100,6 +110,7 @@ impl Default for AppSettings {
             audio_source_mode: AudioSourceMode::Dual,
             stt_engine: SttEngineMode::LocalWhisper,
             whisper_model: WhisperModelId::SmallQ5,
+            gemini_live_model: default_gemini_live_model(),
             whisper_language: "en".to_string(),
             vad_silence_ms: 1800,
             live_captions: true,
@@ -469,5 +480,19 @@ mod tests {
 
         let parsed: AppSettings = serde_json::from_value(value).expect("deserialize old settings");
         assert!(parsed.live_captions);
+    }
+
+    #[test]
+    fn gemini_live_loads_and_a_file_without_its_model_gets_the_default_model() {
+        let raw = saved_settings_json(|json| {
+            json["sttEngine"] = "gemini_live".into();
+            json.as_object_mut()
+                .expect("settings object")
+                .remove("geminiLiveModel");
+        });
+        let loaded = parse_saved_settings(&raw);
+        assert_eq!(loaded.stt_engine, SttEngineMode::GeminiLive);
+        assert_eq!(loaded.gemini_live_model, DEFAULT_GEMINI_LIVE_MODEL);
+        assert_saved_values_kept(&loaded);
     }
 }

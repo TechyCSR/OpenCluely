@@ -1,3 +1,5 @@
+pub mod gemini_live_worker;
+
 use crate::ai::providers::{ChatMessage, InferenceRequest};
 use crate::ai::router::{StreamDelta, run_with_failover};
 use crate::config::secrets;
@@ -24,6 +26,10 @@ use crate::platform::windows::{
     capture::{WindowsScreenGrabber, encode_frame_jpeg, frame_fingerprint},
     ocr::WindowsOcrEngine,
 };
+#[cfg(target_os = "windows")]
+use crate::stt::gemini_live::GeminiLiveConfig;
+#[cfg(target_os = "windows")]
+use gemini_live_worker::{VoiceUpdate, run_gemini_live_worker};
 
 const MAX_HISTORY_MESSAGES: usize = 30;
 const MAX_DROPPED_TEXT_BYTES: u64 = 512 * 1024;
@@ -120,8 +126,9 @@ pub struct PipelineRuntime {
 }
 
 struct ActiveAudioPipeline {
+    /// Shared with the Gemini Live worker, which stops it when the service refuses the session.
     #[cfg(target_os = "windows")]
-    capture: WindowsAudioCapture,
+    capture: Arc<WindowsAudioCapture>,
     stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     task: tauri::async_runtime::JoinHandle<()>,
 }
@@ -247,18 +254,73 @@ impl PipelineRuntime {
             _ => {}
         }
 
+        // Gemini Live streams with the same key as the Gemini AI route.
+        let gemini_live_key = match settings.stt_engine {
+            SttEngineMode::GeminiLive => Some(secrets::load_api_key("gemini").ok_or_else(|| {
+                "Gemini Live needs a Gemini API key in Settings -> AI Models (or switch to Offline Voice).".to_string()
+            })?),
+            _ => None,
+        };
+
         #[cfg(target_os = "windows")]
         {
             let (tx, mut rx) = mpsc::unbounded_channel::<AudioChunk>();
             let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(AudioSourceKind, String)>();
             let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-            let capture = WindowsAudioCapture::with_error_channel(tx, err_tx);
+            let capture = Arc::new(WindowsAudioCapture::with_error_channel(tx, err_tx));
             let (mic_on, loopback_on) = match settings.audio_source_mode {
                 AudioSourceMode::Mic => (true, false),
                 AudioSourceMode::Loopback => (false, true),
                 AudioSourceMode::Dual => (true, true),
             };
             capture.start(mic_on, loopback_on)?;
+
+            if let Some(api_key) = gemini_live_key {
+                let config = GeminiLiveConfig::from_settings(api_key, &settings);
+                let sources = [
+                    (mic_on, AudioSourceKind::Microphone),
+                    (loopback_on, AudioSourceKind::Loopback),
+                ]
+                .into_iter()
+                .filter_map(|(on, source)| on.then_some(source))
+                .collect();
+                let emit = move |update: VoiceUpdate| match update {
+                    VoiceUpdate::Line(line) => {
+                        let _ = app.emit("hud:transcript-line", line);
+                    }
+                    VoiceUpdate::Error(message) => {
+                        let _ = app.emit("hud:audio-error", message);
+                    }
+                    VoiceUpdate::Stopped => {
+                        let _ = app.emit("hud:listening-changed", false);
+                    }
+                };
+                let worker_capture = Arc::clone(&capture);
+                let stop_capture = move || {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = worker_capture.stop();
+                    });
+                };
+                let task = tauri::async_runtime::spawn(run_gemini_live_worker(
+                    config,
+                    sources,
+                    rx,
+                    err_rx,
+                    stop_rx,
+                    emit,
+                    stop_capture,
+                ));
+                let mut guard = self.audio_worker.lock().map_err(|_| {
+                    let _ = capture.stop();
+                    "audio worker lock poisoned".to_string()
+                })?;
+                *guard = Some(ActiveAudioPipeline {
+                    capture,
+                    stop_tx: Some(stop_tx),
+                    task,
+                });
+                return Ok(());
+            }
 
             let mut active_channels = usize::from(mic_on) + usize::from(loopback_on);
             let whisper = Arc::clone(&self.whisper);
@@ -407,7 +469,7 @@ impl PipelineRuntime {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (app, settings);
+            let _ = (app, settings, gemini_live_key);
             Err("Audio capture implemented on Windows in Milestone 1".to_string())
         }
     }
@@ -747,6 +809,10 @@ async fn transcribe_turn(
             )
             .await
         }
+        SttEngineMode::GeminiLive => Err(
+            "Gemini Live streams audio in its own worker and does not transcribe single turns"
+                .to_string(),
+        ),
     }
 }
 
