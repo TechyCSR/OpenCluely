@@ -2,23 +2,24 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { getCollection } from 'astro:content';
 
-const latestPosts = (await getCollection('blog', ({ data }) => !data.draft))
-  .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf())
-  .slice(0, 3);
+const allPublishedPosts = (await getCollection('blog', ({ data }) => !data.draft))
+  .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf());
+const latestPosts = allPublishedPosts.slice(0, 6);
+const morePosts = allPublishedPosts.slice(6);
 
 const FALLBACK_RELEASE = {
-  tag_name: 'v2.0.4',
-  published_at: '2026-12-09T11:50:37Z',
+  tag_name: 'v2.0.6',
+  published_at: '2026-12-14T19:01:55Z',
   assets: [
     {
-      name: 'OpenCluely_2.0.4_x64-setup.exe',
+      name: 'OpenCluely_2.0.6_x64-setup.exe',
       size: 6291456,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.4/OpenCluely_2.0.4_x64-setup.exe',
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.6/OpenCluely_2.0.6_x64-setup.exe',
     },
     {
       name: 'SHA256SUMS.txt',
       size: 256,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.4/SHA256SUMS.txt',
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.6/SHA256SUMS.txt',
     },
   ],
 };
@@ -147,7 +148,7 @@ const jsonLd = [
 ];
 ---
 <BaseLayout
-  title="OpenCluely V2 — Free Open-Source Cluely Alternative & Invisible AI Copilot"
+  title="OpenCluely V2 - Free Open-Source Cluely Alternative & Invisible AI Copilot"
   description="Free open-source Cluely alternative and invisible AI desktop copilot. Screen-share invisible AI overlay for Zoom, Google Meet, Microsoft Teams, Discord, and OBS with offline Whisper AI interview assistant, screen snipping, and Tap-to-Type."
   keywords="free open source Cluely alternative, invisible AI desktop copilot, offline Whisper AI interview assistant, screen-share invisible AI overlay, OpenCluely V2, Tauri AI assistant Windows"
   showLoader={true}
@@ -160,7 +161,7 @@ const jsonLd = [
         <span class="status-tag"><span class="pulse-dot"></span> Free forever · Open source · No tracking</span>
         <h1>Invisible AI Copilot.<br />Free Cluely Alternative.</h1>
         <p class="hero-sub">
-          Your screen-share invisible AI overlay and offline Whisper AI interview assistant for coding, live calls, and tough bugs. Hidden on Zoom, Google Meet, Teams, Discord, and OBS—bring your own AI keys or run 100% offline.
+          Your screen-share invisible AI overlay and offline Whisper AI interview assistant for coding, live calls, and tough bugs. Hidden on Zoom, Google Meet, Teams, Discord, and OBS: bring your own AI keys or run 100% offline.
         </p>
         <div class="hero-actions">
           <a href="#download" class="btn btn-solid">
@@ -450,6 +451,20 @@ const jsonLd = [
             );
           })}
         </div>
+        {morePosts.length > 0 && (
+          <div style="margin-top:26px;padding:18px 20px;border-radius:14px;border:1px solid var(--border);background:rgba(15,20,29,0.55)">
+            <div style="font-size:.82rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:10px">
+              More Guides &amp; Comparisons
+            </div>
+            <ul style="list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 18px;font-size:.88rem">
+              {morePosts.map((post) => (
+                <li>
+                  <a href={`/blog/${post.id}`} style="color:var(--cyan);text-decoration:none">{post.data.title}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div style="text-align:center;margin-top:26px">
           <a href="/blog" class="btn btn-line">Explore all blog posts</a>
         </div>

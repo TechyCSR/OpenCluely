@@ -28,7 +28,8 @@ const {
   jsonLd = [],
 } = Astro.props;
 
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site).href.replace(/\/$/, '') || 'https://opencluely.techycsr.dev/';
+const cleanPath = Astro.url.pathname === '/' ? '/' : Astro.url.pathname.replace(/\/+$/, '');
+const canonicalUrl = new URL(cleanPath, Astro.site).href;
 const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site).href;
 ---
 <!DOCTYPE html>
@@ -45,6 +46,22 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
   <link rel="canonical" href={canonicalUrl} />
   <link rel="alternate" type="application/rss+xml" title="OpenCluely Blog RSS" href="https://opencluely.techycsr.dev/rss.xml" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <script is:inline>
+    (function () {
+      var ua = navigator.userAgent || '';
+      var isBot = navigator.webdriver || /bot|crawl|spider|slurp|lighthouse|pagespeed|inspection|google|bing|duckduckgo|baidu|yandex|facebookexternalhit|twitterbot|gptbot|claudebot|perplexitybot/i.test(ua);
+      var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!isBot && !reduced) {
+        document.documentElement.classList.add('oc-reveal-init');
+        try {
+          if (!sessionStorage.getItem('oc_v2_seen')) {
+            sessionStorage.setItem('oc_v2_seen', '1');
+            document.documentElement.classList.add('oc-show-loader');
+          }
+        } catch (_) {}
+      }
+    })();
+  </script>
 
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
@@ -156,20 +173,21 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
       var loader = document.getElementById('page-loader');
       var loaderWord = document.getElementById('loader-word');
       var loaderV2 = document.getElementById('loader-v2');
-      if (loader) {
+      if (loader && document.documentElement.classList.contains('oc-show-loader')) {
         var timers = [];
         var dismiss = function () {
           timers.forEach(clearTimeout);
           loader.classList.add('done');
+          document.documentElement.classList.remove('oc-show-loader');
         };
         if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
           dismiss();
         } else {
           var runSeq = function () {
-            timers.push(setTimeout(function () { if (loaderWord) loaderWord.classList.add('fade-out'); }, 900));
-            timers.push(setTimeout(function () { if (loaderV2) loaderV2.classList.add('show'); }, 1150));
-            timers.push(setTimeout(function () { if (loaderV2) loaderV2.classList.add('exit'); }, 1680));
-            timers.push(setTimeout(function () { loader.classList.add('done'); }, 1880));
+            timers.push(setTimeout(function () { if (loaderWord) loaderWord.classList.add('fade-out'); }, 450));
+            timers.push(setTimeout(function () { if (loaderV2) loaderV2.classList.add('show'); }, 600));
+            timers.push(setTimeout(function () { if (loaderV2) loaderV2.classList.add('exit'); }, 950));
+            timers.push(setTimeout(dismiss, 1180));
           };
           if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runSeq, { once: true });
           else runSeq();
@@ -177,7 +195,7 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
           document.addEventListener('keydown', function onKey(e) {
             if (e.key === 'Escape') { dismiss(); document.removeEventListener('keydown', onKey); }
           });
-          timers.push(setTimeout(dismiss, 2600));
+          timers.push(setTimeout(dismiss, 1600));
         }
       }
 
@@ -224,13 +242,16 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
 
       /* Scroll reveals */
       var reveals = document.querySelectorAll('.reveal');
-      if ('IntersectionObserver' in window) {
+      if (document.documentElement.classList.contains('oc-reveal-init') && 'IntersectionObserver' in window) {
         var io = new IntersectionObserver(function (entries) {
           entries.forEach(function (e) {
             if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
           });
         }, { threshold: 0.08 });
         reveals.forEach(function (r) { io.observe(r); });
+        setTimeout(function () {
+          reveals.forEach(function (r) { r.classList.add('in'); });
+        }, 1800);
       } else {
         reveals.forEach(function (r) { r.classList.add('in'); });
       }
