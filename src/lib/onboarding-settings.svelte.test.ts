@@ -77,4 +77,28 @@ describe('Onboarding keeps the saved settings', () => {
     unmount(instance);
     target.remove();
   });
+
+  it('keeps an endpoint typed in the onboarding when settings load afterwards', () => {
+    const onFinish = vi.fn();
+    const { target, props, instance } = mountOnboarding(onFinish);
+
+    // The saved settings already enable Custom, so no provider card is clicked.
+    props.settings = savedSettings();
+    flushSync();
+    click(target, 'Continue');
+    const model = target.querySelector('input[aria-label="Model"]') as HTMLInputElement;
+    model.value = 'local-model';
+    model.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    props.settings = savedSettings();
+    flushSync();
+    click(target, 'Continue');
+    click(target, 'Launch OpenCluely');
+
+    const finished = onFinish.mock.calls[0][0] as AppSettings;
+    expect(finished.routes.find((r) => r.enabled)?.model).toBe('local-model');
+
+    unmount(instance);
+    target.remove();
+  });
 });
