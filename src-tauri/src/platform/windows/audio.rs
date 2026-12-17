@@ -135,6 +135,10 @@ impl WindowsAudioCapture {
     }
 }
 
+fn wave_format_is_float(fmt: &WaveFormat) -> bool {
+    matches!(fmt.get_subformat(), Ok(SampleType::Float))
+}
+
 fn run_wasapi_loop(
     source: AudioSourceKind,
     stop: &AtomicBool,
@@ -184,13 +188,12 @@ fn run_wasapi_loop(
                 None,
             )
             .map_err(|e| format!("WASAPI fallback init failed: {e}"))?;
-        let raw_fmt = mix_fmt.wave_fmt.Format;
-        let is_float = raw_fmt.wBitsPerSample == 32;
+        let is_float = wave_format_is_float(&mix_fmt);
         (
-            raw_fmt.nChannels as usize,
-            raw_fmt.wBitsPerSample as usize,
+            mix_fmt.get_nchannels() as usize,
+            mix_fmt.get_bitspersample() as usize,
             is_float,
-            raw_fmt.nSamplesPerSec as usize,
+            mix_fmt.get_samplespersec() as usize,
         )
     };
 
@@ -391,5 +394,29 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert!((out[0] - 0.5).abs() < 0.001);
         assert!((out[1] + 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn normalize_pcm_converts_32bit_int_mono() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&(i32::MAX / 2).to_le_bytes());
+        raw.extend_from_slice(&(i32::MIN / 2).to_le_bytes());
+        let out = normalize_pcm_to_16khz_mono(&raw, 1, 32, false, 16_000);
+        assert_eq!(out.len(), 2);
+        assert!((out[0] - 0.5).abs() < 0.001);
+        assert!((out[1] + 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn fallback_format_distinguishes_32bit_float_from_32bit_int_pcm() {
+        let float_32 = WaveFormat::new(32, 32, SampleType::Float, 48_000, 2, None);
+        let int_32 = WaveFormat::new(32, 32, SampleType::Int, 48_000, 2, None);
+        let int_24_in_32 = WaveFormat::new(32, 24, SampleType::Int, 48_000, 2, None);
+        let int_16 = WaveFormat::new(16, 16, SampleType::Int, 48_000, 2, None);
+
+        assert!(wave_format_is_float(&float_32));
+        assert!(!wave_format_is_float(&int_32));
+        assert!(!wave_format_is_float(&int_24_in_32));
+        assert!(!wave_format_is_float(&int_16));
     }
 }
