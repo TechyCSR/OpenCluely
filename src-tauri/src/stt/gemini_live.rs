@@ -12,6 +12,8 @@
 //!   `voiceActivity` `ACTIVITY_END`. One spoken question with pauses therefore arrives in pieces,
 //!   and [`TurnAssembler`] joins them until the speaker stays quiet for the configured time.
 //! - A bad API key closes the socket with code 1007, an unknown model with code 1008.
+//! - A project without prepaid credits closes the socket with code 1011 and a reason that names
+//!   the credits, after the setup reply.
 //! - Transcription sessions end after 10 minutes, so the stream opens a new session in time.
 
 use crate::config::settings::AppSettings;
@@ -589,7 +591,7 @@ fn is_fatal_status(status: StatusCode) -> bool {
 }
 
 /// Close codes 1007 (invalid argument, for example a bad key) and 1008 (policy, for example an
-/// unknown model) and quota errors do not recover by connecting again.
+/// unknown model), quota errors, and billing errors do not recover by connecting again.
 fn classify_close(code: u16, reason: &str) -> SessionEnd {
     let reason = reason.trim();
     let lower = reason.to_ascii_lowercase();
@@ -608,6 +610,10 @@ fn classify_close(code: u16, reason: &str) -> SessionEnd {
         || lower.contains("rate limit")
     {
         return SessionEnd::Fatal(format!("Gemini Live quota exceeded: {detail}"));
+    }
+    // Depleted credits arrive with code 1011, which otherwise means a passing server error.
+    if lower.contains("credits") || lower.contains("billing") {
+        return SessionEnd::Fatal(format!("Gemini Live stopped: {detail}"));
     }
     SessionEnd::Lost(format!("server closed the session ({code}): {detail}"))
 }
@@ -1050,6 +1056,14 @@ mod tests {
         assert!(matches!(
             classify_close(1011, "RESOURCE_EXHAUSTED: quota"),
             SessionEnd::Fatal(_)
+        ));
+        // The reason text of the real service, December 2026.
+        assert!(matches!(
+            classify_close(
+                1011,
+                "Your prepayment credits are depleted. Please go to AI Studio at https://aistudio.google.com/projects to manage your project"
+            ),
+            SessionEnd::Fatal(message) if message.contains("credits are depleted")
         ));
     }
 
