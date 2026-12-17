@@ -830,7 +830,7 @@
             </div>
             {#if openInfoKey === 'whisperModels'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Download once to turn speech into text locally on your PC. Small (~190 MB) works well on any laptop; Base (~60 MB) is fastest.
+                Download once to turn speech into text locally on your PC. Small (~190 MB) works well on any laptop; Base (~60 MB) is fastest. Nemotron (~662 MB) is English only, runs on the CPU and needs about 0.8 GB of RAM.
               </p>
             {/if}
             {#each whisperModels as model (model.id)}
@@ -840,6 +840,9 @@
                     {model.id} <span class="text-slate-400">· ~{model.approxMb} MB</span>
                   </div>
                   <div class="text-[10px] text-slate-400">{model.filename}</div>
+                  {#if model.note}
+                    <div class="text-[10px] text-slate-400">{model.note}</div>
+                  {/if}
                 </div>
                 <div class="flex items-center gap-2">
                   <button

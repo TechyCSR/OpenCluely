@@ -341,7 +341,11 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
     let _ = state.updater.cancel_download(app);
     let result = state.coordinator.panic_wipe(app);
     let whisper = Arc::clone(&state.pipeline.whisper);
-    tauri::async_runtime::spawn_blocking(move || whisper.unload());
+    let nemotron = Arc::clone(&state.pipeline.nemotron);
+    tauri::async_runtime::spawn_blocking(move || {
+        whisper.unload();
+        nemotron.unload();
+    });
     result
 }
 
@@ -1802,6 +1806,7 @@ pub fn run() {
                 let _ = st.updater.check_for_update(&startup_handle, true).await;
             });
             let whisper_idle = Arc::clone(&app.state::<AppState>().pipeline.whisper);
+            let nemotron_idle = Arc::clone(&app.state::<AppState>().pipeline.nemotron);
             tauri::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1809,6 +1814,7 @@ pub fn run() {
                 loop {
                     interval.tick().await;
                     whisper_idle.unload_if_idle();
+                    nemotron_idle.unload_if_idle();
                 }
             });
             info!("@OpenCluely V2 HUD & Native Core active");

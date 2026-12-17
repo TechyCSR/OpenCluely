@@ -43,6 +43,17 @@ pub enum WhisperModelId {
     SmallQ5,
     #[serde(rename = "large-v3-turbo-q5_0")]
     LargeV3TurboQ5,
+    /// NVIDIA Nemotron Speech Streaming EN 0.6B. It is not a Whisper model: sherpa-onnx runs it
+    /// (see `stt::nemotron`), but it is chosen in the same offline model list.
+    #[serde(rename = "nemotron-streaming-en-0.6b")]
+    NemotronStreamingEn,
+}
+
+impl WhisperModelId {
+    /// True for the model that sherpa-onnx runs instead of whisper.cpp.
+    pub fn is_nemotron(self) -> bool {
+        matches!(self, Self::NemotronStreamingEn)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,6 +300,18 @@ mod tests {
         assert_eq!(parsed.coding_language, "rust");
         assert!(parsed.stealth.opaque_mode);
         assert!((parsed.stealth.opacity - 0.85).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn nemotron_model_id_round_trips_and_only_it_uses_sherpa() {
+        let json = serde_json::to_string(&WhisperModelId::NemotronStreamingEn).unwrap();
+        assert_eq!(json, "\"nemotron-streaming-en-0.6b\"");
+        let parsed: WhisperModelId = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, WhisperModelId::NemotronStreamingEn);
+        assert!(parsed.is_nemotron());
+        assert!(!WhisperModelId::BaseEnQ5.is_nemotron());
+        assert!(!WhisperModelId::SmallQ5.is_nemotron());
+        assert!(!WhisperModelId::LargeV3TurboQ5.is_nemotron());
     }
 
     #[test]

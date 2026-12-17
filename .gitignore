@@ -13,6 +13,7 @@ src-tauri/gen/schemas/
 
 # Downloaded local models & user caches
 models/
+src-tauri/sherpa-onnx/
 *.gguf
 *.bin
 *.onnx

@@ -61,7 +61,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 ## Core Highlights
 
 - **Invisible on Screen Share & Focus-Safe:** Hides from Zoom, Teams, Meet, Discord, and OBS. Buttons never steal keyboard focus so standard browsers don't fire random *"tab switched"* alerts. Even if you hide the overlay (`Ctrl+Shift+V`) and relaunch the app shortcut, single-instance relaunch brings your HUD right back cleanly.
-- **Offline Dual Audio + Smart Captions:** Listens to your mic and speaker loopback together on Windows. Local Whisper models (`Base`, `Small`, `Large v3 Turbo`) run on CPU with Pause/Resume/Cancel downloads and $0 voice bills, plus automatic trailing-sentence drain when you stop (`Alt+R`).
+- **Offline Dual Audio + Smart Captions:** Listens to your mic and speaker loopback together on Windows. Local Whisper models (`Base`, `Small`, `Large v3 Turbo`) and NVIDIA `Nemotron Speech Streaming EN 0.6B` (English only, run by sherpa-onnx) run on CPU with Pause/Resume/Cancel downloads and $0 voice bills, plus automatic trailing-sentence drain when you stop (`Alt+R`).
 - **Cursor-Monitor Snap, Region Snip & Live Watch:** Hit `Ctrl+Shift+S` to snap the monitor under your cursor (or `Ctrl+Shift+A` to drag a region). Windows OCR reads text in milliseconds before falling back to vision for diagrams. Need hands-free tracking? Toggle **Live Watch** for automatic interval checks.
 - **Clean Code Sidebar, Auto-Type & Tap-to-Type:** Moves code blocks into a right-hand sidebar stripped of comments. Use humanized **Auto-Type** (with live countdown + `Play`, `Pause`, `End`/`Esc`), or flip on **Tap-to-Type** *(Experimental)* to type one character of the solution per key tap at your own pace. Administrator windows blocked by UIPI fall back to auto-clipboard + `Ctrl+V`.
 - **Saved Multi-Chat Sessions (`< >`):** Every Snap, Snip, Voice turn, Dropped File, and follow-up lands in your active chat. Hop between chats with `< >`, start `+ New Chat`, or wipe an active session anytime.
@@ -142,9 +142,10 @@ npm run tauri dev
 
 ### Build Local Windows NSIS Setup `.exe`
 
-Because release artifacts enable updater signing (`createUpdaterArtifacts: true`), pass an inline config override when building unsigned installers locally without `TAURI_SIGNING_PRIVATE_KEY`:
+Because release artifacts enable updater signing (`createUpdaterArtifacts: true`), pass an inline config override when building unsigned installers locally without `TAURI_SIGNING_PRIVATE_KEY`. The installer also ships the sherpa-onnx runtime DLLs of the Nemotron voice model, so fetch them first:
 
 ```powershell
+npm run fetch:sherpa-onnx
 npx tauri build --bundles nsis -c '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
@@ -179,6 +180,7 @@ Released under the [MIT License](LICENSE) | Copyright © 2025–2026 **@TechyCSR
 ## Acknowledgments
 
 - [Tauri v2](https://tauri.app/), [whisper.cpp](https://github.com/ggerganov/whisper.cpp) & [whisper-rs](https://codeberg.org/tazz4843/whisper-rs) for the native Rust & offline speech core
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and NVIDIA [Nemotron Speech Streaming EN 0.6B](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) for the streaming English voice model
 - Google Gemini, Groq, OpenRouter, OpenAI, Anthropic, and Ollama for inference backends
 - [Vysper by varun-singhh](https://github.com/varun-singhh/Vysper) for original v1 UI and stealth inspiration
 

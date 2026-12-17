@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "fetch:sherpa-onnx": "node scripts/fetch-sherpa-onnx.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

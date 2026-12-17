@@ -13,7 +13,11 @@ export type LlmProviderId =
 
 export type SttEngineMode = 'local_whisper' | 'groq_whisper' | 'deepgram' | 'azure_rest';
 
-export type WhisperModelId = 'base.en.q5_1' | 'small.q5_0' | 'large-v3-turbo-q5_0';
+export type WhisperModelId =
+  | 'base.en.q5_1'
+  | 'small.q5_0'
+  | 'large-v3-turbo-q5_0'
+  | 'nemotron-streaming-en-0.6b';
 
 export interface StealthConfig {
   excludeFromCapture: boolean;
@@ -133,6 +137,8 @@ export interface WhisperModelSpec {
   url: string;
   approxMb: number;
   installed: boolean;
+  /** Extra facts shown under the model, for example its language and license. */
+  note?: string | null;
 }
 
 export interface ModelDownloadProgress {

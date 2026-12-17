@@ -26,6 +26,9 @@ npm ci
 npm run tauri dev
 ```
 
+To build the installer, or to use the Nemotron offline voice model in a debug build, first run
+`npm run fetch:sherpa-onnx`. It puts the sherpa-onnx runtime DLLs into `src-tauri/sherpa-onnx`.
+
 ---
 
 ## Checks to Run Before Opening a PR

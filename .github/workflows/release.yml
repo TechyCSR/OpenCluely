@@ -121,6 +121,11 @@ jobs:
         run: cargo test
 
       # ---------- Build ----------
+      # The installer hooks take sherpa-onnx-c-api.dll and onnxruntime.dll from
+      # src-tauri/sherpa-onnx; the build stops if they are missing.
+      - name: Fetch the sherpa-onnx runtime DLLs
+        run: npm run fetch:sherpa-onnx
+
       - name: Build Tauri NSIS installer
         shell: pwsh
         env:

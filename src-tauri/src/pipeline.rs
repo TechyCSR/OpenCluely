@@ -8,6 +8,7 @@ use crate::platform::traits::{
 use crate::skills::loader::resolve_system_prompt;
 use crate::skills::profile::CandidateProfile;
 use crate::stt::cloud_stt;
+use crate::stt::nemotron::{NemotronEngine, TurnPart};
 use crate::stt::vad::{AdaptiveRmsVad, SileroVadGgml, TurnAction, TurnDetector, VadScorer};
 use crate::stt::whisper::{WhisperEngine, model_metadata};
 use serde::Serialize;
@@ -113,6 +114,7 @@ pub struct PipelineRuntime {
     pub stream_client: reqwest::Client,
     pub download_client: reqwest::Client,
     pub whisper: Arc<WhisperEngine>,
+    pub nemotron: Arc<NemotronEngine>,
     pub models_dir: PathBuf,
     pub history: Mutex<Vec<ChatMessage>>,
     pub last_watch_hash: Mutex<Option<[u8; 32]>>,
@@ -160,6 +162,7 @@ impl PipelineRuntime {
             stream_client,
             download_client,
             whisper: Arc::new(WhisperEngine::new(models_dir.clone())),
+            nemotron: Arc::new(NemotronEngine::new(&models_dir)),
             models_dir,
             history: Mutex::new(Vec::new()),
             last_watch_hash: Mutex::new(None),
@@ -216,12 +219,14 @@ impl PipelineRuntime {
         // Pre-flight check voice backend readiness so the user gets immediate actionable feedback instead of silent failure.
         match settings.stt_engine {
             SttEngineMode::LocalWhisper => {
-                let model_path = self.whisper.model_path(settings.whisper_model);
-                if !model_path.is_file() {
+                if !self.whisper.is_installed(settings.whisper_model) {
                     let (filename, _, _) = model_metadata(settings.whisper_model);
                     return Err(format!(
                         "Offline voice model `{filename}` isn't downloaded yet. Open Settings -> Audio & Whisper to download it, or switch Voice Recognition Engine to Groq Whisper."
                     ));
+                }
+                if settings.whisper_model.is_nemotron() {
+                    self.nemotron.check_ready(&settings.whisper_language)?;
                 }
             }
             SttEngineMode::GroqWhisper if secrets::load_api_key("groq").is_none() => {
@@ -262,6 +267,7 @@ impl PipelineRuntime {
 
             let mut active_channels = usize::from(mic_on) + usize::from(loopback_on);
             let whisper = Arc::clone(&self.whisper);
+            let nemotron = Arc::clone(&self.nemotron);
             let http = self.http_client.clone();
             let silero_path = self.models_dir.join("ggml-silero-v5.1.2.bin");
             let task = tauri::async_runtime::spawn(async move {
@@ -301,7 +307,7 @@ impl PipelineRuntime {
                                             continue;
                                         }
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
-                                        match transcribe_turn(&whisper, &http, &settings, samples).await {
+                                        match transcribe_turn(&whisper, &nemotron, &http, &settings, samples, TurnPart::Caption).await {
                                             Ok(text) if !text.is_empty() => {
                                                 let _ = app.emit(
                                                     "hud:transcript-line",
@@ -322,7 +328,7 @@ impl PipelineRuntime {
                                     }
                                     TurnAction::FinalizeTurn { source, samples } => {
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
-                                        match transcribe_turn(&whisper, &http, &settings, samples).await {
+                                        match transcribe_turn(&whisper, &nemotron, &http, &settings, samples, TurnPart::Final).await {
                                             Ok(text) if !text.is_empty() => {
                                                 let _ = app.emit(
                                                     "hud:transcript-line",
@@ -376,7 +382,16 @@ impl PipelineRuntime {
                 drained_turns.extend(flush_open_turns(&mut mic, &mut loopback));
                 for (source, samples) in drained_turns {
                     let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
-                    match transcribe_turn(&whisper, &http, &settings, samples).await {
+                    match transcribe_turn(
+                        &whisper,
+                        &nemotron,
+                        &http,
+                        &settings,
+                        samples,
+                        TurnPart::Final,
+                    )
+                    .await
+                    {
                         Ok(text) if !text.is_empty() => {
                             let _ = app.emit(
                                 "hud:transcript-line",
@@ -694,11 +709,19 @@ fn analyze_captured_frame(
 
 async fn transcribe_turn(
     whisper: &Arc<WhisperEngine>,
+    nemotron: &Arc<NemotronEngine>,
     http: &reqwest::Client,
     settings: &AppSettings,
     samples: Vec<f32>,
+    part: TurnPart,
 ) -> Result<String, String> {
     match settings.stt_engine {
+        SttEngineMode::LocalWhisper if settings.whisper_model.is_nemotron() => {
+            let engine = Arc::clone(nemotron);
+            tokio::task::spawn_blocking(move || engine.transcribe(&samples, part))
+                .await
+                .map_err(|e| format!("nemotron task join error: {e}"))?
+        }
         SttEngineMode::LocalWhisper => {
             let engine = Arc::clone(whisper);
             let model_id = settings.whisper_model;

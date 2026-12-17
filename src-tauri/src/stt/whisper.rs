@@ -1,4 +1,5 @@
 use crate::config::settings::WhisperModelId;
+use crate::stt::nemotron;
 use crate::stt::vad::is_whisper_hallucination;
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -18,6 +19,8 @@ pub struct WhisperModelSpec {
     pub url: &'static str,
     pub approx_mb: u32,
     pub installed: bool,
+    /// Extra facts shown under the model, for example its language and license.
+    pub note: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,7 +82,7 @@ impl DownloadControl {
 
 /// The language to give whisper.cpp: any code or name it knows ("it", "italian"),
 /// or None to auto-detect ("auto", empty, or a value whisper.cpp does not know).
-fn whisper_language(language: &str) -> Option<String> {
+pub(crate) fn whisper_language(language: &str) -> Option<String> {
     let lang = language.trim().to_ascii_lowercase();
     (lang != "auto" && !lang.contains('\0') && whisper_rs::get_lang_id(&lang).is_some())
         .then_some(lang)
@@ -102,11 +105,25 @@ pub fn model_metadata(id: WhisperModelId) -> (&'static str, &'static str, u32) {
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
             574,
         ),
+        // A folder of 4 files below the base URL, run by sherpa-onnx (see `stt::nemotron`).
+        WhisperModelId::NemotronStreamingEn => (
+            nemotron::MODEL_FOLDER,
+            nemotron::MODEL_BASE_URL,
+            nemotron::MODEL_APPROX_MB,
+        ),
     }
 }
 
 fn should_unload_after_idle(elapsed: Duration, threshold: Duration) -> bool {
     elapsed >= threshold
+}
+
+/// Whole percent of `downloaded` in `total`; 0 when the total is not known.
+fn progress_percent(downloaded: u64, total: Option<u64>) -> u8 {
+    total
+        .filter(|t| *t > 0)
+        .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8)
+        .unwrap_or(0)
 }
 
 struct LoadedWhisper {
@@ -137,11 +154,21 @@ impl WhisperEngine {
         self.models_dir.join(filename)
     }
 
+    /// True when all files of the model are on disk.
+    pub fn is_installed(&self, id: WhisperModelId) -> bool {
+        if id.is_nemotron() {
+            nemotron::files_complete(&self.model_path(id), &nemotron::MODEL_FILES)
+        } else {
+            self.model_path(id).is_file()
+        }
+    }
+
     pub fn list_models(&self) -> Vec<WhisperModelSpec> {
         [
             WhisperModelId::BaseEnQ5,
             WhisperModelId::SmallQ5,
             WhisperModelId::LargeV3TurboQ5,
+            WhisperModelId::NemotronStreamingEn,
         ]
         .into_iter()
         .map(|id| {
@@ -151,7 +178,8 @@ impl WhisperEngine {
                 filename,
                 url,
                 approx_mb,
-                installed: self.model_path(id).is_file(),
+                installed: self.is_installed(id),
+                note: id.is_nemotron().then_some(nemotron::MODEL_NOTE),
             }
         })
         .collect()
@@ -276,6 +304,9 @@ impl WhisperEngine {
     where
         F: FnMut(ModelDownloadProgress),
     {
+        if model_id.is_nemotron() {
+            return self.download_nemotron(client, control, on_progress).await;
+        }
         let (_, url, _) = model_metadata(model_id);
         let dest = self.model_path(model_id);
         control.reset_for_start();
@@ -285,15 +316,11 @@ impl WhisperEngine {
             &dest,
             control,
             |downloaded_bytes, total_bytes, status| {
-                let percent = total_bytes
-                    .filter(|t| *t > 0)
-                    .map(|t| ((downloaded_bytes.saturating_mul(100)) / t).min(100) as u8)
-                    .unwrap_or(0);
                 on_progress(ModelDownloadProgress {
                     model_id,
                     downloaded_bytes,
                     total_bytes,
-                    percent,
+                    percent: progress_percent(downloaded_bytes, total_bytes),
                     done: false,
                     status: status.to_string(),
                     error: None,
@@ -332,6 +359,88 @@ impl WhisperEngine {
             error: None,
         });
         Ok(dest)
+    }
+
+    /// Downloads the Nemotron files one after another into the model folder, with one progress
+    /// bar and the same pause, resume and cancel as a Whisper file. Files that are already
+    /// complete are not downloaded again; a cancel removes the folder.
+    async fn download_nemotron<F>(
+        &self,
+        client: &reqwest::Client,
+        control: &DownloadControl,
+        mut on_progress: F,
+    ) -> Result<PathBuf, String>
+    where
+        F: FnMut(ModelDownloadProgress),
+    {
+        let model_id = WhisperModelId::NemotronStreamingEn;
+        let dir = self.model_path(model_id);
+        let files = &nemotron::MODEL_FILES;
+        let total = nemotron::total_bytes(files);
+        control.reset_for_start();
+        let mut result = Ok(());
+        for (index, file) in files.iter().enumerate() {
+            let dest = dir.join(file.name);
+            if nemotron::file_complete(&dest, file.bytes) {
+                continue;
+            }
+            let url = format!("{}/{}", nemotron::MODEL_BASE_URL, file.name);
+            result = download_file_resumable(client, &url, &dest, control, |done, _, status| {
+                let downloaded_bytes = nemotron::overall_bytes(files, index, done);
+                on_progress(ModelDownloadProgress {
+                    model_id,
+                    downloaded_bytes,
+                    total_bytes: Some(total),
+                    percent: progress_percent(downloaded_bytes, Some(total)),
+                    done: false,
+                    status: status.to_string(),
+                    error: None,
+                });
+            })
+            .await;
+            if result.is_ok() && !nemotron::file_complete(&dest, file.bytes) {
+                let _ = fs::remove_file(&dest);
+                result = Err(format!("model file `{}` has the wrong size", file.name));
+            }
+            if result.is_err() {
+                break;
+            }
+        }
+        if result.is_ok() {
+            result = nemotron::write_notice(&dir)
+                .map_err(|e| format!("could not save `{}`: {e}", nemotron::NOTICE_FILE));
+        }
+        control.finish();
+
+        if let Err(err) = result {
+            let status = if control.is_cancelled() {
+                let _ = fs::remove_dir_all(&dir);
+                "cancelled"
+            } else {
+                "error"
+            };
+            on_progress(ModelDownloadProgress {
+                model_id,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: 0,
+                done: true,
+                status: status.to_string(),
+                error: Some(err.clone()),
+            });
+            return Err(err);
+        }
+
+        on_progress(ModelDownloadProgress {
+            model_id,
+            downloaded_bytes: total,
+            total_bytes: Some(total),
+            percent: 100,
+            done: true,
+            status: "done".to_string(),
+            error: None,
+        });
+        Ok(dir)
     }
 }
 
@@ -547,5 +656,40 @@ mod tests {
         assert_eq!(whisper_language("auto"), None);
         assert_eq!(whisper_language(""), None);
         assert_eq!(whisper_language("klingon"), None);
+    }
+
+    #[test]
+    fn progress_percent_is_whole_and_capped() {
+        assert_eq!(progress_percent(0, None), 0);
+        assert_eq!(progress_percent(5, Some(0)), 0);
+        assert_eq!(progress_percent(1, Some(3)), 33);
+        assert_eq!(progress_percent(9, Some(3)), 100);
+    }
+
+    #[test]
+    fn model_list_has_nemotron_as_a_folder_with_its_note() {
+        let dir =
+            std::env::temp_dir().join(format!("opencluely-model-list-{}", std::process::id()));
+        let engine = WhisperEngine::new(dir.clone());
+        let models = engine.list_models();
+        assert_eq!(models.len(), 4);
+        let nemo = models
+            .iter()
+            .find(|m| m.id == WhisperModelId::NemotronStreamingEn)
+            .unwrap();
+        assert_eq!(nemo.approx_mb, 662);
+        assert!(!nemo.installed);
+        assert!(nemo.note.is_some_and(|n| n.contains("English only")));
+        assert_eq!(
+            engine.model_path(WhisperModelId::NemotronStreamingEn),
+            nemotron::model_dir(&dir)
+        );
+        assert!(
+            models
+                .iter()
+                .filter(|m| m.id != nemo.id)
+                .all(|m| m.note.is_none())
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
