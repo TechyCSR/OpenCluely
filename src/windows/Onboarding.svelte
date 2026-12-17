@@ -51,6 +51,9 @@
   let loadProgress = $state(0);
   let step = $state(1);
   let draft = $state<AppSettings>(untrack(() => clonePlain(settings)));
+  // The onboarding can mount before the saved settings load. Until the user picks a provider
+  // or a model here, the draft follows them, or Finish would save the defaults over them.
+  let draftEdited = false;
   let apiKeyDraft = $state('');
   let keySavedNotice = $state<string | null>(null);
   let verifyState = $state<{ ok: boolean; msg: string } | null>(null);
@@ -108,10 +111,16 @@
   });
 
   $effect(() => {
+    const latest = clonePlain(settings);
+    if (!draftEdited) draft = latest;
+  });
+
+  $effect(() => {
     if (resetTick > handledResetTick) {
       handledResetTick = resetTick;
       step = 1;
       draft = clonePlain(settings);
+      draftEdited = false;
       apiKeyDraft = '';
       keySavedNotice = null;
       verifyState = null;
@@ -407,6 +416,7 @@
                   <button
                     type="button"
                     onclick={() => {
+                      draftEdited = true;
                       draft.routes = draft.routes.map((r) => ({
                         ...r,
                         enabled: r.provider === item.id,
@@ -520,6 +530,7 @@
                   <button
                     type="button"
                     onclick={() => {
+                      draftEdited = true;
                       draft.whisperModel = model.id as AppSettings['whisperModel'];
                     }}
                     class="w-full rounded-xl border p-3 text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-3 {draft.whisperModel === model.id
