@@ -140,4 +140,22 @@ describe('pill voice listener', () => {
     await settle();
     expect(target.textContent).not.toContain('LIVE');
   });
+
+  it('leaves the listener restart to the backend when a voice setting changes', async () => {
+    await clickMic();
+    const audioMode = target.querySelector(
+      'button[title="Audio channel mode: Dual / Loopback / Mic"]'
+    ) as HTMLButtonElement | null;
+    expect(audioMode).not.toBeNull();
+    audioMode!.click();
+    await settle();
+
+    // The pill only saves; update_settings restarts the running listener for every window.
+    const saved = tauri.calls.filter((c) => c.cmd === 'update_settings');
+    expect(saved).toHaveLength(1);
+    expect((saved[0].args?.next as AppSettings).audioSourceMode).toBe('loopback');
+    expect(count('stop_listening')).toBe(0);
+    expect(count('start_listening')).toBe(1);
+    expect(target.textContent).toContain('LIVE');
+  });
 });
