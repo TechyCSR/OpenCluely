@@ -81,6 +81,7 @@ describe('Candidate profile Job Description in Settings', () => {
       resumeSummary: 'Built distributed Rust queues',
       jobDescription: 'Own Rust + Tauri desktop capture and low-latency audio routing',
     });
+    expect(ui.target.textContent).toContain('Saved profile locally');
 
     ui.done();
   });

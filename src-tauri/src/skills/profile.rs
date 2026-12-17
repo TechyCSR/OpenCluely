@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct CandidateProfile {
     pub resume_summary: String,
     pub target_role: String,
@@ -53,4 +53,18 @@ pub fn save_profile(app: &AppHandle, profile: &CandidateProfile) -> Result<(), S
     let path = profile_path(app)?;
     let raw = serde_json::to_string_pretty(profile).map_err(|e| e.to_string())?;
     fs::write(path, raw).map_err(|e| format!("failed saving profile: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_profile_json_without_job_description_loads_cleanly() {
+        let legacy = r#"{"targetRole":"Staff Engineer","resumeSummary":"Rust and Go"}"#;
+        let parsed: CandidateProfile = serde_json::from_str(legacy).expect("parse legacy profile");
+        assert_eq!(parsed.target_role, "Staff Engineer");
+        assert_eq!(parsed.resume_summary, "Rust and Go");
+        assert_eq!(parsed.job_description, "");
+    }
 }

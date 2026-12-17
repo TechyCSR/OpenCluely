@@ -257,6 +257,8 @@ impl WhisperEngine {
                 }
             }
         }
+        drop(state);
+        active.last_used = Instant::now();
 
         if is_whisper_hallucination(&out) {
             return Ok(String::new());

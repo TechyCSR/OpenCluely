@@ -138,6 +138,8 @@
     openInfoKey = openInfoKey === key ? null : key;
   }
   let profileDraft = $state<CandidateProfile>(untrack(() => clonePlain(profile)));
+  let profileStatus = $state<string | null>(null);
+  let profileStatusTimer: ReturnType<typeof setTimeout> | null = null;
   let keyInputs = $state<Record<string, string>>({});
   let keyStatus = $state<string | null>(null);
   let keyStatusError = $state(false);
@@ -1205,13 +1207,25 @@
               placeholder="Paste target job description / requirements (stored strictly locally)..."
               class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none"
             ></textarea>
-            <button
-              type="button"
-              onclick={() => onSaveProfile(clonePlain(profileDraft))}
-              class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 px-3 py-1 text-[11px] font-medium text-emerald-200 cursor-pointer"
-            >
-              Save Local Profile
-            </button>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                onclick={() => {
+                  onSaveProfile(clonePlain(profileDraft));
+                  profileStatus = 'Saved profile locally';
+                  if (profileStatusTimer) clearTimeout(profileStatusTimer);
+                  profileStatusTimer = setTimeout(() => {
+                    profileStatus = null;
+                  }, 3000);
+                }}
+                class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 px-3 py-1 text-[11px] font-medium text-emerald-200 cursor-pointer"
+              >
+                Save Local Profile
+              </button>
+              {#if profileStatus}
+                <span class="text-[11px] text-emerald-300">{profileStatus}</span>
+              {/if}
+            </div>
           </div>
         </div>
       {:else if activeTab === 'stealth'}
