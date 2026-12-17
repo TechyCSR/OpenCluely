@@ -709,7 +709,7 @@
             </div>
             {#if openInfoKey === 'liveCaptions'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                On: the speech engine re-reads the sentence about every second to show live text. Off: each sentence is transcribed once, when it ends, so a local Whisper model does several times less work. Gemini Live streams all audio either way; Off only hides its live words. Applies the next time you start listening.
+                On: the speech engine re-reads the sentence about every second to show live text. Off: each sentence is transcribed once, when it ends, so a local Whisper model does several times less work. Gemini Live streams all audio either way; Off only hides its live words. Applies right away, even while listening.
               </p>
             {/if}
           </div>
@@ -732,6 +732,9 @@
                 step="100"
                 value={draft.vadSilenceMs}
                 oninput={(e) => {
+                  draft.vadSilenceMs = Number(e.currentTarget.value);
+                }}
+                onchange={(e) => {
                   const next = clonePlain(draft);
                   next.vadSilenceMs = Number(e.currentTarget.value);
                   commit(next);

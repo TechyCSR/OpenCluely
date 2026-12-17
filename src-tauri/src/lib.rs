@@ -225,6 +225,7 @@ fn reset_settings_to_defaults(
         .coordinator
         .apply_stealth_to_all(&app, &next.stealth)?;
     let _ = app.emit("hud:settings-updated", &next);
+    restart_listener_with(&app, &state, &next);
     info!("all settings restored to defaults");
     Ok(build_bootstrap_payload(&state))
 }
