@@ -97,6 +97,10 @@ pub fn model_metadata(id: WhisperModelId) -> (&'static str, &'static str, u32) {
     }
 }
 
+fn should_unload_after_idle(elapsed: Duration, threshold: Duration) -> bool {
+    elapsed >= threshold
+}
+
 struct LoadedWhisper {
     model_id: WhisperModelId,
     ctx: WhisperContext,
@@ -146,16 +150,20 @@ impl WhisperEngine {
     }
 
     pub fn unload_if_idle(&self) {
-        if let Ok(mut guard) = self.loaded.lock()
+        if let Ok(mut guard) = self.loaded.try_lock()
             && let Some(active) = guard.as_ref()
-            && active.last_used.elapsed() >= self.idle_unload_after
+            && should_unload_after_idle(active.last_used.elapsed(), self.idle_unload_after)
         {
+            tracing::info!(model = ?active.model_id, "unloaded idle Whisper GGML model from RAM");
             *guard = None;
         }
     }
 
     pub fn unload(&self) {
         if let Ok(mut guard) = self.loaded.lock() {
+            if let Some(active) = guard.as_ref() {
+                tracing::info!(model = ?active.model_id, "unloaded Whisper GGML model from RAM");
+            }
             *guard = None;
         }
     }
@@ -500,5 +508,33 @@ mod tests {
         ctrl.cancel();
         assert!(ctrl.is_cancelled());
         assert!(!ctrl.is_paused());
+    }
+
+    #[test]
+    fn idle_unload_policy_respects_threshold() {
+        let threshold = Duration::from_secs(180);
+        assert!(!should_unload_after_idle(
+            Duration::from_secs(179),
+            threshold
+        ));
+        assert!(should_unload_after_idle(threshold, threshold));
+        assert!(should_unload_after_idle(
+            Duration::from_secs(240),
+            threshold
+        ));
+    }
+
+    #[test]
+    fn unload_is_safe_and_non_blocking_when_idle_or_locked() {
+        let dir = std::env::temp_dir().join("opencluely-whisper-unload-test");
+        let engine = WhisperEngine::new(dir.clone());
+        engine.unload_if_idle();
+        engine.unload();
+
+        // Simulate active transcription holding the mutex: unload_if_idle must not block.
+        let guard = engine.loaded.lock().expect("lock loaded mutex");
+        engine.unload_if_idle();
+        drop(guard);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
