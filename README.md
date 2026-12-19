@@ -162,34 +162,33 @@ Output installer lands at:
 #### Prerequisites (macOS 13.0+)
 
 - **macOS 13.0 (Ventura) or newer** (required by `ScreenCaptureKit` for native system audio capture)
-- **Xcode Command Line Tools**: `xcode-select --install`
-- **Homebrew build tools** (for `whisper-rs-sys` / `whisper.cpp` bindgen): `brew install cmake llvm`
-- **Node.js 22+** and **npm**
-- **Rust (`stable`)** via [rustup.rs](https://rustup.rs) (`aarch64-apple-darwin` on Apple Silicon or `x86_64-apple-darwin` on Intel)
+- **Xcode Command Line Tools** + **Homebrew packages** (`cmake`, `llvm`, `node`, `rust`):
+
+```zsh
+xcode-select --install
+brew install cmake llvm node rust
+```
+
+*(Prefer `rustup` instead of Homebrew `rust`? Run `brew install rustup && rustup-init -y && source "$HOME/.cargo/env"`.)*
 
 #### Compile, Test & Run in Dev Mode
 
-```bash
+```zsh
 git clone -b feat/macos-v2 https://github.com/TechyCSR/OpenCluely.git
 cd OpenCluely
 npm ci
-
-# If Homebrew LLVM is keg-only on your Mac, point LIBCLANG_PATH to its lib folder:
 export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
 
-# Frontend typechecks & Vitest suite
 npm run check
 npm test
 npm run build
 
-# Rust formatting, strict Clippy, and unit tests
 cd src-tauri
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
 cd ..
 
-# Launch live desktop dev mode
 npm run tauri dev
 ```
 
@@ -197,7 +196,7 @@ npm run tauri dev
 
 Pass the inline config override so unsigned local builds skip updater signing (`TAURI_SIGNING_PRIVATE_KEY`):
 
-```bash
+```zsh
 export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
 npx tauri build --bundles app,dmg -c '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
