@@ -1,0 +1,29 @@
+name: First-Time Contributor Greeting
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/first-interaction@v1
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          issue-message: |
+            Thanks for opening your first issue on **OpenCluely**!
+            Please include your OpenCluely version, Windows build, and steps to reproduce (or screenshots/logs if relevant) so we can look into it quickly.
+            For security issues, please follow [SECURITY.md](SECURITY.md) instead of posting details publicly.
+          pr-message: |
+            Thanks for opening your first pull request on **OpenCluely**!
+            Quick checklist while we review:
+            - Keep each PR focused on **one bug or one feature** (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+            - Preserve existing global hotkeys, zero-telemetry guarantees, and screen-share stealth (`WS_EX_NOACTIVATE` / `WDA_EXCLUDEFROMCAPTURE`).
+            - Ensure `npm run check`, `npm test`, `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` pass.

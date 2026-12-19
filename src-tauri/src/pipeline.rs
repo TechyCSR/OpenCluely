@@ -1,3 +1,5 @@
+pub mod gemini_live_worker;
+
 use crate::ai::providers::{ChatMessage, InferenceRequest};
 use crate::ai::router::{StreamDelta, run_with_failover};
 use crate::config::secrets;
@@ -30,6 +32,10 @@ use crate::platform::windows::{
     capture::WindowsScreenGrabber as PlatformScreenGrabber,
     ocr::WindowsOcrEngine as PlatformOcrEngine,
 };
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use crate::stt::gemini_live::GeminiLiveConfig;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use gemini_live_worker::{VoiceUpdate, run_gemini_live_worker};
 
 const MAX_HISTORY_MESSAGES: usize = 30;
 const MAX_DROPPED_TEXT_BYTES: u64 = 512 * 1024;
@@ -113,7 +119,10 @@ pub struct CaptureSummary {
 }
 
 pub struct PipelineRuntime {
+    /// Short requests (cloud STT, key checks) with a 90 s total limit.
     pub http_client: reqwest::Client,
+    /// Streamed AI answers: no total limit, only connect and idle limits.
+    pub stream_client: reqwest::Client,
     pub download_client: reqwest::Client,
     pub whisper: Arc<WhisperEngine>,
     pub models_dir: PathBuf,
@@ -123,8 +132,9 @@ pub struct PipelineRuntime {
 }
 
 struct ActiveAudioPipeline {
+    /// Shared with the Gemini Live worker, which stops it when the service refuses the session.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    capture: PlatformAudioCapture,
+    capture: Arc<PlatformAudioCapture>,
     stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     task: tauri::async_runtime::JoinHandle<()>,
 }
@@ -143,6 +153,14 @@ impl PipelineRuntime {
             .build()
             .expect("failed building reqwest HTTPS client");
 
+        // A total timeout also covers the streamed body, so it cut long answers at 90 s. Only
+        // fail when the connection cannot open or the stream stays silent for too long.
+        let stream_client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .read_timeout(std::time::Duration::from_secs(120))
+            .build()
+            .expect("failed building reqwest AI streaming client");
+
         // Large GGML model downloads must not hit a 90s whole-request cap mid-stream.
         let download_client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(20))
@@ -152,6 +170,7 @@ impl PipelineRuntime {
 
         Self {
             http_client,
+            stream_client,
             download_client,
             whisper: Arc::new(WhisperEngine::new(models_dir.clone())),
             models_dir,
@@ -161,6 +180,8 @@ impl PipelineRuntime {
         }
     }
 
+    /// Replaces the model history. This runs after every answer, so it must not touch the
+    /// Auto-Watch baseline: clearing it here made Auto-Watch send the same screen forever.
     pub fn set_history(&self, messages: Vec<ChatMessage>) {
         if let Ok(mut guard) = self.history.lock() {
             *guard = messages;
@@ -168,6 +189,10 @@ impl PipelineRuntime {
                 guard.remove(0);
             }
         }
+    }
+
+    /// Lets Auto-Watch send the current screen once more, for example to a newly selected chat.
+    pub fn reset_watch_baseline(&self) {
         if let Ok(mut hash) = self.last_watch_hash.lock() {
             *hash = None;
         }
@@ -175,6 +200,7 @@ impl PipelineRuntime {
 
     pub fn clear_history(&self) {
         self.set_history(Vec::new());
+        self.reset_watch_baseline();
     }
 
     pub fn push_history_turn(&self, user: String, assistant: String) {
@@ -234,18 +260,73 @@ impl PipelineRuntime {
             _ => {}
         }
 
+        // Gemini Live streams with the same key as the Gemini AI route.
+        let gemini_live_key = match settings.stt_engine {
+            SttEngineMode::GeminiLive => Some(secrets::load_api_key("gemini").ok_or_else(|| {
+                "Gemini Live needs a Gemini API key in Settings -> AI Models (or switch to Offline Voice).".to_string()
+            })?),
+            _ => None,
+        };
+
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             let (tx, mut rx) = mpsc::unbounded_channel::<AudioChunk>();
             let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(AudioSourceKind, String)>();
             let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-            let capture = PlatformAudioCapture::with_error_channel(tx, err_tx);
+            let capture = Arc::new(PlatformAudioCapture::with_error_channel(tx, err_tx));
             let (mic_on, loopback_on) = match settings.audio_source_mode {
                 AudioSourceMode::Mic => (true, false),
                 AudioSourceMode::Loopback => (false, true),
                 AudioSourceMode::Dual => (true, true),
             };
             capture.start(mic_on, loopback_on)?;
+
+            if let Some(api_key) = gemini_live_key {
+                let config = GeminiLiveConfig::from_settings(api_key, &settings);
+                let sources = [
+                    (mic_on, AudioSourceKind::Microphone),
+                    (loopback_on, AudioSourceKind::Loopback),
+                ]
+                .into_iter()
+                .filter_map(|(on, source)| on.then_some(source))
+                .collect();
+                let emit = move |update: VoiceUpdate| match update {
+                    VoiceUpdate::Line(line) => {
+                        let _ = app.emit("hud:transcript-line", line);
+                    }
+                    VoiceUpdate::Error(message) => {
+                        let _ = app.emit("hud:audio-error", message);
+                    }
+                    VoiceUpdate::Stopped => {
+                        let _ = app.emit("hud:listening-changed", false);
+                    }
+                };
+                let worker_capture = Arc::clone(&capture);
+                let stop_capture = move || {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = worker_capture.stop();
+                    });
+                };
+                let task = tauri::async_runtime::spawn(run_gemini_live_worker(
+                    config,
+                    sources,
+                    rx,
+                    err_rx,
+                    stop_rx,
+                    emit,
+                    stop_capture,
+                ));
+                let mut guard = self.audio_worker.lock().map_err(|_| {
+                    let _ = capture.stop();
+                    "audio worker lock poisoned".to_string()
+                })?;
+                *guard = Some(ActiveAudioPipeline {
+                    capture,
+                    stop_tx: Some(stop_tx),
+                    task,
+                });
+                return Ok(());
+            }
 
             let mut active_channels = usize::from(mic_on) + usize::from(loopback_on);
             let whisper = Arc::clone(&self.whisper);
@@ -259,32 +340,34 @@ impl PipelineRuntime {
                     }
                 };
                 // Keep independent VAD and TurnDetector state per channel so Dual mode never mixes sources.
-                let mut mic_scorer = load_scorer();
-                let mut loop_scorer = load_scorer();
-                let mut mic_detector = TurnDetector::new(16_000, settings.vad_silence_ms);
-                let mut loop_detector = TurnDetector::new(16_000, settings.vad_silence_ms);
-                let mut mic_buf = Vec::<f32>::with_capacity(1024);
-                let mut loop_buf = Vec::<f32>::with_capacity(1024);
+                let mut mic = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
+                let mut loopback = VoiceChannel::new(load_scorer(), settings.vad_silence_ms);
                 let mut last_err_emit = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(10))
                     .unwrap_or_else(std::time::Instant::now);
+                let mut drained_turns: Vec<(AudioSourceKind, Vec<f32>)> = Vec::new();
 
                 loop {
                     tokio::select! {
                         maybe_chunk = rx.recv() => {
                             let Some(chunk) = maybe_chunk else { break; };
-                            let (buf, scorer, detector) = match chunk.source {
-                                AudioSourceKind::Microphone => (&mut mic_buf, &mut mic_scorer, &mut mic_detector),
-                                AudioSourceKind::Loopback => (&mut loop_buf, &mut loop_scorer, &mut loop_detector),
+                            let channel = match chunk.source {
+                                AudioSourceKind::Microphone => &mut mic,
+                                AudioSourceKind::Loopback => &mut loopback,
                             };
-                            buf.extend_from_slice(&chunk.samples);
-
-                            while buf.len() >= 512 {
-                                let frame: Vec<f32> = buf.drain(..512).collect();
-                                let prob = scorer.speech_probability(&frame);
-                                match detector.push_frame(chunk.source, &frame, prob) {
+                            for action in channel.push(chunk.source, &chunk.samples) {
+                                match action {
                                     TurnAction::None => {}
                                     TurnAction::EmitPartial { source, samples } => {
+                                        // A caption re-reads the whole utterance and blocks this loop.
+                                        // Skip it while older audio waits, so captions never make
+                                        // the worker fall further behind; final turns always run.
+                                        // With live captions off there are none at all.
+                                        if !settings.live_captions
+                                            || caption_backlog_too_long(rx.len(), chunk.samples.len())
+                                        {
+                                            continue;
+                                        }
                                         let turn_seq = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
                                         match transcribe_turn(&whisper, &http, &settings, samples).await {
                                             Ok(text) if !text.is_empty() => {
@@ -348,44 +431,34 @@ impl PipelineRuntime {
                             }
                         }
                         _ = &mut stop_rx => {
-                            // Drain any remaining queued chunks without blocking, then flush active utterances.
-                            while let Ok(chunk) = rx.try_recv() {
-                                let (buf, scorer, detector) = match chunk.source {
-                                    AudioSourceKind::Microphone => (&mut mic_buf, &mut mic_scorer, &mut mic_detector),
-                                    AudioSourceKind::Loopback => (&mut loop_buf, &mut loop_scorer, &mut loop_detector),
-                                };
-                                buf.extend_from_slice(&chunk.samples);
-                                while buf.len() >= 512 {
-                                    let frame: Vec<f32> = buf.drain(..512).collect();
-                                    let prob = scorer.speech_probability(&frame);
-                                    let _ = detector.push_frame(chunk.source, &frame, prob);
-                                }
-                            }
+                            // Feed the audio still queued without blocking, and keep every turn
+                            // that ends inside it.
+                            let queued = std::iter::from_fn(|| rx.try_recv().ok());
+                            drained_turns = drain_queued_audio(queued, &mut mic, &mut loopback);
                             break;
                         }
                     }
                 }
 
                 // Flush trailing buffered speech immediately on both channels when stopping.
-                for detector in [&mut mic_detector, &mut loop_detector] {
-                    if let TurnAction::FinalizeTurn { source, samples } = detector.drain() {
-                        let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
-                        match transcribe_turn(&whisper, &http, &settings, samples).await {
-                            Ok(text) if !text.is_empty() => {
-                                let _ = app.emit(
-                                    "hud:transcript-line",
-                                    TranscriptEventPayload {
-                                        id: format!("turn-{turn_seq}"),
-                                        speaker: speaker_label(source),
-                                        text,
-                                        is_final: true,
-                                        timestamp: now_ms(),
-                                    },
-                                );
-                            }
-                            Err(err) => warn!(error = %err, "drain transcription warning"),
-                            _ => {}
+                drained_turns.extend(flush_open_turns(&mut mic, &mut loopback));
+                for (source, samples) in drained_turns {
+                    let turn_seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
+                    match transcribe_turn(&whisper, &http, &settings, samples).await {
+                        Ok(text) if !text.is_empty() => {
+                            let _ = app.emit(
+                                "hud:transcript-line",
+                                TranscriptEventPayload {
+                                    id: format!("turn-{turn_seq}"),
+                                    speaker: speaker_label(source),
+                                    text,
+                                    is_final: true,
+                                    timestamp: now_ms(),
+                                },
+                            );
                         }
+                        Err(err) => warn!(error = %err, "drain transcription warning"),
+                        _ => {}
                     }
                 }
             });
@@ -402,7 +475,7 @@ impl PipelineRuntime {
 
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
-            let _ = (app, settings);
+            let _ = (app, settings, gemini_live_key);
             Err("Audio capture implemented on Windows and macOS".to_string())
         }
     }
@@ -430,6 +503,36 @@ impl PipelineRuntime {
             }
         }
         Ok(())
+    }
+
+    /// Panic stop: ends capture at once and drops queued audio without transcribing it, so no
+    /// speech goes to a cloud STT after a panic.
+    pub fn abort_listening(&self) -> Result<(), String> {
+        let taken = self
+            .audio_worker
+            .lock()
+            .map_err(|_| "audio worker lock poisoned".to_string())?
+            .take();
+        if let Some(worker) = taken {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            {
+                let _ = worker.capture.stop();
+            }
+            worker.task.abort();
+        }
+        Ok(())
+    }
+
+    /// True while a voice listener runs (its worker has not ended on its own).
+    pub fn is_listening(&self) -> bool {
+        self.audio_worker
+            .lock()
+            .map(|guard| {
+                guard
+                    .as_ref()
+                    .is_some_and(|worker| !worker.task.inner().is_finished())
+            })
+            .unwrap_or(false)
     }
 
     pub async fn run_prompt_with_stream<F>(
@@ -462,7 +565,7 @@ impl PipelineRuntime {
 
         let mut full_answer = String::new();
         run_with_failover(
-            &self.http_client,
+            &self.stream_client,
             &settings.routes,
             &input.request_id,
             &req,
@@ -724,7 +827,95 @@ async fn transcribe_turn(
             )
             .await
         }
+        SttEngineMode::GeminiLive => Err(
+            "Gemini Live streams audio in its own worker and does not transcribe single turns"
+                .to_string(),
+        ),
     }
+}
+
+/// VAD frame size in samples (32 ms at 16 kHz).
+const VAD_FRAME_SAMPLES: usize = 512;
+/// When more queued audio than this (300 ms) waits, live captions are skipped until the voice
+/// worker catches up. Final turns are never skipped.
+const MAX_CAPTION_BACKLOG_SAMPLES: usize = 16_000 * 3 / 10;
+
+/// True when the audio still queued is too long to spend time on a live caption now.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn caption_backlog_too_long(queued_chunks: usize, chunk_samples: usize) -> bool {
+    queued_chunks.saturating_mul(chunk_samples.max(1)) > MAX_CAPTION_BACKLOG_SAMPLES
+}
+
+/// One audio source in the voice worker: its unread samples, its VAD and its turn detector.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+struct VoiceChannel {
+    buf: Vec<f32>,
+    scorer: Box<dyn VadScorer>,
+    detector: TurnDetector,
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+impl VoiceChannel {
+    fn new(scorer: Box<dyn VadScorer>, vad_silence_ms: u32) -> Self {
+        Self {
+            buf: Vec::with_capacity(1024),
+            scorer,
+            detector: TurnDetector::new(16_000, vad_silence_ms),
+        }
+    }
+
+    /// Feeds samples through the VAD in full frames and returns the turn actions they cause.
+    fn push(&mut self, source: AudioSourceKind, samples: &[f32]) -> Vec<TurnAction> {
+        self.buf.extend_from_slice(samples);
+        let mut actions = Vec::new();
+        while self.buf.len() >= VAD_FRAME_SAMPLES {
+            let frame: Vec<f32> = self.buf.drain(..VAD_FRAME_SAMPLES).collect();
+            let prob = self.scorer.speech_probability(&frame);
+            match self.detector.push_frame(source, &frame, prob) {
+                TurnAction::None => {}
+                action => actions.push(action),
+            }
+        }
+        actions
+    }
+}
+
+/// Stop drain: feeds the audio still queued and returns every turn that ends inside it. The
+/// old drain dropped these turns, and the detector reset then hid them from `drain()` too.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn drain_queued_audio(
+    queued: impl IntoIterator<Item = AudioChunk>,
+    mic: &mut VoiceChannel,
+    loopback: &mut VoiceChannel,
+) -> Vec<(AudioSourceKind, Vec<f32>)> {
+    let mut turns = Vec::new();
+    for chunk in queued {
+        let channel = match chunk.source {
+            AudioSourceKind::Microphone => &mut *mic,
+            AudioSourceKind::Loopback => &mut *loopback,
+        };
+        for action in channel.push(chunk.source, &chunk.samples) {
+            if let TurnAction::FinalizeTurn { source, samples } = action {
+                turns.push((source, samples));
+            }
+        }
+    }
+    turns
+}
+
+/// Ends the utterances that are still open on both channels.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn flush_open_turns(
+    mic: &mut VoiceChannel,
+    loopback: &mut VoiceChannel,
+) -> Vec<(AudioSourceKind, Vec<f32>)> {
+    [mic, loopback]
+        .into_iter()
+        .filter_map(|channel| match channel.detector.drain() {
+            TurnAction::FinalizeTurn { source, samples } => Some((source, samples)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn speaker_label(source: AudioSourceKind) -> &'static str {
@@ -744,6 +935,98 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Marks a frame as speech when it is loud, so tests can draw speech and silence.
+    struct LoudIsSpeech;
+
+    impl VadScorer for LoudIsSpeech {
+        fn speech_probability(&mut self, frame_16khz: &[f32]) -> f32 {
+            let peak = frame_16khz.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            if peak > 0.1 { 0.95 } else { 0.02 }
+        }
+        fn reset(&mut self) {}
+    }
+
+    fn channel() -> VoiceChannel {
+        VoiceChannel::new(Box::new(LoudIsSpeech), 1800)
+    }
+
+    fn chunk(source: AudioSourceKind, ms: usize, amplitude: f32) -> AudioChunk {
+        AudioChunk {
+            source,
+            sample_rate: 16_000,
+            samples: vec![amplitude; 16 * ms],
+        }
+    }
+
+    #[test]
+    fn stop_drain_keeps_a_turn_that_ends_inside_the_queued_audio() {
+        let (mut mic, mut loopback) = (channel(), channel());
+        // The worker fell behind: one second of speech and the full pause wait time are still
+        // queued when the user stops listening.
+        let queued = [
+            chunk(AudioSourceKind::Microphone, 1000, 0.3),
+            chunk(AudioSourceKind::Microphone, 2000, 0.0),
+        ];
+        let mut turns = drain_queued_audio(queued, &mut mic, &mut loopback);
+        turns.extend(flush_open_turns(&mut mic, &mut loopback));
+        assert_eq!(turns.len(), 1, "the finished turn must not be dropped");
+        assert_eq!(turns[0].0, AudioSourceKind::Microphone);
+        assert!(turns[0].1.len() >= 16_000);
+    }
+
+    #[test]
+    fn stop_drain_flushes_open_turns_on_both_sources() {
+        let (mut mic, mut loopback) = (channel(), channel());
+        let queued = [
+            chunk(AudioSourceKind::Loopback, 800, 0.3),
+            chunk(AudioSourceKind::Microphone, 600, 0.3),
+        ];
+        assert!(drain_queued_audio(queued, &mut mic, &mut loopback).is_empty());
+        let open = flush_open_turns(&mut mic, &mut loopback);
+        let sources: Vec<AudioSourceKind> = open.iter().map(|(s, _)| *s).collect();
+        assert_eq!(
+            sources,
+            [AudioSourceKind::Microphone, AudioSourceKind::Loopback]
+        );
+    }
+
+    #[test]
+    fn captions_wait_while_older_audio_is_queued() {
+        // About 10 ms chunks at 16 kHz.
+        assert!(!caption_backlog_too_long(0, 160));
+        assert!(!caption_backlog_too_long(30, 160));
+        assert!(caption_backlog_too_long(31, 160));
+        assert!(caption_backlog_too_long(3, 3200));
+        // The speech that starts a caption still reaches the turn detector.
+        let mut mic = channel();
+        let actions = mic.push(AudioSourceKind::Microphone, &vec![0.3; 16 * 1000]);
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, TurnAction::EmitPartial { .. }))
+        );
+    }
+
+    #[test]
+    fn history_updates_keep_the_auto_watch_baseline() {
+        let runtime = PipelineRuntime::new(std::env::temp_dir().join("opencluely-test-models"));
+        let seen = Some([7u8; 32]);
+        *runtime.last_watch_hash.lock().unwrap() = seen;
+
+        // An answer finished: the history changes, but the unchanged screen must stay skipped.
+        runtime.push_history_turn("question".into(), "answer".into());
+        runtime.set_history(runtime.snapshot_history());
+        assert_eq!(*runtime.last_watch_hash.lock().unwrap(), seen);
+
+        // A chat switch or a clear lets the current screen go to the new chat once.
+        runtime.reset_watch_baseline();
+        assert_eq!(*runtime.last_watch_hash.lock().unwrap(), None);
+        *runtime.last_watch_hash.lock().unwrap() = seen;
+        runtime.clear_history();
+        assert_eq!(*runtime.last_watch_hash.lock().unwrap(), None);
+        assert!(runtime.snapshot_history().is_empty());
+    }
 
     #[test]
     fn classify_dropped_file_accepts_text_and_images_case_insensitively() {

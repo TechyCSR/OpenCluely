@@ -14,6 +14,8 @@ import type {
   LlmProviderId,
   LogEntry,
   ModelDownloadProgress,
+  ProviderRoute,
+  RouteTestReport,
   StealthStatus,
   StreamDelta,
   TranscriptLine,
@@ -39,8 +41,10 @@ export const defaultSettings: AppSettings = {
   audioSourceMode: 'dual',
   sttEngine: 'local_whisper',
   whisperModel: 'small.q5_0',
+  geminiLiveModel: 'gemini-3.5-transcribe-live',
   whisperLanguage: 'en',
   vadSilenceMs: 1800,
+  liveCaptions: true,
   ocrPreferTextFastPath: true,
   liveWatchEnabled: false,
   liveWatchIntervalMs: 2500,
@@ -221,6 +225,10 @@ export function createHudClient() {
         baseUrl: baseUrl ?? null,
       });
     },
+    /** Sends one short prompt through the route; throws with the reason and the address. */
+    async testAiRoute(route: ProviderRoute, apiKey?: string): Promise<RouteTestReport> {
+      return invoke<RouteTestReport>('test_ai_route', { route, apiKey: apiKey ?? null });
+    },
     async getAppLogs(): Promise<LogEntry[]> {
       return invoke<LogEntry[]>('get_app_logs');
     },
@@ -232,6 +240,18 @@ export function createHudClient() {
     },
     async openExternalUrl(url: string): Promise<void> {
       return invoke('open_external_url', { url });
+    },
+    /** Model ids that the provider lists for the typed or stored key; throws with the reason. */
+    async listProviderModels(
+      provider: LlmProviderId,
+      apiKey?: string,
+      baseUrl?: string
+    ): Promise<string[]> {
+      return invoke<string[]>('list_provider_models', {
+        provider,
+        apiKey: apiKey ?? null,
+        baseUrl: baseUrl ?? null,
+      });
     },
     async getCandidateProfile(): Promise<CandidateProfile> {
       return invoke<CandidateProfile>('get_candidate_profile');

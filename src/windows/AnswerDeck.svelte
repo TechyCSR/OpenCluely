@@ -571,8 +571,13 @@
           <span class="font-mono uppercase text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 shrink-0 {listening ? 'led-pulse' : ''}">
             {liveTranscript ? (liveTranscript.speaker === 'you' ? 'You' : 'Speaker') : `Mic · ${settings.audioSourceMode.toUpperCase()}`}
           </span>
-          <span class="truncate text-slate-200">
-            {liveTranscript ? liveTranscript.text : 'Listening for speech... speak or play system audio.'}
+          <!-- A live caption keeps its newest words visible: the RTL box cuts the start, <bdi> keeps the text LTR. -->
+          <span
+            class="truncate text-slate-200"
+            style={liveTranscript && !liveTranscript.isFinal ? 'direction: rtl; text-align: left;' : undefined}
+            title={liveTranscript?.text}
+          >
+            <bdi>{liveTranscript ? liveTranscript.text : 'Listening for speech... speak or play system audio.'}</bdi>
           </span>
         </div>
         {#if liveTranscript?.isFinal && liveTranscript.text.trim()}
@@ -604,7 +609,7 @@
           <div class="h-full flex flex-col items-center justify-center text-center gap-2 text-slate-400">
             <p class="text-xs font-medium text-slate-300">{activeChat?.title ?? 'Chat'} Ready</p>
             <p class="text-[11px] max-w-sm text-slate-400 leading-relaxed">
-              Saved chats stay stored until you delete them. Switch chats anytime with <span class="font-mono text-slate-200">&lt; &gt;</span> — whatever chat is open receives your Screen, Snip, Voice, Drop, and Follow-up questions.
+              Saved chats stay stored until you delete them. Switch chats anytime with <span class="font-mono text-slate-200">&lt; &gt;</span>. Whatever chat is open receives your Screen, Snip, Voice, Drop, and Follow-up questions.
             </p>
           </div>
         {:else}
@@ -621,21 +626,7 @@
                 {/if}
               </div>
 
-              {#if item.entry.error}
-                <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
-                  <div>{item.entry.error}</div>
-                  {#if onOpenSettings && errorNeedsSettings(item.entry.error)}
-                    <button
-                      type="button"
-                      onclick={onOpenSettings}
-                      class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
-                    >
-                      <Settings class="w-3 h-3" />
-                      Open AI Models & API Keys
-                    </button>
-                  {/if}
-                </div>
-              {:else if item.entry.streaming && !item.cleanedText}
+              {#if item.entry.streaming && !item.cleanedText && !item.entry.error}
                 <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2.5 inline-flex items-center gap-2 text-xs text-emerald-200">
                   <Loader2 class="w-3.5 h-3.5 animate-spin text-emerald-300" />
                   <span>Analyzing context & generating answer...</span>
@@ -671,6 +662,23 @@
                     <span>streaming</span>
                   </div>
                 {/if}
+              {/if}
+
+              <!-- Shown below any text that streamed before the error, so a cut answer stays readable. -->
+              {#if item.entry.error}
+                <div class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
+                  <div>{item.entry.error}</div>
+                  {#if onOpenSettings && errorNeedsSettings(item.entry.error)}
+                    <button
+                      type="button"
+                      onclick={onOpenSettings}
+                      class="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      <Settings class="w-3 h-3" />
+                      Open AI Models & API Keys
+                    </button>
+                  {/if}
+                </div>
               {/if}
             </div>
           {/each}
@@ -796,7 +804,7 @@
           onfocus={() => onInputFocusChange(true)}
           onblur={() => onInputFocusChange(false)}
           placeholder={aiBlockedReason
-            ? 'AI API key not set — configure in Settings...'
+            ? 'AI API key not set. Configure in Settings...'
             : listening
               ? 'Listening... speak or type follow-up in this session...'
               : 'Ask follow-up in same session (text or mic)...'}

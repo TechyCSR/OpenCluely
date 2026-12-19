@@ -20,7 +20,9 @@
     Trash2,
     X,
   } from 'lucide-svelte';
+  import { version as packageVersion } from '../../package.json';
   import DropdownMenu from '../components/DropdownMenu.svelte';
+  import ModelPicker from '../components/ModelPicker.svelte';
   import { clonePlain } from '../lib/clone';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { getGlobalShortcutsForOs, getOsLabels, type MacosPermissionsStatus } from '../lib/platform';
@@ -37,6 +39,8 @@
     LlmProviderId,
     LogEntry,
     ModelDownloadProgress,
+    ProviderRoute,
+    RouteTestReport,
     StealthStatus,
     WhisperModelId,
     WhisperModelSpec,
@@ -69,10 +73,14 @@
     onCheckForUpdate?: () => void;
     onInstallUpdate?: () => void;
     onCancelUpdate?: () => void;
+    /** Model ids that the provider lists; throws with the reason on failure. */
+    onListModels?: (provider: LlmProviderId, key?: string, baseUrl?: string) => Promise<string[]>;
     onRefreshLogs?: () => void;
     onClearLogs?: () => void;
     onCopyText?: (text: string) => void;
     onOpenUrl?: (url: string) => void;
+    /** Sends one short prompt through a route; throws with the reason on failure. */
+    onTestRoute?: (route: ProviderRoute, key?: string) => Promise<RouteTestReport>;
     onSaveProfile: (profile: CandidateProfile) => void;
     onResetDefaults?: () => void;
     onRestartOnboarding?: () => void;
@@ -107,10 +115,12 @@
     onCheckForUpdate,
     onInstallUpdate,
     onCancelUpdate,
+    onListModels,
     onRefreshLogs,
     onClearLogs,
     onCopyText,
     onOpenUrl,
+    onTestRoute,
     onSaveProfile,
     onResetDefaults,
     onRestartOnboarding,
@@ -138,10 +148,13 @@
     openInfoKey = openInfoKey === key ? null : key;
   }
   let profileDraft = $state<CandidateProfile>(untrack(() => clonePlain(profile)));
+  let profileStatus = $state<string | null>(null);
+  let profileStatusTimer: ReturnType<typeof setTimeout> | null = null;
   let keyInputs = $state<Record<string, string>>({});
   let keyStatus = $state<string | null>(null);
   let keyStatusError = $state(false);
   let verifyingProvider = $state<string | null>(null);
+  let routeTests = $state<Record<string, { ok: boolean; text: string }>>({});
   let lastSettingsJson = '';
   let lastProfileJson = '';
   let lastTabTick = 0;
@@ -207,9 +220,11 @@
     verifyingProvider = provider;
     keyStatusError = false;
     keyStatus = `Testing ${label}...`;
+    const typed = (keyInputs[provider] ?? '').trim() || undefined;
+    let verified = false;
     try {
-      const typed = (keyInputs[provider] ?? '').trim() || undefined;
       const okMsg = await onVerifyKey(provider, typed, baseUrl);
+      verified = true;
       if (typed) {
         onSaveKey(provider, typed);
         keyInputs[provider] = '';
@@ -219,8 +234,42 @@
     } catch (err) {
       keyStatusError = true;
       keyStatus = `${label}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    try {
+      const routeOk = await testRoute(provider, typed);
+      if (!verified && routeOk && typed) {
+        onSaveKey(provider, typed);
+        keyInputs[provider] = '';
+        keyStatusError = false;
+        keyStatus = `${label} chat verified and key saved`;
+      }
     } finally {
       verifyingProvider = null;
+    }
+  }
+
+  /**
+   * A key check only reads the model list. One short prompt with the route's model shows the
+   * real chat result: no credits, a retired model, or a Base URL that is not a chat API.
+   */
+  async function testRoute(provider: LlmProviderId, typedKey?: string): Promise<boolean> {
+    const route = draft.routes.find((r) => r.provider === provider);
+    if (!route || !onTestRoute) return false;
+    routeTests[provider] = { ok: true, text: `Sending a short prompt to ${route.model}...` };
+    try {
+      const report = await onTestRoute(clonePlain(route), typedKey);
+      const seconds = (report.elapsedMs / 1000).toFixed(1);
+      routeTests[provider] = {
+        ok: true,
+        text: `Chat OK: ${route.model} replied "${report.reply}" in ${seconds} s`,
+      };
+      return true;
+    } catch (err) {
+      routeTests[provider] = {
+        ok: false,
+        text: `Chat failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+      return false;
     }
   }
 
@@ -237,7 +286,11 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape') onClose();
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    }
   }}
 />
 
@@ -276,7 +329,7 @@
             type="button"
             onclick={() => onInstallUpdate?.()}
             class="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 px-2 py-1 text-[10px] font-medium text-emerald-100 transition-colors cursor-pointer"
-            title="New version available — click to download, install, and restart"
+            title="New version available: click to download, install, and restart"
           >
             <Download class="w-3 h-3 text-emerald-300" />
             <span>Install v{updateState.availableVersion}</span>
@@ -306,9 +359,9 @@
             onclick={() => onCheckForUpdate?.()}
             class="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 px-2 py-1 text-[10px] font-medium text-slate-200 transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
             title={updateState?.status === 'error'
-              ? (updateState.error ?? 'Update check failed — click to retry')
+              ? (updateState.error ?? 'Update check failed. Click to retry')
               : updateState?.status === 'up_to_date'
-                ? `On latest version (v${updateState.currentVersion}) — click to check again`
+                ? `On latest version (v${updateState.currentVersion}). Click to check again`
                 : 'Check for the latest OpenCluely version'}
           >
             <RefreshCw class="w-3 h-3 {updateState?.status === 'checking' ? 'animate-spin' : ''}" />
@@ -450,21 +503,23 @@
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
+                <ModelPicker
                   value={route.model}
-                  onchange={(e) => {
-                    const trimmed = e.currentTarget.value.trim();
-                    if (!trimmed) {
-                      e.currentTarget.value = route.model;
-                      return;
-                    }
+                  providerName={preset?.name ?? route.provider}
+                  listSource={`${route.baseUrl ?? ''}|${hasStoredKey}`}
+                  loadModels={onListModels
+                    ? () =>
+                        onListModels(
+                          route.provider,
+                          (keyInputs[route.provider] ?? '').trim() || undefined,
+                          route.baseUrl
+                        )
+                    : undefined}
+                  onChange={(model) => {
                     const next = clonePlain(draft);
-                    next.routes[idx].model = trimmed;
+                    next.routes[idx].model = model;
                     commit(next);
                   }}
-                  placeholder="Model ID"
-                  class="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50"
                 />
                 {#if route.provider === 'ollama' || route.provider === 'custom'}
                   <div class="flex items-center gap-1.5">
@@ -484,6 +539,7 @@
                         type="button"
                         disabled={verifyingProvider === route.provider}
                         onclick={() => void testKeyInput(route.provider, preset?.name ?? route.provider, route.baseUrl)}
+                        title="Checks the key, then sends one short prompt with this route's model"
                         class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
                       >
                         {verifyingProvider === route.provider ? '...' : 'Test'}
@@ -514,6 +570,7 @@
                         type="button"
                         disabled={verifyingProvider === route.provider}
                         onclick={() => void testKeyInput(route.provider, preset?.name ?? route.provider, route.baseUrl)}
+                        title="Checks the key, then sends one short prompt with this route's model"
                         class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
                       >
                         {verifyingProvider === route.provider ? '...' : 'Test'}
@@ -546,12 +603,22 @@
                       type="button"
                       disabled={verifyingProvider === 'custom'}
                       onclick={() => void testKeyInput('custom', 'OpenAI-Compatible', route.baseUrl)}
+                      title="Checks the key, then sends one short prompt with this route's model"
                       class="rounded-lg bg-white/10 hover:bg-cyan-500/25 disabled:opacity-40 px-2 py-1.5 text-[11px] text-slate-200 cursor-pointer"
                     >
                       {verifyingProvider === 'custom' ? '...' : 'Test'}
                     </button>
                   {/if}
                 </div>
+              {/if}
+              {#if routeTests[route.provider]}
+                {@const test = routeTests[route.provider]}
+                <p
+                  data-testid="route-test-{route.provider}"
+                  class="text-[10px] leading-snug break-words {test.ok ? 'text-emerald-300' : 'text-rose-300'}"
+                >
+                  {test.text}
+                </p>
               {/if}
             </div>
           {/each}
@@ -578,6 +645,7 @@
                   { id: 'groq_whisper', label: 'Groq Cloud Voice' },
                   { id: 'deepgram', label: 'Deepgram Nova-3' },
                   { id: 'azure_rest', label: 'Azure Speech' },
+                  { id: 'gemini_live', label: 'Gemini Live (Real-Time)' },
                 ]}
                 onSelect={(id) => {
                   const next = clonePlain(draft);
@@ -588,7 +656,7 @@
             </div>
             {#if openInfoKey === 'sttEngine'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Choose Offline Voice to convert speech to text privately on your PC with zero API cost, or pick a cloud service if you already have a key.
+                Choose Offline Voice to convert speech to text privately on your PC with zero API cost, or pick a cloud service if you already have a key. Gemini Live streams your audio to Google while you listen, so captions appear as people speak. It uses the Gemini key from the AI Models tab.
               </p>
             {/if}
           </div>
@@ -631,6 +699,35 @@
             <div class="flex items-center justify-between gap-4">
               <div>
                 <div class="flex items-center gap-1.5 font-medium">
+                  <span>Live Captions</span>
+                  <button type="button" onclick={() => toggleInfo('liveCaptions')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Show words while they are spoken (heavier on CPU/GPU)</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.liveCaptions}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.liveCaptions = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'liveCaptions'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                On: the speech engine re-reads the sentence about every second to show live text. Off: each sentence is transcribed once, when it ends, so a local Whisper model does several times less work. Gemini Live streams all audio either way; Off only hides its live words. Applies right away, even while listening.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
                   <span>Pause Wait Time ({draft.vadSilenceMs} ms)</span>
                   <button type="button" onclick={() => toggleInfo('vadSilence')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
                     <Info class="w-3.5 h-3.5" />
@@ -645,6 +742,9 @@
                 step="100"
                 value={draft.vadSilenceMs}
                 oninput={(e) => {
+                  draft.vadSilenceMs = Number(e.currentTarget.value);
+                }}
+                onchange={(e) => {
                   const next = clonePlain(draft);
                   next.vadSilenceMs = Number(e.currentTarget.value);
                   commit(next);
@@ -654,7 +754,7 @@
             </div>
             {#if openInfoKey === 'vadSilence'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts.
+                Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts. Gemini Live also uses it to join short spoken pieces into one question.
               </p>
             {/if}
           </div>
@@ -732,6 +832,32 @@
                   </div>
                 </div>
               {/if}
+            </div>
+          {/if}
+
+          {#if draft.sttEngine === 'gemini_live'}
+            <div class="pt-2 border-t border-white/10 space-y-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-medium">Gemini Live Model</span>
+                <span class="text-[10px] font-mono {apiKeysConfigured.gemini ? 'text-emerald-300' : 'text-amber-300'}">
+                  {apiKeysConfigured.gemini ? 'Gemini Key Stored' : 'Gemini Key Needed (AI Models tab)'}
+                </span>
+              </div>
+              <input
+                type="text"
+                aria-label="Gemini Live Model"
+                value={draft.geminiLiveModel}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.geminiLiveModel = e.currentTarget.value.trim();
+                  commit(next);
+                }}
+                placeholder="gemini-3.5-transcribe-live"
+                class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
+              />
+              <p class="text-[10px] text-slate-400">
+                Your mic and the speaker audio each get their own live session, so captions keep the right speaker. Sessions renew by themselves before Google's 10-minute limit.
+              </p>
             </div>
           {/if}
 
@@ -880,7 +1006,7 @@
                   <Info class="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div class="text-[11px] text-slate-400">14 languages supported</div>
+              <div class="text-[11px] text-slate-400">{CODING_LANGUAGES.length} languages supported</div>
             </div>
             <DropdownMenu
               compact={false}
@@ -958,7 +1084,7 @@
             </div>
             {#if openInfoKey === 'liveWatch'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                How it works: every 2.5s it captures your full desktop, computes a fast sampled pixel hash, and triggers OCR/AI whenever pixels differ from the last frame. Can fire when switching tabs or flickering — manual Snap ({osLabels.snapKey}) or Snip ({osLabels.snipKey}) stays exact.
+                How it works: every 2.5s it captures your full desktop, computes a fast sampled pixel hash, and triggers OCR/AI whenever pixels differ from the last frame. Can fire when switching tabs or flickering, so manual Snap ({osLabels.snapKey}) or Snip ({osLabels.snipKey}) stays exact.
               </p>
             {/if}
           </div>
@@ -1083,7 +1209,7 @@
             </div>
             {#if openInfoKey === 'tapType'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                How it works: when enabled and ticked on a snippet in the Code Sidebar, OpenCluely installs a temporary {osLabels.isMac ? 'CGEventTap keyboard hook' : 'low-level keyboard hook'} that intercepts printable keys (ignoring system modifier chords) and types one character of the selected snippet per tap — matching your exact hand pace and pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
+                How it works: when enabled and ticked on a snippet in the Code Sidebar, OpenCluely installs a temporary {osLabels.isMac ? 'CGEventTap keyboard hook' : 'low-level keyboard hook'} that intercepts printable keys (ignoring system modifier chords) and types one character of the selected snippet per tap, matching your exact hand pace and pausing whenever you stop. Press Esc or untick the snippet box to stop anytime.
               </p>
             {/if}
           </div>
@@ -1102,23 +1228,44 @@
             {/if}
             <input
               type="text"
+              aria-label="Target Role"
               bind:value={profileDraft.targetRole}
               placeholder="Target Role (e.g. Senior Systems Engineer)"
               class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50"
             />
             <textarea
               rows="3"
+              aria-label="Resume Summary"
               bind:value={profileDraft.resumeSummary}
               placeholder="Paste key resume highlights / projects (stored strictly locally)..."
               class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none"
             ></textarea>
-            <button
-              type="button"
-              onclick={() => onSaveProfile(clonePlain(profileDraft))}
-              class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 px-3 py-1 text-[11px] font-medium text-emerald-200 cursor-pointer"
-            >
-              Save Local Profile
-            </button>
+            <textarea
+              rows="3"
+              aria-label="Job Description"
+              bind:value={profileDraft.jobDescription}
+              placeholder="Paste target job description / requirements (stored strictly locally)..."
+              class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none"
+            ></textarea>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                onclick={() => {
+                  onSaveProfile(clonePlain(profileDraft));
+                  profileStatus = 'Saved profile locally';
+                  if (profileStatusTimer) clearTimeout(profileStatusTimer);
+                  profileStatusTimer = setTimeout(() => {
+                    profileStatus = null;
+                  }, 3000);
+                }}
+                class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 px-3 py-1 text-[11px] font-medium text-emerald-200 cursor-pointer"
+              >
+                Save Local Profile
+              </button>
+              {#if profileStatus}
+                <span class="text-[11px] text-emerald-300">{profileStatus}</span>
+              {/if}
+            </div>
           </div>
         </div>
       {:else if activeTab === 'stealth'}
@@ -1294,10 +1441,10 @@
             <ol class="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
               <li><strong class="text-white">Set an AI Key</strong> in <em>AI Models</em> (Gemini <span class="font-mono">AIza...</span>, Groq <span class="font-mono">gsk_...</span>, OpenRouter, or offline Ollama) and click <strong class="text-white">Test</strong>.</li>
               <li><strong class="text-white">Pick Answer Style & Language</strong> directly on the floating toolbar; drag empty spaces on the toolbar to move it anywhere.</li>
-              <li><strong class="text-white">Whole Screen (<kbd class="font-mono">{osLabels.snapKey}</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">{osLabels.snipKey}</kbd>)</strong> — opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
-              <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">{osLabels.micKey}</kbd> or Mic icon in Chat)</strong> — opens Answer Box with live captions & voice dictation in the same session.</li>
-              <li><strong class="text-white">One Connected Session</strong> — screen, snips, voice, dropped files, and follow-ups stay in the selected chat until deleted; switch chats with <strong class="text-white">&lt; &gt;</strong>.</li>
-              <li><strong class="text-white">Auto-Type Controls</strong> — click <strong class="text-white">Type</strong> in the Code Sidebar and control it with <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>).</li>
+              <li><strong class="text-white">Whole Screen (<kbd class="font-mono">{osLabels.snapKey}</kbd>)</strong> or <strong class="text-white">Select Area (<kbd class="font-mono">{osLabels.snipKey}</kbd>)</strong>: opens Answer Box with loading indicator and puts clean comment-free code in the right Code Sidebar.</li>
+              <li><strong class="text-white">Live Voice & Mic Chat (<kbd class="font-mono">{osLabels.micKey}</kbd> or Mic icon in Chat)</strong>: opens Answer Box with live captions & voice dictation in the same session.</li>
+              <li><strong class="text-white">One Connected Session</strong>: screen, snips, voice, dropped files, and follow-ups stay in the selected chat until deleted; switch chats with <strong class="text-white">&lt; &gt;</strong>.</li>
+              <li><strong class="text-white">Auto-Type Controls</strong>: click <strong class="text-white">Type</strong> in the Code Sidebar and control it with <strong class="text-white">Play / Pause / End</strong> (or <kbd class="font-mono">Esc</kbd>).</li>
             </ol>
           </div>
 
@@ -1407,7 +1554,7 @@
                   <div class="flex items-center gap-2">
                     <h2 class="text-sm font-semibold text-white">@OpenCluely V2</h2>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
-                      v{updateState?.currentVersion ?? '2.0.4'}
+                      v{updateState?.currentVersion ?? packageVersion}
                     </span>
                     <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
                       {osLabels.osBadge}
@@ -1467,7 +1614,7 @@
                   {:else if updateState?.status === 'error'}
                     <span class="text-rose-300">{updateState.error}</span>
                   {:else}
-                    Installed version <span class="font-mono text-slate-200">v{updateState?.currentVersion ?? '2.0.3'}</span>.
+                    Installed version <span class="font-mono text-slate-200">v{updateState?.currentVersion ?? packageVersion}</span>.
                   {/if}
                 </div>
               </div>
@@ -1532,7 +1679,7 @@
               <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-slate-300">Open Source Creator</span>
             </div>
             <p class="text-[11px] text-slate-300 leading-relaxed">
-              Built & maintained by <strong class="text-white">@TechyCSR</strong> — focused on fast, private, local-first desktop AI tools built in Rust, Tauri, and Svelte.
+              Built & maintained by <strong class="text-white">@TechyCSR</strong>. Focused on fast, private, local-first desktop AI tools built in Rust, Tauri, and Svelte.
             </p>
             <div class="flex items-center gap-2 flex-wrap pt-0.5">
               <button

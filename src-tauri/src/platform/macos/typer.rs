@@ -1,7 +1,7 @@
 use crate::platform::macos::permissions::{has_accessibility_access, request_accessibility_access};
 use crate::platform::traits::{KeyTyper, TyperOptions};
 pub use crate::platform::typer_common::{
-    TyperFlags, TyperStep, build_typer_steps, prepare_typer_text,
+    TyperFlags, TyperStep, build_typer_steps, closing_bracket, prepare_typer_text,
 };
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
 use core_graphics::event::{
@@ -252,6 +252,12 @@ impl MacosKeyTyper {
     fn execute_step(step: &TyperStep, trim_auto_indent: bool) -> Result<(), String> {
         match step {
             TyperStep::Char(ch) => send_unicode_char(*ch),
+            TyperStep::BlockOpen(open) => {
+                send_unicode_char(*open)?;
+                send_unicode_char(closing_bracket(*open).unwrap_or(*open))?;
+                release_physical_shift_macos();
+                send_key_with_flags(KeyCode::DELETE, CGEventFlags::empty())
+            }
             TyperStep::Newline { indent } => {
                 release_physical_shift_macos();
                 send_key_with_flags(KeyCode::RETURN, CGEventFlags::empty())?;
@@ -303,7 +309,7 @@ impl MacosKeyTyper {
         let total = steps.len();
         if total == 0 {
             self.finish_if_gen(expected_gen);
-            return Err("Code snippet is empty — nothing to auto-type.".to_string());
+            return Err("Code snippet is empty: nothing to auto-type.".to_string());
         }
 
         let wpm = options.wpm.clamp(30, 220) as u64;
@@ -348,7 +354,7 @@ impl MacosKeyTyper {
                 TyperStep::Newline { .. } => {
                     thread::sleep(Duration::from_millis(base_delay_ms * 2));
                 }
-                TyperStep::Char(ch) => {
+                TyperStep::Char(ch) | TyperStep::BlockOpen(ch) => {
                     let jitter = ((idx as u64 * 17 + u64::from(*ch as u32)) % 25) as i64 - 10;
                     let delay = (base_delay_ms as i64 + jitter).max(6) as u64;
                     thread::sleep(Duration::from_millis(delay));
@@ -381,7 +387,7 @@ impl MacosKeyTyper {
         let steps = build_typer_steps(text);
         let total = steps.len();
         if total == 0 {
-            return Err("Code snippet is empty — nothing to tap-type.".to_string());
+            return Err("Code snippet is empty: nothing to tap-type.".to_string());
         }
 
         let _session_guard = TAP_SESSION_LOCK
@@ -462,7 +468,7 @@ impl MacosKeyTyper {
                 Ok(t) => t,
                 Err(_) => {
                     let _ = hook_ready_tx.send(Err(
-                        "Failed creating macOS CGEventTap — ensure Accessibility permission is enabled."
+                        "Failed creating macOS CGEventTap: ensure Accessibility permission is enabled."
                             .to_string(),
                     ));
                     return;

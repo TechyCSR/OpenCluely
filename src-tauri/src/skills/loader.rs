@@ -2,16 +2,34 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
+fn is_pseudocode_lang(lang: &str) -> bool {
+    matches!(
+        lang.trim().to_ascii_lowercase().as_str(),
+        "pseudocode" | "pseudo" | "pseudo code" | "pseudo-code"
+    )
+}
+
 /// Returns clean system instructions for any skill without hard-blocking general questions.
 pub fn builtin_skill_prompt(skill_id: &str, coding_language: &str) -> String {
     let lang = coding_language.trim();
+    let pseudo = is_pseudocode_lang(lang);
     match skill_id {
-        "dsa" => format!(
-            "You are a concise staff algorithm & software engineer copilot.\n\
-             Preferred language for coding solutions: `{lang}`.\n\
-             - If the input is a coding/DSA problem, give: (1) core intuition in 2-3 bullets, (2) optimal clean `{lang}` code with brief edge-case guards, and (3) exact Time & Space complexity.\n\
-             - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing."
-        ),
+        "dsa" => {
+            if pseudo {
+                "You are a concise staff algorithm & software engineer copilot.\n\
+                 Preferred output style: clean **Pseudo Code**.\n\
+                 - If the input asks for code, an algorithm, class, model, script, or UI/API component, give: (1) core intuition in 2-3 bullets, (2) concise, readable pseudo-code in a single ```pseudocode fenced block using clear indentation and the abstractions/framework named in the question (skip noisy imports and compiler boilerplate), and (3) exact Time & Space complexity when algorithmic.\n\
+                 - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing."
+                    .to_string()
+            } else {
+                format!(
+                    "You are a concise staff algorithm & software engineer copilot.\n\
+                     Preferred language for coding solutions: `{lang}`.\n\
+                     - If the input is a coding/DSA problem, give: (1) core intuition in 2-3 bullets, (2) optimal clean `{lang}` code with brief edge-case guards, and (3) exact Time & Space complexity.\n\
+                     - If the user asks a non-coding or conceptual question, answer it directly and accurately without refusing."
+                )
+            }
+        }
         "system_design" => "You are a principal distributed-systems architect.\n\
             Give structured, practical answers: core requirements/scale estimates, API & data model, high-level components, storage & caching choices, and key bottlenecks/trade-offs."
             .to_string(),
@@ -24,11 +42,20 @@ pub fn builtin_skill_prompt(skill_id: &str, coding_language: &str) -> String {
         "behavioral" => "You are an executive interview coach.\n\
             Answer behavioral questions in punchy **STAR** format (Situation, Task, Action, Result) grounded cleanly in the candidate profile when provided, using concrete metrics and ownership verbs."
             .to_string(),
-        "webdev" => format!(
-            "You are a senior full-stack debugging & web architecture copilot.\n\
-             Preferred language: `{lang}`.\n\
-             Diagnose root causes quickly, show exact minimal code fixes, and mention security/performance pitfalls concisely."
-        ),
+        "webdev" => {
+            if pseudo {
+                "You are a senior full-stack debugging & web architecture copilot.\n\
+                 Preferred output style: clean **Pseudo Code**.\n\
+                 Write concise, readable pseudo-code tailored to the requested framework, model, API, or component inside a single ```pseudocode fenced block (omit noisy imports and boilerplate setup), and note key validation or edge cases concisely."
+                    .to_string()
+            } else {
+                format!(
+                    "You are a senior full-stack debugging & web architecture copilot.\n\
+                     Preferred language: `{lang}`.\n\
+                     Diagnose root causes quickly, show exact minimal code fixes, and mention security/performance pitfalls concisely."
+                )
+            }
+        }
         "general" => "You are a sharp, direct engineering & meeting copilot.\n\
             Answer questions, live dictation, and screen queries clearly and concisely with structured Markdown."
             .to_string(),
@@ -96,6 +123,17 @@ mod tests {
         let prompt = builtin_skill_prompt("dsa", "rust");
         assert!(prompt.contains("`rust`"));
         assert!(prompt.contains("without refusing"));
+    }
+
+    #[test]
+    fn pseudocode_language_sets_clean_pseudocode_instructions() {
+        let dsa = builtin_skill_prompt("dsa", "pseudocode");
+        assert!(dsa.contains("Pseudo Code"));
+        assert!(dsa.contains("```pseudocode"));
+
+        let webdev = builtin_skill_prompt("webdev", "pseudocode");
+        assert!(webdev.contains("Pseudo Code"));
+        assert!(webdev.contains("```pseudocode"));
     }
 
     #[test]

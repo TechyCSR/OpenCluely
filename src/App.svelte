@@ -7,6 +7,7 @@
   import { applyAnswerDelta, mergeBackendChats, upsertAnswerInit } from './lib/chatSync';
   import type { MacosPermissionsStatus } from './lib/platform';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
+  import { createSingleFlight } from './lib/singleFlight';
   import type {
     AppSettings,
     AppUpdateState,
@@ -114,8 +115,10 @@
     const sig = [
       settings.sttEngine,
       settings.whisperModel,
+      settings.geminiLiveModel,
       settings.audioSourceMode,
       installed,
+      Boolean(apiKeysConfigured.gemini),
       Boolean(apiKeysConfigured.groq),
       Boolean(apiKeysConfigured.deepgram),
       Boolean(apiKeysConfigured.azure_speech),
@@ -140,6 +143,7 @@
       void hud.toggleSettings();
       return;
     }
+    if (e.defaultPrevented) return;
     if (surface === 'settings' && e.key === 'Escape' && !(e.target instanceof HTMLSelectElement)) {
       e.preventDefault();
       void hud.toggleSettings(false);
@@ -286,11 +290,19 @@
     }
   }
 
+  // One Auto-Watch capture and answer at a time; a tick that comes while one runs is skipped.
+  const autoWatchTicks = createSingleFlight();
+
   $effect(() => {
     if (surface !== 'pill' || !settings.liveWatchEnabled) return;
     const ms = Math.max(1200, settings.liveWatchIntervalMs || 2500);
     const id = setInterval(() => {
-      void hud.captureAndSolve(undefined, undefined, true);
+      void autoWatchTicks
+        .run(() => hud.captureAndSolve(undefined, undefined, true))
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          void hud.logFrontendEvent('ERROR', surface, `Auto-Watch error: ${msg}`);
+        });
     }, ms);
     return () => clearInterval(id);
   });
@@ -348,6 +360,8 @@
         listening = nextListening;
       }),
       hud.onAudioError((msg) => {
+        // An error does not always end listening (a failed turn, or one of two sources lost),
+        // so keep `listening`; the backend sends hud:listening-changed when capture really ends.
         voiceRuntimeError = msg;
         showDropFeedback(msg);
       }),
@@ -525,21 +539,12 @@
   }
 
   async function saveSettings(next: AppSettings) {
-    const prevMode = settings.audioSourceMode;
     settings = next;
     try {
+      // The backend restarts a running listener when a voice setting changes, for every window.
       stealth = await hud.updateSettings(next);
-      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
-        await hud.stopListening();
-        await hud.startListening();
-      }
     } catch (err) {
-      if (surface === 'pill' && listening && next.audioSourceMode !== prevMode) {
-        listening = false;
-        const msg = err instanceof Error ? err.message : String(err);
-        voiceRuntimeError = msg;
-        showDropFeedback(msg);
-      }
+      showDropFeedback(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -689,6 +694,7 @@
     onCheckForUpdate={() => void hud.checkForUpdate().then((st) => (updateState = st)).catch(() => {})}
     onInstallUpdate={() => void hud.installAppUpdate().then((st) => (updateState = st)).catch(() => {})}
     onCancelUpdate={() => void hud.cancelAppUpdate().then((st) => (updateState = st)).catch(() => {})}
+    onListModels={(provider, key, baseUrl) => hud.listProviderModels(provider, key, baseUrl)}
     onSave={saveSettings}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
@@ -712,6 +718,7 @@
     }}
     onCopyText={handleCopy}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}
+    onTestRoute={(route, key) => hud.testAiRoute(route, key)}
     onSaveProfile={(nextProfile) => {
       profile = nextProfile;
       void hud.saveCandidateProfile(nextProfile);

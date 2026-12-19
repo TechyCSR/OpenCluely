@@ -91,7 +91,9 @@ impl MacosStealth {
         let win_clone = window.clone();
 
         run_on_main_sync(window, move |mtm| {
-            apply_ns_window_properties(mtm, &win_clone, &config_clone, allow_focus)
+            let ptr = ns_window_from_tauri(&win_clone)?;
+            let visible = !ptr.is_null() && unsafe { (&*(ptr.cast::<NSWindow>())).isVisible() };
+            apply_ns_window_properties(mtm, &win_clone, &config_clone, allow_focus, visible)
         })
         .map_err(|e| format!("macOS stealth apply failed for `{label}`: {e}"))?;
 
@@ -132,6 +134,7 @@ fn apply_ns_window_properties(
     window: &WebviewWindow,
     config: &StealthConfig,
     allow_focus: bool,
+    visible: bool,
 ) -> Result<(), String> {
     let ptr = ns_window_from_tauri(window)?;
     if ptr.is_null() {
@@ -165,7 +168,7 @@ fn apply_ns_window_properties(
     };
     ns_window.setAlphaValue(alpha);
 
-    ns_window.setIgnoresMouseEvents(config.click_through && !allow_focus);
+    ns_window.setIgnoresMouseEvents(!visible || (config.click_through && !allow_focus));
     ns_window.setHidesOnDeactivate(false);
 
     let behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -173,7 +176,9 @@ fn apply_ns_window_properties(
         | NSWindowCollectionBehavior::IgnoresCycle;
     ns_window.setCollectionBehavior(behavior);
 
-    let level = if window.label() == "snipper" {
+    let level = if !visible {
+        0
+    } else if window.label() == "snipper" {
         NS_POP_UP_MENU_WINDOW_LEVEL
     } else {
         NS_FLOATING_WINDOW_LEVEL
@@ -229,9 +234,16 @@ pub fn focus_window_synced_macos(window: &WebviewWindow) -> Result<(), String> {
     })
 }
 
-pub fn show_window_no_activate_macos(window: &WebviewWindow, topmost: bool) -> Result<(), String> {
+pub fn show_window_no_activate_macos(
+    window: &WebviewWindow,
+    topmost: bool,
+    config: &StealthConfig,
+    allow_focus: bool,
+) -> Result<(), String> {
     let win_clone = window.clone();
-    run_on_main_sync(window, move |_mtm| {
+    let cfg = config.clone();
+    run_on_main_sync(window, move |mtm| {
+        apply_ns_window_properties(mtm, &win_clone, &cfg, allow_focus, true)?;
         let ptr = ns_window_from_tauri(&win_clone)?;
         if ptr.is_null() {
             return Err("NSWindow pointer is null".to_string());
@@ -244,6 +256,8 @@ pub fn show_window_no_activate_macos(window: &WebviewWindow, topmost: bool) -> R
                 NS_FLOATING_WINDOW_LEVEL
             };
             ns_window.setLevel(level);
+        } else {
+            ns_window.setLevel(0);
         }
         ns_window.orderFrontRegardless();
         Ok(())
@@ -257,7 +271,7 @@ pub fn show_window_focused_macos(
     let win_clone = window.clone();
     let cfg = config.clone();
     run_on_main_sync(window, move |mtm| {
-        apply_ns_window_properties(mtm, &win_clone, &cfg, true)?;
+        apply_ns_window_properties(mtm, &win_clone, &cfg, true, true)?;
         let ptr = ns_window_from_tauri(&win_clone)?;
         if !ptr.is_null() {
             let ns_window: &NSWindow = unsafe { &*(ptr.cast::<NSWindow>()) };
@@ -276,6 +290,8 @@ pub fn hide_window_instant_macos(window: &WebviewWindow) -> Result<(), String> {
         if !ptr.is_null() {
             let ns_window: &NSWindow = unsafe { &*(ptr.cast::<NSWindow>()) };
             let was_key = ns_window.isKeyWindow();
+            ns_window.setIgnoresMouseEvents(true);
+            ns_window.setLevel(0);
             ns_window.orderOut(None);
             if was_key {
                 NSApplication::sharedApplication(mtm).deactivate();

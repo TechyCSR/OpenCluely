@@ -1,3 +1,4 @@
+pub mod altgr;
 pub mod audio;
 pub mod capture;
 pub mod ocr;

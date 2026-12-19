@@ -130,6 +130,17 @@ mod tests {
     }
 
     #[test]
+    fn normalize_pcm_converts_32bit_int_mono() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&(i32::MAX / 2).to_le_bytes());
+        raw.extend_from_slice(&(i32::MIN / 2).to_le_bytes());
+        let out = normalize_pcm_to_16khz_mono(&raw, 1, 32, false, 16_000);
+        assert_eq!(out.len(), 2);
+        assert!((out[0] - 0.5).abs() < 0.001);
+        assert!((out[1] + 0.5).abs() < 0.001);
+    }
+
+    #[test]
     fn normalize_f32_handles_stereo_48k() {
         let samples = vec![0.25f32; 96];
         let out = normalize_f32_to_16khz_mono(&samples, 2, 48_000);

@@ -61,6 +61,10 @@ impl WindowsAudioCapture {
     }
 }
 
+fn wave_format_is_float(fmt: &WaveFormat) -> bool {
+    matches!(fmt.get_subformat(), Ok(SampleType::Float))
+}
+
 fn run_wasapi_loop(
     source: AudioSourceKind,
     stop: &AtomicBool,
@@ -110,13 +114,12 @@ fn run_wasapi_loop(
                 None,
             )
             .map_err(|e| format!("WASAPI fallback init failed: {e}"))?;
-        let raw_fmt = mix_fmt.wave_fmt.Format;
-        let is_float = raw_fmt.wBitsPerSample == 32;
+        let is_float = wave_format_is_float(&mix_fmt);
         (
-            raw_fmt.nChannels as usize,
-            raw_fmt.wBitsPerSample as usize,
+            mix_fmt.get_nchannels() as usize,
+            mix_fmt.get_bitspersample() as usize,
             is_float,
-            raw_fmt.nSamplesPerSec as usize,
+            mix_fmt.get_samplespersec() as usize,
         )
     };
 
@@ -293,5 +296,18 @@ mod tests {
         )
         .expect("healthy stream");
         assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn fallback_format_distinguishes_32bit_float_from_32bit_int_pcm() {
+        let float_32 = WaveFormat::new(32, 32, SampleType::Float, 48_000, 2, None);
+        let int_32 = WaveFormat::new(32, 32, SampleType::Int, 48_000, 2, None);
+        let int_24_in_32 = WaveFormat::new(32, 24, SampleType::Int, 48_000, 2, None);
+        let int_16 = WaveFormat::new(16, 16, SampleType::Int, 48_000, 2, None);
+
+        assert!(wave_format_is_float(&float_32));
+        assert!(!wave_format_is_float(&int_32));
+        assert!(!wave_format_is_float(&int_24_in_32));
+        assert!(!wave_format_is_float(&int_16));
     }
 }

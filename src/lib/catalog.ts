@@ -15,6 +15,7 @@ export const CODING_LANGUAGES: readonly CodingLanguageMeta[] = [
   { id: 'php', label: 'PHP', shortLabel: 'PHP', shikiLang: 'php' },
   { id: 'ruby', label: 'Ruby', shortLabel: 'Rb', shikiLang: 'ruby' },
   { id: 'bash', label: 'Bash', shortLabel: 'Sh', shikiLang: 'bash' },
+  { id: 'pseudocode', label: 'Pseudo Code', shortLabel: 'Pseudo', shikiLang: 'text' },
 ];
 
 export const BUILTIN_SKILLS: readonly SkillMeta[] = [

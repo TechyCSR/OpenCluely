@@ -10,7 +10,9 @@ pub mod window_coordinator;
 
 use ai::providers::verify_provider_api_key;
 use ai::router::{StreamDelta, ai_routes_readiness_error};
-use config::chats::{ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, save_chats};
+use config::chats::{
+    ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, replay_prompt_text, save_chats,
+};
 use config::secrets;
 use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
 use logger::LogEntry;
@@ -236,6 +238,7 @@ fn reset_settings_to_defaults(
         .coordinator
         .apply_stealth_to_all(&app, &next.stealth)?;
     let _ = app.emit("hud:settings-updated", &next);
+    restart_listener_with(&app, &state, &next);
     info!("all settings restored to defaults");
     Ok(build_bootstrap_payload(&state))
 }
@@ -273,16 +276,14 @@ fn update_settings(
     next: AppSettings,
 ) -> Result<StealthStatus, String> {
     save_settings(&app, &next)?;
-    let prev_stealth = {
+    let prev = {
         let mut guard = state
             .settings
             .lock()
             .map_err(|_| "settings lock poisoned".to_string())?;
-        let old = guard.stealth.clone();
-        *guard = next.clone();
-        old
+        std::mem::replace(&mut *guard, next.clone())
     };
-    let stealth = if stealth_hw_changed(&prev_stealth, &next.stealth) {
+    let stealth = if stealth_hw_changed(&prev.stealth, &next.stealth) {
         state
             .coordinator
             .apply_stealth_to_all(&app, &next.stealth)?
@@ -294,7 +295,29 @@ fn update_settings(
         status
     };
     let _ = app.emit("hud:settings-updated", &next);
+    if prev.listener_settings_differ(&next) {
+        restart_listener_with(&app, &state, &next);
+    }
     Ok(stealth)
+}
+
+/// A running listener reads its voice settings once at start, so a change made in any window
+/// (engine, model, language, audio source, pause time, live captions) restarts it with the new
+/// settings.
+fn restart_listener_with(app: &AppHandle, state: &AppState, next: &AppSettings) {
+    if !state.pipeline.is_listening() {
+        return;
+    }
+    // start_listening stops the old listener first (its trailing speech still drains).
+    match state.pipeline.start_listening(app.clone(), next.clone()) {
+        Ok(()) => info!("live audio listening restarted with new voice settings"),
+        Err(err) => {
+            warn!(error = %err, "voice listener restart failed");
+            let _ = state.pipeline.stop_listening();
+            let _ = app.emit("hud:audio-error", &err);
+            let _ = app.emit("hud:listening-changed", false);
+        }
+    }
 }
 
 #[tauri::command]
@@ -322,9 +345,24 @@ fn toggle_hud_visibility(
     state.coordinator.toggle_all_visibility(&app, &stealth)
 }
 
+/// Panic turns Auto-Watch off, so the next tick does not capture the screen and show the deck.
+fn stop_auto_watch(app: &AppHandle, state: &AppState) {
+    let updated = match state.settings.lock() {
+        Ok(mut settings) if settings.live_watch_enabled => {
+            settings.live_watch_enabled = false;
+            settings.clone()
+        }
+        _ => return,
+    };
+    let _ = save_settings(app, &updated);
+    let _ = app.emit("hud:settings-updated", &updated);
+}
+
 fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibilitySnapshot, String> {
     state.panic_generation.fetch_add(1, Ordering::SeqCst);
-    let _ = state.pipeline.stop_listening();
+    // Drop queued audio instead of the graceful drain, which can send speech to a cloud STT.
+    let _ = state.pipeline.abort_listening();
+    stop_auto_watch(app, state);
     state.pipeline.clear_history();
     if let Ok(mut chats) = state.chats.lock() {
         chats.reset_all_sessions();
@@ -333,7 +371,12 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
     }
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     state.typer.cancel();
-    state.coordinator.panic_wipe(app)
+    // Panic also stops an update: a finished install would restart the app and show it again.
+    let _ = state.updater.cancel_download(app);
+    let result = state.coordinator.panic_wipe(app);
+    let whisper = Arc::clone(&state.pipeline.whisper);
+    tauri::async_runtime::spawn_blocking(move || whisper.unload());
+    result
 }
 
 #[tauri::command]
@@ -522,6 +565,12 @@ fn sync_active_chat_history(state: &AppState, store: &ChatStore) {
     state.pipeline.set_history(store.active_history_messages());
 }
 
+/// After the active chat changes, Auto-Watch may send the current screen to that chat once.
+fn switch_active_chat_history(state: &AppState, store: &ChatStore) {
+    sync_active_chat_history(state, store);
+    state.pipeline.reset_watch_baseline();
+}
+
 #[tauri::command]
 fn create_chat_session(app: AppHandle, state: State<AppState>) -> Result<ChatStore, String> {
     let snapshot = {
@@ -531,7 +580,7 @@ fn create_chat_session(app: AppHandle, state: State<AppState>) -> Result<ChatSto
             .map_err(|_| "chats lock poisoned".to_string())?;
         guard.create_session();
         save_chats(&app, &guard)?;
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         guard.clone()
     };
     let _ = app.emit("hud:chats-updated", &snapshot);
@@ -552,7 +601,7 @@ fn select_chat_session(
             .map_err(|_| "chats lock poisoned".to_string())?;
         guard.select_session(&session_id)?;
         save_chats(&app, &guard)?;
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         guard.clone()
     };
     let _ = app.emit("hud:chats-updated", &snapshot);
@@ -572,7 +621,7 @@ fn delete_chat_session(
             .map_err(|_| "chats lock poisoned".to_string())?;
         guard.delete_session(&session_id)?;
         save_chats(&app, &guard)?;
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         guard.clone()
     };
     let _ = app.emit("hud:chats-updated", &snapshot);
@@ -586,7 +635,7 @@ fn clear_session_history(app: AppHandle, state: State<AppState>) {
     if let Ok(mut guard) = state.chats.lock() {
         guard.create_session();
         let _ = save_chats(&app, &guard);
-        sync_active_chat_history(&state, &guard);
+        switch_active_chat_history(&state, &guard);
         let _ = app.emit("hud:chats-updated", &*guard);
     } else {
         state.pipeline.clear_history();
@@ -618,6 +667,7 @@ fn emit_loading_answer_card(
             StoredAnswerEntry {
                 id: request_id.to_string(),
                 prompt: preview_prompt.to_string(),
+                model_prompt: String::new(),
                 source: source.to_string(),
                 skill_id: settings.active_skill.clone(),
                 provider: None,
@@ -714,6 +764,8 @@ async fn dispatch_answer_prompt(
             StoredAnswerEntry {
                 id: req.request_id.clone(),
                 prompt: req.preview_prompt.clone(),
+                // Follow-ups replay this, not the short preview (and never an empty message).
+                model_prompt: replay_prompt_text(&req.prompt, req.image_jpeg.is_some()),
                 source: req.source.clone(),
                 skill_id: settings.active_skill.clone(),
                 provider: None,
@@ -735,9 +787,10 @@ async fn dispatch_answer_prompt(
     if state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
         return Err("Cancelled by panic wipe".to_string());
     }
+    // Auto-Watch ticks and answers that finish capture after a Hide must not show the deck.
     state
         .coordinator
-        .open_answer_deck(app, settings.window_gap_px)?;
+        .open_answer_deck_if_visible(app, settings.window_gap_px)?;
 
     let mut init_payload = serde_json::json!({
         "sessionId": req.session_id,
@@ -757,6 +810,7 @@ async fn dispatch_answer_prompt(
     let mut last_model: Option<String> = None;
     let mut last_latency: Option<u64> = None;
     let mut last_error: Option<String> = None;
+    let mut partial_answer = String::new();
 
     let stream_res = state
         .pipeline
@@ -791,6 +845,11 @@ async fn dispatch_answer_prompt(
                 if let Some(err) = &delta.error {
                     last_error = Some(err.clone());
                 }
+                if delta.kind == "chunk"
+                    && let Some(text) = &delta.text
+                {
+                    partial_answer.push_str(text);
+                }
                 let _ = app.emit_to(
                     "answer",
                     "hud:answer-delta",
@@ -809,7 +868,11 @@ async fn dispatch_answer_prompt(
 
     let (final_content, final_error) = match &stream_res {
         Ok(answer) => (Some(answer.clone()), None),
-        Err(err) => (None, last_error.or_else(|| Some(err.clone()))),
+        // Keep the text that already streamed; a stream cut mid-answer used to blank the entry.
+        Err(err) => (
+            (!partial_answer.is_empty()).then_some(partial_answer),
+            last_error.or_else(|| Some(err.clone())),
+        ),
     };
 
     if let Ok(mut chats) = state.chats.lock() {
@@ -845,6 +908,9 @@ async fn capture_and_solve(
         .map_err(|_| "settings lock poisoned".to_string())?
         .clone();
     if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+        if rect.is_some() {
+            let _ = app.emit_to("pill", "hud:feature-error", &err);
+        }
         return Err(err);
     }
     let (scale, origin_override) = if rect.is_some() {
@@ -1128,6 +1194,21 @@ fn cancel_whisper_download(state: State<AppState>) {
     info!("whisper model download cancelled");
 }
 
+/// Sends one short prompt through a route (Settings -> AI Models -> Test). A key typed in the
+/// field is used before it is saved; otherwise the stored key.
+#[tauri::command]
+async fn test_ai_route(
+    state: State<'_, AppState>,
+    route: config::settings::ProviderRoute,
+    api_key: Option<String>,
+) -> Result<ai::route_test::RouteTestReport, String> {
+    let key = api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| secrets::load_api_key(ai::router::provider_name(route.provider)));
+    ai::route_test::test_route(&state.pipeline.http_client, &route, key.as_deref()).await
+}
+
 #[tauri::command]
 async fn verify_provider_key(
     state: State<'_, AppState>,
@@ -1174,34 +1255,88 @@ fn log_frontend_event(level: String, source: String, message: String) {
     logger::record(&level, &source, &message);
 }
 
-#[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
+/// Accepts only valid `http(s)` URLs with a non-empty host and no control characters,
+/// preventing local file, protocol, or shell-control injection.
+fn checked_web_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
         return Err("Only http/https URLs are permitted".to_string());
     }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| "Only http/https URLs are permitted".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+        return Err("Only http/https URLs are permitted".to_string());
+    }
+    Ok(parsed.into())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let safe_url = checked_web_url(&url)?;
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/c", "start", "", trimmed])
-            .spawn()
-            .map_err(|e| format!("failed opening browser: {e}"))?;
+        // ShellExecuteW passes the URL directly to the default browser handler without invoking cmd.exe,
+        // so `&`, `|`, and `^` in query strings cannot be interpreted as shell command separators.
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::{HSTRING, PCWSTR, w};
+
+        let link = HSTRING::from(safe_url.as_str());
+        // SAFETY: `open` literal and `HSTRING` remain valid NUL-terminated UTF-16 strings across the call.
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                &link,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result.0 as usize;
+        if code <= 32 {
+            return Err(format!(
+                "failed opening browser (ShellExecute error {code})"
+            ));
+        }
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(trimmed)
+            .arg(&safe_url)
             .spawn()
             .map_err(|e| format!("failed opening browser: {e}"))?;
     }
     #[cfg(target_os = "linux")]
     {
         std::process::Command::new("xdg-open")
-            .arg(trimmed)
+            .arg(&safe_url)
             .spawn()
             .map_err(|e| format!("failed opening browser: {e}"))?;
     }
     Ok(())
+}
+
+/// Model ids that the provider lists, for the model picker of a route. A key typed in the
+/// field is used before it is saved; otherwise the stored key.
+#[tauri::command]
+async fn list_provider_models(
+    state: State<'_, AppState>,
+    provider: LlmProviderId,
+    api_key: Option<String>,
+    base_url: Option<String>,
+) -> Result<Vec<String>, String> {
+    let key = api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| secrets::load_api_key(ai::router::provider_name(provider)));
+    ai::model_list::list_provider_models(
+        &state.pipeline.http_client,
+        provider,
+        base_url.as_deref(),
+        key.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1255,7 +1390,7 @@ async fn auto_type_text(
 
         let total_chars = build_typer_steps(&text).len();
         if total_chars == 0 {
-            return Err("Code snippet is empty — nothing to auto-type.".to_string());
+            return Err("Code snippet is empty: nothing to auto-type.".to_string());
         }
         if state.typer.is_active() {
             return Err("Auto-typer is already active.".to_string());
@@ -1278,7 +1413,8 @@ async fn auto_type_text(
                         remaining_secs: Some(rem),
                     },
                 );
-                for _ in 0..20 {
+                // Check Esc every 10 ms, so a short tap during the countdown is not missed.
+                for _ in 0..100 {
                     if typer.current_generation() != expected_gen || typer.is_aborted() {
                         aborted = true;
                         break;
@@ -1286,7 +1422,7 @@ async fn auto_type_text(
                     if typer.should_skip_countdown() {
                         break;
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 }
                 if aborted || typer.should_skip_countdown() {
                     break;
@@ -1362,14 +1498,14 @@ fn handle_typer_result(app: &AppHandle, err: String, fallback_text: &str) -> Res
     if err.contains("Administrator") {
         let _ = app.clipboard().write_text(fallback_text);
         return Err(
-            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard — press Ctrl+V to paste, or run OpenCluely V2 as Administrator."
+            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard: press Ctrl+V to paste, or run OpenCluely V2 as Administrator."
                 .to_string(),
         );
     }
     if err.contains("Accessibility") {
         let _ = app.clipboard().write_text(fallback_text);
         return Err(
-            "Accessibility permission required for Auto-Type on macOS. Snippet copied to clipboard — press Cmd+V to paste, or enable OpenCluely in System Settings > Privacy & Security > Accessibility."
+            "Accessibility permission required for Auto-Type on macOS. Snippet copied to clipboard: press Cmd+V to paste, or enable OpenCluely in System Settings > Privacy & Security > Accessibility."
                 .to_string(),
         );
     }
@@ -1392,7 +1528,7 @@ async fn start_tap_type(
     {
         use platform::typer_common::build_typer_steps;
         if build_typer_steps(&text).is_empty() {
-            return Err("Code snippet is empty — nothing to tap-type.".to_string());
+            return Err("Code snippet is empty: nothing to tap-type.".to_string());
         }
         if state.typer.is_active() {
             state.typer.cancel();
@@ -1550,12 +1686,26 @@ async fn install_app_update(
     state: State<'_, AppState>,
 ) -> Result<AppUpdateState, String> {
     let pipeline = Arc::clone(&state.pipeline);
-    state
+    let install_attempted = AtomicBool::new(false);
+    let result = state
         .updater
-        .install_update(&app, move || {
+        .install_update(&app, || {
+            install_attempted.store(true, Ordering::SeqCst);
             let _ = pipeline.stop_listening();
+            let _ = app.emit("hud:listening-changed", false);
         })
-        .await
+        .await;
+    // Once the installer starts, the plugin exits the app. Back here after `before_install`
+    // means the installer did not start, but the plugin had already hidden every window.
+    if install_attempted.load(Ordering::SeqCst) {
+        let stealth = state
+            .settings
+            .lock()
+            .map(|s| s.stealth.clone())
+            .unwrap_or_default();
+        let _ = state.coordinator.reshow_after_external_hide(&app, &stealth);
+    }
+    result
 }
 
 #[tauri::command]
@@ -1607,6 +1757,12 @@ fn register_global_shortcuts(app: &AppHandle) {
                         .toggle_all_visibility(app_handle, &stealth);
                 }
                 "panic" => {
+                    // Windows reports AltGr as Ctrl+Alt, and AltGr+Q types "@" on German
+                    // layouts: type the character instead of wiping the session.
+                    #[cfg(windows)]
+                    if platform::windows::altgr::retype_altgr_q() {
+                        return;
+                    }
                     let _ = execute_panic_wipe(app_handle, &state);
                 }
                 "click_through" => {
@@ -1746,6 +1902,16 @@ pub fn run() {
                 tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
                 let _ = st.updater.check_for_update(&startup_handle, true).await;
             });
+            let whisper_idle = Arc::clone(&app.state::<AppState>().pipeline.whisper);
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                interval.tick().await;
+                loop {
+                    interval.tick().await;
+                    whisper_idle.unload_if_idle();
+                }
+            });
             info!("OpenCluely V2 HUD & Native Core active");
             Ok(())
         })
@@ -1808,8 +1974,10 @@ pub fn run() {
             clear_app_logs,
             log_frontend_event,
             open_external_url,
+            test_ai_route,
             get_candidate_profile,
             save_candidate_profile,
+            list_provider_models,
             save_skill_prompt,
             auto_type_text,
             start_tap_type,
@@ -1843,4 +2011,47 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_must_be_web_links() {
+        for url in [
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "C:\\Windows\\notepad.exe",
+            "https://",
+            "http://",
+            "https://example.com/\r\ncalc",
+            "https://example.com/\0calc",
+            "",
+            "   ",
+        ] {
+            assert!(
+                open_external_url(url.to_string()).is_err(),
+                "{url:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn web_links_keep_query_parameters_and_shell_metacharacters_intact() {
+        assert_eq!(
+            checked_web_url("  https://github.com/TechyCSR/OpenCluely/issues?q=is%3Aopen&page=2 ")
+                .as_deref(),
+            Ok("https://github.com/TechyCSR/OpenCluely/issues?q=is%3Aopen&page=2")
+        );
+        assert_eq!(
+            checked_web_url("https://example.com/?a=1&calc").as_deref(),
+            Ok("https://example.com/?a=1&calc")
+        );
+        assert_eq!(
+            checked_web_url("http://127.0.0.1:1420/").as_deref(),
+            Ok("http://127.0.0.1:1420/")
+        );
+    }
 }

@@ -163,8 +163,10 @@ jobs:
           $prev = git describe --tags --abbrev=0 HEAD~1 2>$null
           if ($prev) {
             $log = git log "$prev..HEAD" --pretty=format:"%s" --no-merges
+            $contribRaw = git log "$prev..HEAD" --pretty=format:"%an|%ae`n%(trailers:key=Co-authored-by,valueonly)" --no-merges
           } else {
             $log = git log HEAD --pretty=format:"%s" --no-merges -n 40
+            $contribRaw = git log HEAD --pretty=format:"%an|%ae`n%(trailers:key=Co-authored-by,valueonly)" --no-merges -n 40
           }
 
           $feat = @(); $fix = @(); $docs = @(); $other = @()
@@ -173,6 +175,28 @@ jobs:
             elseif ($line -match '^fix') { $fix += "- $line" }
             elseif ($line -match '^docs|^chore\(readme\)') { $docs += "- $line" }
             elseif ($line.Trim()) { $other += "- $line" }
+          }
+
+          $seenContribs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          $contributors = @()
+          foreach ($raw in $contribRaw) {
+            $entry = $raw.Trim()
+            if (-not $entry -or $entry -match '\[bot\]|noreply@anthropic\.com|noreply@openai\.com') { continue }
+            $handle = $null
+            if ($entry -match '(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com') {
+              $handle = "@$($Matches[1])"
+            } elseif ($entry -match 'csr\.info\.in@gmail\.com|^CSR\|') {
+              $handle = "@TechyCSR"
+            } elseif ($entry -match 'ypranay56@gmail\.com|^Dev-On-Repeat\|') {
+              $handle = "@Dev-On-Repeat"
+            } elseif ($entry -match '^([^|<]+)') {
+              $name = $Matches[1].Trim()
+              if ($name -match '^[A-Za-z0-9][A-Za-z0-9-]*$') { $handle = "@$name" }
+              elseif ($name) { $handle = $name }
+            }
+            if ($handle -and $seenContribs.Add($handle)) {
+              $contributors += $handle
+            }
           }
 
           $lines = @(
@@ -189,6 +213,9 @@ jobs:
           if ($fix) { $lines += @("### Fixes") + $fix + @("") }
           if ($docs) { $lines += @("### Docs") + $docs + @("") }
           if ($other) { $lines += @("### Other") + $other + @("") }
+          if ($contributors) {
+            $lines += @("### Contributors") + ($contributors | ForEach-Object { "- $_" }) + @("")
+          }
 
           [System.IO.File]::WriteAllText("$PWD/RELEASE_NOTES.md", ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
 

@@ -1,5 +1,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+/// How often the typer checks Esc and modifier keys while it waits.
+pub const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Normalizes CRLF line endings while preserving every line's exact leading indentation.
 pub fn prepare_typer_text(raw: &str, _trim_auto_indent: bool) -> String {
@@ -9,7 +13,38 @@ pub fn prepare_typer_text(raw: &str, _trim_auto_indent: bool) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TyperStep {
     Char(char),
-    Newline { indent: String },
+    Newline {
+        indent: String,
+    },
+    /// An opening bracket that ends its line, so its closer comes on a later line.
+    BlockOpen(char),
+}
+
+/// The closer of a bracket that editors close by themselves.
+pub fn closing_bracket(open: char) -> Option<char> {
+    match open {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        _ => None,
+    }
+}
+
+/// Pushes the characters of one line. An opening bracket that is the last non-blank character
+/// becomes a `BlockOpen` step.
+fn push_line_chars(steps: &mut Vec<TyperStep>, content: &str) {
+    let last_non_blank = content
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| c != ' ' && c != '\t')
+        .map(|(i, _)| i);
+    for (i, ch) in content.char_indices() {
+        if Some(i) == last_non_blank && closing_bracket(ch).is_some() {
+            steps.push(TyperStep::BlockOpen(ch));
+        } else {
+            steps.push(TyperStep::Char(ch));
+        }
+    }
 }
 
 /// Tokenizes code into characters and atomic `Newline { indent }` steps so indentation stays exact across all languages.
@@ -19,18 +54,14 @@ pub fn build_typer_steps(raw: &str) -> Vec<TyperStep> {
     let mut steps = Vec::new();
 
     if let Some(first) = lines.next() {
-        for ch in first.chars() {
-            steps.push(TyperStep::Char(ch));
-        }
+        push_line_chars(&mut steps, first);
     }
 
     for line in lines {
         let indent_end = line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len());
         let indent = line[..indent_end].to_string();
         steps.push(TyperStep::Newline { indent });
-        for ch in line[indent_end..].chars() {
-            steps.push(TyperStep::Char(ch));
-        }
+        push_line_chars(&mut steps, &line[indent_end..]);
     }
 
     steps
@@ -123,13 +154,21 @@ mod tests {
             .iter()
             .filter_map(|s| match s {
                 TyperStep::Newline { indent } => Some(indent.clone()),
-                TyperStep::Char(_) => None,
+                TyperStep::Char(_) | TyperStep::BlockOpen(_) => None,
             })
             .collect();
         assert_eq!(
             newlines,
             vec!["    ", "        ", "            ", "        "]
         );
+    }
+
+    #[test]
+    fn build_typer_steps_marks_block_openers_at_line_end() {
+        let steps = build_typer_steps("if (a && b) {\n    return [1, 2];\n}");
+        assert!(steps.contains(&TyperStep::BlockOpen('{')));
+        assert!(!steps.contains(&TyperStep::BlockOpen('(')));
+        assert!(!steps.contains(&TyperStep::BlockOpen('[')));
     }
 
     #[test]

@@ -59,6 +59,19 @@ struct CoordinatorState {
     pill_origin: Option<(i32, i32)>,
     pill_popover_open: bool,
     pill_banner_open: bool,
+    stealth_config: StealthConfig,
+}
+
+impl CoordinatorState {
+    /// Returns true when a background answer may show the deck now. While the HUD is hidden
+    /// it only marks the deck open, so the deck comes back with the next Show.
+    fn deck_may_show_now(&mut self) -> bool {
+        if self.hud_visible {
+            return true;
+        }
+        self.answer_open = true;
+        false
+    }
 }
 
 impl Default for CoordinatorState {
@@ -74,6 +87,7 @@ impl Default for CoordinatorState {
             pill_origin: None,
             pill_popover_open: false,
             pill_banner_open: false,
+            stealth_config: StealthConfig::default(),
         }
     }
 }
@@ -155,6 +169,9 @@ impl WindowCoordinator {
         app: &AppHandle,
         settings: &AppSettings,
     ) -> Result<StealthStatus, String> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = settings.stealth.clone();
+        }
         let mut pill_status: Option<StealthStatus> = None;
 
         for label in ALL_OVERLAY_LABELS {
@@ -164,6 +181,9 @@ impl WindowCoordinator {
                 let st = apply_window_stealth_state(&win, &per_win, allow_focus)?;
                 if label == "pill" {
                     pill_status = Some(st);
+                } else {
+                    // Enforce hidden WebView2/non-topmost/click-transparent state at startup.
+                    let _ = hide_instant(&win);
                 }
             }
         }
@@ -175,7 +195,8 @@ impl WindowCoordinator {
                 guard.pill_origin = Some((x, y));
                 guard.hud_visible = true;
             }
-            show_no_activate(&pill, true)?;
+            let per_win = per_window_stealth_config("pill", &settings.stealth);
+            show_no_activate(&pill, true, &per_win, false)?;
         }
 
         if !settings.onboarding_completed
@@ -195,8 +216,10 @@ impl WindowCoordinator {
 
     /// Re-asserts startup onboarding/pill surfaces once the OS event loop and WebViews have booted.
     pub fn ensure_startup_surfaces(&self, app: &AppHandle, settings: &AppSettings) {
+        let snap = self.snapshot();
         if !settings.onboarding_completed
-            && self.snapshot().hud_visible
+            && snap.hud_visible
+            && snap.onboarding_open
             && let Some(onboarding) = app.get_webview_window("onboarding")
         {
             let _ = onboarding.center();
@@ -209,6 +232,9 @@ impl WindowCoordinator {
         app: &AppHandle,
         config: &StealthConfig,
     ) -> Result<StealthStatus, String> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = config.clone();
+        }
         let snap = self.snapshot();
         let mut pill_status: Option<StealthStatus> = None;
         for label in ALL_OVERLAY_LABELS {
@@ -239,6 +265,7 @@ impl WindowCoordinator {
                 .state
                 .lock()
                 .map_err(|_| "coordinator lock poisoned".to_string())?;
+            guard.stealth_config = stealth.clone();
             let next = !guard.hud_visible;
             guard.hud_visible = next;
             if !next {
@@ -275,20 +302,8 @@ impl WindowCoordinator {
                 }
             }
         } else {
-            if let Some(pill) = app.get_webview_window("pill") {
-                show_no_activate(&pill, true)?;
-            }
-            if answer_open && let Some(answer) = app.get_webview_window("answer") {
-                show_no_activate(&answer, true)?;
-            }
-            if settings_open && let Some(settings_win) = app.get_webview_window("settings") {
-                set_focus_unlock_flag(true);
-                show_focused_window(&settings_win, stealth)?;
-            }
-            if onboarding_open && let Some(onboarding) = app.get_webview_window("onboarding") {
-                set_focus_unlock_flag(true);
-                show_focused_window(&onboarding, stealth)?;
-            }
+            let labels = windows_to_show(true, answer_open, settings_open, onboarding_open);
+            self.show_windows(app, stealth, &labels)?;
         }
 
         let snap = self.snapshot();
@@ -313,10 +328,59 @@ impl WindowCoordinator {
         }
         if let Some(pill) = app.get_webview_window("pill") {
             let _ = self.sync_pill_height(&pill);
-            show_no_activate(&pill, true)?;
+            let per_win = per_window_stealth_config("pill", stealth);
+            show_no_activate(&pill, true, &per_win, false)?;
         }
         self.emit_visibility(app);
         Ok(true)
+    }
+
+    /// Shows the HUD windows again after something outside the coordinator hid them all. The
+    /// updater plugin hides every window before it starts the installer, and the app keeps
+    /// running when the installer does not start. A HUD that the user hid stays hidden.
+    pub fn reshow_after_external_hide(
+        &self,
+        app: &AppHandle,
+        stealth: &StealthConfig,
+    ) -> Result<HudVisibilitySnapshot, String> {
+        let snap = self.snapshot();
+        let labels = windows_to_show(
+            snap.hud_visible,
+            snap.answer_open,
+            snap.settings_open,
+            snap.onboarding_open,
+        );
+        self.show_windows(app, stealth, &labels)?;
+        self.emit_visibility(app);
+        Ok(snap)
+    }
+
+    fn show_windows(
+        &self,
+        app: &AppHandle,
+        stealth: &StealthConfig,
+        labels: &[&str],
+    ) -> Result<(), String> {
+        let focus_unlocked = if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = stealth.clone();
+            guard.focus_unlocked
+        } else {
+            false
+        };
+        for &label in labels {
+            let Some(win) = app.get_webview_window(label) else {
+                continue;
+            };
+            if matches!(label, "settings" | "onboarding") {
+                set_focus_unlock_flag(true);
+                show_focused_window(&win, stealth)?;
+            } else {
+                let per_win = per_window_stealth_config(label, stealth);
+                let allow_focus = label == "answer" && focus_unlocked;
+                show_no_activate(&win, true, &per_win, allow_focus)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn panic_wipe(&self, app: &AppHandle) -> Result<HudVisibilitySnapshot, String> {
@@ -431,11 +495,18 @@ impl WindowCoordinator {
             .get_webview_window("answer")
             .ok_or_else(|| "answer window unavailable".to_string())?;
 
-        let (banner_open, focus_allowed) = self
+        let (banner_open, was_hud_visible, focus_allowed, stealth_cfg) = self
             .state
             .lock()
-            .map(|g| (g.pill_banner_open, g.focus_unlocked))
-            .unwrap_or((false, false));
+            .map(|g| {
+                (
+                    g.pill_banner_open,
+                    g.hud_visible,
+                    g.focus_unlocked,
+                    g.stealth_config.clone(),
+                )
+            })
+            .unwrap_or_else(|_| (false, true, false, StealthConfig::default()));
         set_focusable_flag(&answer, focus_allowed);
 
         #[cfg(target_os = "macos")]
@@ -560,7 +631,14 @@ impl WindowCoordinator {
             )?;
         }
 
-        show_no_activate(&answer, true)?;
+        let pill_visible = self.is_window_actually_visible(app, "pill");
+        if should_restore_pill_with_deck(was_hud_visible, pill_visible) {
+            let _ = self.sync_pill_height(&pill);
+            let pill_stealth = per_window_stealth_config("pill", &stealth_cfg);
+            let _ = show_no_activate(&pill, true, &pill_stealth, false);
+        }
+        let per_win = per_window_stealth_config("answer", &stealth_cfg);
+        show_no_activate(&answer, true, &per_win, focus_allowed)?;
 
         if let Ok(mut guard) = self.state.lock() {
             guard.answer_open = true;
@@ -568,6 +646,23 @@ impl WindowCoordinator {
         }
         self.emit_visibility(app);
         Ok(())
+    }
+
+    /// Opens the deck for an answer that the user did not just ask for on screen: an Auto-Watch
+    /// tick, or an answer that finishes after the user hid the HUD during capture. It never
+    /// shows the deck while the HUD is hidden.
+    pub fn open_answer_deck_if_visible(&self, app: &AppHandle, gap_px: u32) -> Result<(), String> {
+        let show_now = self
+            .state
+            .lock()
+            .map_err(|_| "coordinator lock poisoned".to_string())?
+            .deck_may_show_now();
+        if show_now {
+            self.open_answer_deck(app, gap_px)
+        } else {
+            self.emit_visibility(app);
+            Ok(())
+        }
     }
 
     pub fn close_answer_deck(&self, app: &AppHandle) -> Result<(), String> {
@@ -707,7 +802,8 @@ impl WindowCoordinator {
                 show_focused_window(&win, stealth)?;
             } else {
                 set_focusable_flag(&win, false);
-                show_no_activate(&win, true)?;
+                let per_win = per_window_stealth_config(label, stealth);
+                show_no_activate(&win, true, &per_win, false)?;
             }
         } else {
             if matches!(label, "snipper" | "answer") {
@@ -716,6 +812,7 @@ impl WindowCoordinator {
             hide_instant(&win)?;
         }
         if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = stealth.clone();
             match label {
                 "answer" => guard.answer_open = visible,
                 "settings" => guard.settings_open = visible,
@@ -746,6 +843,7 @@ impl WindowCoordinator {
         set_focus_unlock_flag(unlocked);
         if let Ok(mut guard) = self.state.lock() {
             guard.focus_unlocked = unlocked;
+            guard.stealth_config = settings.stealth.clone();
         }
         let win = app
             .get_webview_window(label)
@@ -894,18 +992,23 @@ fn show_focused_window(window: &WebviewWindow, config: &StealthConfig) -> Result
     }
 }
 
-fn show_no_activate(window: &WebviewWindow, topmost: bool) -> Result<(), String> {
+fn show_no_activate(
+    window: &WebviewWindow,
+    topmost: bool,
+    config: &StealthConfig,
+    allow_focus: bool,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        show_window_no_activate(window, topmost)
+        show_window_no_activate(window, topmost, config, allow_focus)
     }
     #[cfg(target_os = "macos")]
     {
-        show_window_no_activate_macos(window, topmost)
+        show_window_no_activate_macos(window, topmost, config, allow_focus)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        let _ = topmost;
+        let _ = (topmost, config, allow_focus);
         window.show().map_err(|e| e.to_string())
     }
 }
@@ -1089,6 +1192,34 @@ fn should_restore_hud_on_relaunch(hud_visible: bool, pill_actually_visible: bool
     !hud_visible || !pill_actually_visible
 }
 
+fn should_restore_pill_with_deck(hud_visible: bool, pill_actually_visible: bool) -> bool {
+    !hud_visible || !pill_actually_visible
+}
+
+/// The windows that a visible HUD shows, in order: the pill, then each window that is open.
+/// A hidden HUD shows none.
+fn windows_to_show(
+    hud_visible: bool,
+    answer_open: bool,
+    settings_open: bool,
+    onboarding_open: bool,
+) -> Vec<&'static str> {
+    if !hud_visible {
+        return Vec::new();
+    }
+    let mut labels = vec!["pill"];
+    if answer_open {
+        labels.push("answer");
+    }
+    if settings_open {
+        labels.push("settings");
+    }
+    if onboarding_open {
+        labels.push("onboarding");
+    }
+    labels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1098,6 +1229,21 @@ mod tests {
         assert!(should_restore_hud_on_relaunch(false, false));
         assert!(should_restore_hud_on_relaunch(true, false));
         assert!(!should_restore_hud_on_relaunch(true, true));
+    }
+
+    #[test]
+    fn reshow_brings_back_open_windows_but_not_a_hidden_hud() {
+        // Install clicked in Settings, then the installer did not start.
+        assert_eq!(
+            windows_to_show(true, false, true, false),
+            vec!["pill", "settings"]
+        );
+        assert_eq!(
+            windows_to_show(true, true, false, true),
+            vec!["pill", "answer", "onboarding"]
+        );
+        // The user hid the HUD during the download: nothing comes back.
+        assert!(windows_to_show(false, true, true, true).is_empty());
     }
 
     #[test]
@@ -1115,6 +1261,21 @@ mod tests {
     }
 
     #[test]
+    fn background_answers_do_not_show_the_deck_while_the_hud_is_hidden() {
+        let mut visible = CoordinatorState::default();
+        assert!(visible.deck_may_show_now());
+
+        let mut hidden = CoordinatorState {
+            hud_visible: false,
+            ..CoordinatorState::default()
+        };
+        assert!(!hidden.deck_may_show_now());
+        assert!(!hidden.hud_visible);
+        // The deck is marked open, so it comes back with the next Show.
+        assert!(hidden.answer_open);
+    }
+
+    #[test]
     fn stealth_hw_changed_ignores_opacity_only_slider_changes() {
         let mut next = StealthConfig {
             opacity: 0.55,
@@ -1124,5 +1285,32 @@ mod tests {
 
         next.click_through = true;
         assert!(stealth_hw_changed(&StealthConfig::default(), &next));
+    }
+
+    #[test]
+    fn initially_hidden_windows_do_not_boot_always_on_top() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("app.windows array");
+        for win in windows {
+            let visible = win["visible"].as_bool().unwrap_or(true);
+            let always_on_top = win["alwaysOnTop"].as_bool().unwrap_or(false);
+            if !visible {
+                assert!(
+                    !always_on_top,
+                    "hidden window `{}` must not boot with alwaysOnTop=true",
+                    win["label"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opening_answer_deck_while_hud_or_pill_hidden_restores_pill() {
+        assert!(should_restore_pill_with_deck(false, false));
+        assert!(should_restore_pill_with_deck(true, false));
+        assert!(!should_restore_pill_with_deck(true, true));
     }
 }

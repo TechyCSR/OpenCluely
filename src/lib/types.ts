@@ -11,7 +11,12 @@ export type LlmProviderId =
   | 'ollama'
   | 'custom';
 
-export type SttEngineMode = 'local_whisper' | 'groq_whisper' | 'deepgram' | 'azure_rest';
+export type SttEngineMode =
+  | 'local_whisper'
+  | 'groq_whisper'
+  | 'deepgram'
+  | 'azure_rest'
+  | 'gemini_live';
 
 export type WhisperModelId = 'base.en.q5_1' | 'small.q5_0' | 'large-v3-turbo-q5_0';
 
@@ -65,6 +70,12 @@ export interface ProviderRoute {
   model: string;
   baseUrl?: string;
   enabled: boolean;
+}
+
+/** Reply of one short test prompt sent through a route. */
+export interface RouteTestReport {
+  reply: string;
+  elapsedMs: number;
 }
 
 export interface AnswerEntry {
@@ -204,8 +215,11 @@ export interface AppSettings {
   audioSourceMode: AudioSourceMode;
   sttEngine: SttEngineMode;
   whisperModel: WhisperModelId;
+  /** Live API model for the Gemini Live voice engine. */
+  geminiLiveModel: string;
   whisperLanguage: string;
   vadSilenceMs: number;
+  liveCaptions: boolean;
   ocrPreferTextFastPath: boolean;
   liveWatchEnabled: boolean;
   liveWatchIntervalMs: number;

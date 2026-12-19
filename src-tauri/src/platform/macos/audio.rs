@@ -442,7 +442,7 @@ impl AudioCapture for MacosAudioCapture {
 
             let host = cpal::default_host();
             let device = host.default_input_device().ok_or_else(|| {
-                "No macOS microphone input device available — check System Settings > Sound & Privacy."
+                "No macOS microphone input device available; check System Settings > Sound & Privacy."
                     .to_string()
             })?;
             handles.push(spawn_cpal_input_worker(

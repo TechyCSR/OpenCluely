@@ -77,6 +77,14 @@ impl DownloadControl {
     }
 }
 
+/// The language to give whisper.cpp: any code or name it knows ("it", "italian"),
+/// or None to auto-detect ("auto", empty, or a value whisper.cpp does not know).
+fn whisper_language(language: &str) -> Option<String> {
+    let lang = language.trim().to_ascii_lowercase();
+    (lang != "auto" && !lang.contains('\0') && whisper_rs::get_lang_id(&lang).is_some())
+        .then_some(lang)
+}
+
 pub fn model_metadata(id: WhisperModelId) -> (&'static str, &'static str, u32) {
     match id {
         WhisperModelId::BaseEnQ5 => (
@@ -95,6 +103,10 @@ pub fn model_metadata(id: WhisperModelId) -> (&'static str, &'static str, u32) {
             574,
         ),
     }
+}
+
+fn should_unload_after_idle(elapsed: Duration, threshold: Duration) -> bool {
+    elapsed >= threshold
 }
 
 struct LoadedWhisper {
@@ -146,16 +158,20 @@ impl WhisperEngine {
     }
 
     pub fn unload_if_idle(&self) {
-        if let Ok(mut guard) = self.loaded.lock()
+        if let Ok(mut guard) = self.loaded.try_lock()
             && let Some(active) = guard.as_ref()
-            && active.last_used.elapsed() >= self.idle_unload_after
+            && should_unload_after_idle(active.last_used.elapsed(), self.idle_unload_after)
         {
+            tracing::info!(model = ?active.model_id, "unloaded idle Whisper GGML model from RAM");
             *guard = None;
         }
     }
 
     pub fn unload(&self) {
         if let Ok(mut guard) = self.loaded.lock() {
+            if let Some(active) = guard.as_ref() {
+                tracing::info!(model = ?active.model_id, "unloaded Whisper GGML model from RAM");
+            }
             *guard = None;
         }
     }
@@ -218,21 +234,12 @@ impl WhisperEngine {
         params.set_no_context(true);
         params.set_suppress_blank(true);
 
-        let normalized_lang = language.trim().to_ascii_lowercase();
-        if normalized_lang.is_empty() || normalized_lang == "auto" {
-            params.set_detect_language(true);
-            params.set_language(None);
-        } else {
-            params.set_detect_language(false);
-            params.set_language(Some(match normalized_lang.as_str() {
-                "en" | "english" => "en",
-                "hi" | "hindi" => "hi",
-                "es" | "spanish" => "es",
-                "fr" | "french" => "fr",
-                "de" | "german" => "de",
-                _ => "en",
-            }));
-        }
+        let language = whisper_language(language);
+        // detect_language must stay false: when true, whisper.cpp stops right after
+        // detecting the language and returns no text. A None language alone makes
+        // whisper.cpp detect the language and then transcribe.
+        params.set_detect_language(false);
+        params.set_language(language.as_deref());
 
         state
             .full(params, samples_16khz)
@@ -250,6 +257,8 @@ impl WhisperEngine {
                 }
             }
         }
+        drop(state);
+        active.last_used = Instant::now();
 
         if is_whisper_hallucination(&out) {
             return Ok(String::new());
@@ -500,5 +509,43 @@ mod tests {
         ctrl.cancel();
         assert!(ctrl.is_cancelled());
         assert!(!ctrl.is_paused());
+    }
+
+    #[test]
+    fn idle_unload_policy_respects_threshold() {
+        let threshold = Duration::from_secs(180);
+        assert!(!should_unload_after_idle(
+            Duration::from_secs(179),
+            threshold
+        ));
+        assert!(should_unload_after_idle(threshold, threshold));
+        assert!(should_unload_after_idle(
+            Duration::from_secs(240),
+            threshold
+        ));
+    }
+
+    #[test]
+    fn unload_is_safe_and_non_blocking_when_idle_or_locked() {
+        let dir = std::env::temp_dir().join("opencluely-whisper-unload-test");
+        let engine = WhisperEngine::new(dir.clone());
+        engine.unload_if_idle();
+        engine.unload();
+
+        // Simulate active transcription holding the mutex: unload_if_idle must not block.
+        let guard = engine.loaded.lock().expect("lock loaded mutex");
+        engine.unload_if_idle();
+        drop(guard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn whisper_language_keeps_known_languages_and_auto_detects_the_rest() {
+        assert_eq!(whisper_language(" IT "), Some("it".to_string()));
+        assert_eq!(whisper_language("italian"), Some("italian".to_string()));
+        assert_eq!(whisper_language("en"), Some("en".to_string()));
+        assert_eq!(whisper_language("auto"), None);
+        assert_eq!(whisper_language(""), None);
+        assert_eq!(whisper_language("klingon"), None);
     }
 }
