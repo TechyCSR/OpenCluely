@@ -895,6 +895,9 @@ async fn capture_and_solve(
         .map_err(|_| "settings lock poisoned".to_string())?
         .clone();
     if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+        if rect.is_some() {
+            let _ = app.emit_to("pill", "hud:feature-error", &err);
+        }
         return Err(err);
     }
     let (scale, origin_override) = if rect.is_some() {

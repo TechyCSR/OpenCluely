@@ -11,14 +11,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, 
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IsWindowVisible,
-    LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, SM_SWAPBUTTON, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+    GetWindowRect, GetWindowThreadProcessId, HTCLIENT, HTTRANSPARENT, HWND_BOTTOM, HWND_NOTOPMOST,
+    HWND_TOPMOST, IDC_ARROW, IsWindowVisible, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
+    SET_WINDOW_POS_FLAGS, SM_SWAPBUTTON, STYLESTRUCT, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
     SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
     SWP_NOSIZE, SWP_NOZORDER, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE, WM_DISPLAYCHANGE, WM_DWMCOMPOSITIONCHANGED, WM_MOUSEACTIVATE, WM_NCDESTROY,
-    WM_SETCURSOR, WM_SETTINGCHANGE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WM_NCHITTEST, WM_SETCURSOR, WM_SETTINGCHANGE, WM_STYLECHANGING, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 const SUBCLASS_ID: usize = 0x0C10_E11A;
@@ -265,6 +266,38 @@ pub fn compute_ex_style_bits(
     style
 }
 
+/// Ensures hidden overlay windows drop topmost/appwindow bits and remain click-transparent.
+pub fn compute_hidden_ex_style_bits(current_ex_style: isize) -> isize {
+    let mut style = current_ex_style;
+    style |= (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+    style &= !((WS_EX_APPWINDOW.0 | WS_EX_TOPMOST.0) as isize);
+    style
+}
+
+/// Chooses active stealth styles when visible, or pass-through non-topmost styles when hidden.
+pub fn compute_ex_style_for_visibility(
+    current_ex_style: isize,
+    config: &StealthConfig,
+    focus_unlocked: bool,
+    is_visible: bool,
+) -> isize {
+    if is_visible {
+        compute_ex_style_bits(current_ex_style, config, focus_unlocked)
+    } else {
+        compute_hidden_ex_style_bits(current_ex_style)
+    }
+}
+
+/// Returns the Z-order insert target and flags for `SetWindowPos` moves/resizes so hidden windows
+/// never re-acquire `HWND_TOPMOST`.
+pub fn rect_set_window_pos_params(is_visible: bool) -> (Option<HWND>, SET_WINDOW_POS_FLAGS) {
+    if is_visible {
+        (Some(HWND_TOPMOST), SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+    } else {
+        (None, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+    }
+}
+
 unsafe extern "system" fn overlay_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -274,6 +307,17 @@ unsafe extern "system" fn overlay_subclass_proc(
     _ref_data: usize,
 ) -> LRESULT {
     match msg {
+        WM_NCHITTEST => {
+            if unsafe { !IsWindowVisible(hwnd).as_bool() } {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+        }
+        WM_STYLECHANGING => {
+            if wparam.0 == (GWL_EXSTYLE.0 as usize) && lparam.0 != 0 {
+                let styles = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
+                styles.styleNew = (styles.styleNew | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
+            }
+        }
         WM_MOUSEACTIVATE => {
             if NON_ACTIVATING_LOCK.load(Ordering::Acquire) && hwnd_has_noactivate(hwnd) {
                 return LRESULT(MA_NOACTIVATE as isize);
@@ -336,16 +380,42 @@ fn ensure_subclass_installed(hwnd: HWND) {
     }
 }
 
-pub fn show_window_no_activate(window: &WebviewWindow, topmost: bool) -> Result<(), String> {
+pub fn show_window_no_activate(
+    window: &WebviewWindow,
+    topmost: bool,
+    config: &StealthConfig,
+    allow_focus: bool,
+) -> Result<(), String> {
+    let cfg = config.clone();
     run_on_owning_thread(window, move |win| {
         let hwnd = to_win32_hwnd(win)?;
+        ensure_subclass_installed(hwnd);
+        let _ = win.set_always_on_top(topmost);
+        let _ = win.set_ignore_cursor_events(cfg.click_through);
+        unsafe {
+            let affinity = if cfg.exclude_from_capture {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            };
+            let _ = SetWindowDisplayAffinity(hwnd, affinity);
+            let current_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next_ex = compute_ex_style_bits(current_ex, &cfg, allow_focus);
+            if next_ex != current_ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+            }
+            if (next_ex & (WS_EX_LAYERED.0 as isize)) != 0 {
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            }
+        }
+        let _ = win.as_ref().show();
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let z_insert = if topmost { Some(HWND_TOPMOST) } else { None };
             let flags = if topmost {
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED
             } else {
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
             };
             SetWindowPos(hwnd, z_insert, 0, 0, 0, 0, flags)
                 .map_err(|e| format!("SetWindowPos show failed: {e}"))?;
@@ -357,10 +427,45 @@ pub fn show_window_no_activate(window: &WebviewWindow, topmost: bool) -> Result<
 pub fn hide_window_instant(window: &WebviewWindow) -> Result<(), String> {
     run_on_owning_thread(window, |win| {
         let hwnd = to_win32_hwnd(win)?;
+        ensure_subclass_installed(hwnd);
+        // Hide the underlying WebView2 container + ICoreWebView2Controller first so Chromium/DWM
+        // tears down hit-test regions even when the outer window is off-screen or hidden.
+        let _ = win.as_ref().hide();
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
+        // Keep tao's cached WindowFlags aligned before final Win32 enforcement so later tao diffs
+        // cannot restore WS_EX_TOPMOST or drop WS_EX_TRANSPARENT.
+        let _ = win.set_always_on_top(false);
+        let _ = win.set_ignore_cursor_events(true);
         let _ = win.hide();
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            let current_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next_ex = compute_hidden_ex_style_bits(current_ex);
+            if next_ex != current_ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+            }
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+        }
         Ok(())
     })
 }
@@ -371,8 +476,11 @@ pub fn show_window_focused_synced(
 ) -> Result<(), String> {
     let cfg = config.clone();
     run_on_owning_thread(window, move |win| {
-        let _ = win.set_focusable(true);
         let hwnd = to_win32_hwnd(win)?;
+        ensure_subclass_installed(hwnd);
+        let _ = win.set_focusable(true);
+        let _ = win.set_always_on_top(true);
+        let _ = win.set_ignore_cursor_events(false);
         unsafe {
             // Apply display affinity & clear WS_EX_NOACTIVATE *before* showing so no initial frame leaks.
             let affinity = if cfg.exclude_from_capture {
@@ -388,7 +496,10 @@ pub fn show_window_focused_synced(
             if next_ex != current_ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
             }
-            let _ = win.show();
+        }
+        let _ = win.as_ref().show();
+        let _ = win.show();
+        unsafe {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetWindowPos(
                 hwnd,
@@ -454,16 +565,9 @@ pub fn set_window_rect_no_activate(
     run_on_owning_thread(window, move |win| {
         let hwnd = to_win32_hwnd(win)?;
         unsafe {
-            SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            )
-            .map_err(|e| format!("SetWindowPos move/resize failed: {e}"))?;
+            let (z_insert, flags) = rect_set_window_pos_params(IsWindowVisible(hwnd).as_bool());
+            SetWindowPos(hwnd, z_insert, x, y, width, height, flags)
+                .map_err(|e| format!("SetWindowPos move/resize failed: {e}"))?;
         }
         Ok(())
     })
@@ -497,7 +601,9 @@ impl WindowsStealth {
             let affinity_ok = unsafe { SetWindowDisplayAffinity(hwnd, affinity).is_ok() };
 
             let current_ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-            let next_ex = compute_ex_style_bits(current_ex, &cfg, allow_focus);
+            let is_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+            let next_ex =
+                compute_ex_style_for_visibility(current_ex, &cfg, allow_focus, is_visible);
             if next_ex != current_ex {
                 unsafe {
                     let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
@@ -604,5 +710,134 @@ mod tests {
     fn primary_mouse_vkey_respects_swap_setting() {
         assert_eq!(primary_mouse_vkey(false), VK_LBUTTON.0 as i32);
         assert_eq!(primary_mouse_vkey(true), VK_RBUTTON.0 as i32);
+    }
+
+    #[test]
+    fn hidden_ex_style_drops_topmost_and_forces_click_through() {
+        let initial = (WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_NOACTIVATE).0 as isize;
+        let next = compute_hidden_ex_style_bits(initial);
+        assert_ne!(next & (WS_EX_TOOLWINDOW.0 as isize), 0);
+        assert_ne!(next & (WS_EX_TRANSPARENT.0 as isize), 0);
+        assert_ne!(next & (WS_EX_LAYERED.0 as isize), 0);
+        assert_eq!(next & (WS_EX_TOPMOST.0 as isize), 0);
+        assert_eq!(next & (WS_EX_APPWINDOW.0 as isize), 0);
+    }
+
+    #[test]
+    fn visibility_aware_ex_style_keeps_hidden_windows_transparent() {
+        let cfg = StealthConfig {
+            click_through: false,
+            ..Default::default()
+        };
+        let hidden = compute_ex_style_for_visibility(WS_EX_TOPMOST.0 as isize, &cfg, false, false);
+        assert_ne!(hidden & (WS_EX_TRANSPARENT.0 as isize), 0);
+        assert_eq!(hidden & (WS_EX_TOPMOST.0 as isize), 0);
+
+        let visible = compute_ex_style_for_visibility(hidden, &cfg, false, true);
+        assert_eq!(visible & (WS_EX_TRANSPARENT.0 as isize), 0);
+        assert_eq!(visible & (WS_EX_LAYERED.0 as isize), 0);
+    }
+
+    #[test]
+    fn rect_z_order_only_asserts_topmost_when_visible() {
+        let (vis_insert, vis_flags) = rect_set_window_pos_params(true);
+        assert_eq!(vis_insert, Some(HWND_TOPMOST));
+        assert!(!vis_flags.contains(SWP_NOZORDER));
+
+        let (hid_insert, hid_flags) = rect_set_window_pos_params(false);
+        assert_eq!(hid_insert, None);
+        assert!(hid_flags.contains(SWP_NOZORDER));
+    }
+
+    #[test]
+    fn win32_hidden_subclassed_hwnd_returns_httransparent_and_drops_topmost() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HWND_MESSAGE, SendMessageW, WS_POPUP,
+        };
+        use windows::core::w;
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("OpenCluelyHiddenTest"),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                48,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("CreateWindowExW should succeed in test");
+
+        // Promote to real top-level-style window test for Z-order by creating a hidden popup without HWND_MESSAGE.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+
+        let popup = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("OpenCluelyPopupTest"),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                48,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("CreateWindowExW popup should succeed");
+
+        ensure_subclass_installed(popup);
+
+        // Hidden window must respond with HTTRANSPARENT on WM_NCHITTEST.
+        assert!(!unsafe { IsWindowVisible(popup).as_bool() });
+        let hit = unsafe { SendMessageW(popup, WM_NCHITTEST, Some(WPARAM(0)), Some(LPARAM(0))) };
+        assert_eq!(hit.0, HTTRANSPARENT as isize);
+
+        // Clearing topmost + moving to HWND_BOTTOM drops WS_EX_TOPMOST even while hidden.
+        unsafe {
+            let _ = SetWindowPos(
+                popup,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+            let _ = SetWindowPos(
+                popup,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+        }
+        let ex_after_drop = unsafe { GetWindowLongPtrW(popup, GWL_EXSTYLE) };
+        assert_eq!(ex_after_drop & (WS_EX_TOPMOST.0 as isize), 0);
+
+        // Subclass WM_STYLECHANGING guard prevents external GWL_EXSTYLE writes from dropping WS_EX_TOOLWINDOW.
+        unsafe {
+            let _ = SetWindowLongPtrW(popup, GWL_EXSTYLE, WS_EX_APPWINDOW.0 as isize);
+        }
+        let ex_after_style_write = unsafe { GetWindowLongPtrW(popup, GWL_EXSTYLE) };
+        assert_ne!(ex_after_style_write & (WS_EX_TOOLWINDOW.0 as isize), 0);
+        assert_eq!(ex_after_style_write & (WS_EX_APPWINDOW.0 as isize), 0);
+
+        unsafe {
+            let _ = DestroyWindow(popup);
+        }
     }
 }

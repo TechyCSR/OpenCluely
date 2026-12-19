@@ -50,6 +50,7 @@ struct CoordinatorState {
     pill_origin: Option<(i32, i32)>,
     pill_popover_open: bool,
     pill_banner_open: bool,
+    stealth_config: StealthConfig,
 }
 
 impl CoordinatorState {
@@ -77,6 +78,7 @@ impl Default for CoordinatorState {
             pill_origin: None,
             pill_popover_open: false,
             pill_banner_open: false,
+            stealth_config: StealthConfig::default(),
         }
     }
 }
@@ -154,6 +156,9 @@ impl WindowCoordinator {
         app: &AppHandle,
         settings: &AppSettings,
     ) -> Result<StealthStatus, String> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = settings.stealth.clone();
+        }
         let mut pill_status: Option<StealthStatus> = None;
 
         for label in ALL_OVERLAY_LABELS {
@@ -163,6 +168,9 @@ impl WindowCoordinator {
                 let st = apply_window_stealth_state(&win, &per_win, allow_focus)?;
                 if label == "pill" {
                     pill_status = Some(st);
+                } else {
+                    // Enforce hidden WebView2/non-topmost/click-transparent state at startup.
+                    let _ = hide_instant(&win);
                 }
             }
         }
@@ -174,7 +182,8 @@ impl WindowCoordinator {
                 guard.pill_origin = Some((x, y));
                 guard.hud_visible = true;
             }
-            show_no_activate(&pill, true)?;
+            let per_win = per_window_stealth_config("pill", &settings.stealth);
+            show_no_activate(&pill, true, &per_win, false)?;
         }
 
         if !settings.onboarding_completed
@@ -194,8 +203,10 @@ impl WindowCoordinator {
 
     /// Re-asserts startup onboarding/pill surfaces once the OS event loop and WebViews have booted.
     pub fn ensure_startup_surfaces(&self, app: &AppHandle, settings: &AppSettings) {
+        let snap = self.snapshot();
         if !settings.onboarding_completed
-            && self.snapshot().hud_visible
+            && snap.hud_visible
+            && snap.onboarding_open
             && let Some(onboarding) = app.get_webview_window("onboarding")
         {
             let _ = onboarding.center();
@@ -208,6 +219,9 @@ impl WindowCoordinator {
         app: &AppHandle,
         config: &StealthConfig,
     ) -> Result<StealthStatus, String> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = config.clone();
+        }
         let snap = self.snapshot();
         let mut pill_status: Option<StealthStatus> = None;
         for label in ALL_OVERLAY_LABELS {
@@ -238,6 +252,7 @@ impl WindowCoordinator {
                 .state
                 .lock()
                 .map_err(|_| "coordinator lock poisoned".to_string())?;
+            guard.stealth_config = stealth.clone();
             let next = !guard.hud_visible;
             guard.hud_visible = next;
             if !next {
@@ -300,7 +315,8 @@ impl WindowCoordinator {
         }
         if let Some(pill) = app.get_webview_window("pill") {
             let _ = self.sync_pill_height(&pill);
-            show_no_activate(&pill, true)?;
+            let per_win = per_window_stealth_config("pill", stealth);
+            show_no_activate(&pill, true, &per_win, false)?;
         }
         self.emit_visibility(app);
         Ok(true)
@@ -332,6 +348,12 @@ impl WindowCoordinator {
         stealth: &StealthConfig,
         labels: &[&str],
     ) -> Result<(), String> {
+        let focus_unlocked = if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = stealth.clone();
+            guard.focus_unlocked
+        } else {
+            false
+        };
         for &label in labels {
             let Some(win) = app.get_webview_window(label) else {
                 continue;
@@ -340,7 +362,9 @@ impl WindowCoordinator {
                 set_focus_unlock_flag(true);
                 show_focused_window(&win, stealth)?;
             } else {
-                show_no_activate(&win, true)?;
+                let per_win = per_window_stealth_config(label, stealth);
+                let allow_focus = label == "answer" && focus_unlocked;
+                show_no_activate(&win, true, &per_win, allow_focus)?;
             }
         }
         Ok(())
@@ -502,7 +526,17 @@ impl WindowCoordinator {
             target_y = target_y.clamp(mon_pos.y, max_y);
         }
 
-        let focus_allowed = self.state.lock().map(|g| g.focus_unlocked).unwrap_or(false);
+        let (was_hud_visible, focus_allowed, stealth_cfg) = self
+            .state
+            .lock()
+            .map(|g| (g.hud_visible, g.focus_unlocked, g.stealth_config.clone()))
+            .unwrap_or_else(|_| (true, false, StealthConfig::default()));
+        let pill_visible = self.is_window_actually_visible(app, "pill");
+        if should_restore_pill_with_deck(was_hud_visible, pill_visible) {
+            let _ = self.sync_pill_height(&pill);
+            let pill_stealth = per_window_stealth_config("pill", &stealth_cfg);
+            let _ = show_no_activate(&pill, true, &pill_stealth, false);
+        }
         set_focusable_flag(&answer, focus_allowed);
         set_rect_no_activate(
             &answer,
@@ -511,7 +545,8 @@ impl WindowCoordinator {
             width_physical,
             answer_h_physical,
         )?;
-        show_no_activate(&answer, true)?;
+        let per_win = per_window_stealth_config("answer", &stealth_cfg);
+        show_no_activate(&answer, true, &per_win, focus_allowed)?;
 
         if let Ok(mut guard) = self.state.lock() {
             guard.answer_open = true;
@@ -639,7 +674,8 @@ impl WindowCoordinator {
                 show_focused_window(&win, stealth)?;
             } else {
                 set_focusable_flag(&win, false);
-                show_no_activate(&win, true)?;
+                let per_win = per_window_stealth_config(label, stealth);
+                show_no_activate(&win, true, &per_win, false)?;
             }
         } else {
             if matches!(label, "snipper" | "answer") {
@@ -648,6 +684,7 @@ impl WindowCoordinator {
             hide_instant(&win)?;
         }
         if let Ok(mut guard) = self.state.lock() {
+            guard.stealth_config = stealth.clone();
             match label {
                 "answer" => guard.answer_open = visible,
                 "settings" => guard.settings_open = visible,
@@ -678,6 +715,7 @@ impl WindowCoordinator {
         set_focus_unlock_flag(unlocked);
         if let Ok(mut guard) = self.state.lock() {
             guard.focus_unlocked = unlocked;
+            guard.stealth_config = settings.stealth.clone();
         }
         let win = app
             .get_webview_window(label)
@@ -776,14 +814,19 @@ fn show_focused_window(window: &WebviewWindow, config: &StealthConfig) -> Result
     }
 }
 
-fn show_no_activate(window: &WebviewWindow, topmost: bool) -> Result<(), String> {
+fn show_no_activate(
+    window: &WebviewWindow,
+    topmost: bool,
+    config: &StealthConfig,
+    allow_focus: bool,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        show_window_no_activate(window, topmost)
+        show_window_no_activate(window, topmost, config, allow_focus)
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = topmost;
+        let _ = (topmost, config, allow_focus);
         window.show().map_err(|e| e.to_string())
     }
 }
@@ -904,6 +947,10 @@ fn should_restore_hud_on_relaunch(hud_visible: bool, pill_actually_visible: bool
     !hud_visible || !pill_actually_visible
 }
 
+fn should_restore_pill_with_deck(hud_visible: bool, pill_actually_visible: bool) -> bool {
+    !hud_visible || !pill_actually_visible
+}
+
 /// The windows that a visible HUD shows, in order: the pill, then each window that is open.
 /// A hidden HUD shows none.
 fn windows_to_show(
@@ -993,5 +1040,32 @@ mod tests {
 
         next.click_through = true;
         assert!(stealth_hw_changed(&StealthConfig::default(), &next));
+    }
+
+    #[test]
+    fn initially_hidden_windows_do_not_boot_always_on_top() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("app.windows array");
+        for win in windows {
+            let visible = win["visible"].as_bool().unwrap_or(true);
+            let always_on_top = win["alwaysOnTop"].as_bool().unwrap_or(false);
+            if !visible {
+                assert!(
+                    !always_on_top,
+                    "hidden window `{}` must not boot with alwaysOnTop=true",
+                    win["label"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opening_answer_deck_while_hud_or_pill_hidden_restores_pill() {
+        assert!(should_restore_pill_with_deck(false, false));
+        assert!(should_restore_pill_with_deck(true, false));
+        assert!(!should_restore_pill_with_deck(true, true));
     }
 }
