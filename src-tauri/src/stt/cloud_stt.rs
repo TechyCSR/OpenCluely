@@ -61,6 +61,49 @@ struct AzureSttResponse {
     display_text: Option<String>,
 }
 
+/// Maps a bare ISO 639-1 code (what whisper.cpp and the rest of OpenCluely use, e.g. "hi", "ja")
+/// to the BCP-47 locale Azure Speech-to-Text's REST API requires. Before, every non-English
+/// code (every value `whisper_language` can hold besides "en"/"auto") went to Azure unchanged,
+/// so Azure rejected it as an unsupported locale. A code that already has a region (e.g.
+/// "en-GB" from a hand-edited settings.json) passes through unchanged, same as before.
+fn azure_stt_locale(language: &str) -> &str {
+    match language {
+        "en" => "en-US",
+        "hi" => "hi-IN",
+        "ta" => "ta-IN",
+        "te" => "te-IN",
+        "kn" => "kn-IN",
+        "ml" => "ml-IN",
+        "mr" => "mr-IN",
+        "bn" => "bn-IN",
+        "gu" => "gu-IN",
+        "pa" => "pa-IN",
+        "es" => "es-ES",
+        "fr" => "fr-FR",
+        "de" => "de-DE",
+        "it" => "it-IT",
+        "pt" => "pt-BR",
+        "nl" => "nl-NL",
+        "pl" => "pl-PL",
+        "ru" => "ru-RU",
+        "uk" => "uk-UA",
+        "tr" => "tr-TR",
+        "ja" => "ja-JP",
+        "ko" => "ko-KR",
+        "zh" => "zh-CN",
+        "vi" => "vi-VN",
+        "th" => "th-TH",
+        "id" => "id-ID",
+        "ar" => "ar-EG",
+        "he" => "he-IL",
+        "sv" => "sv-SE",
+        "fi" => "fi-FI",
+        "da" => "da-DK",
+        "no" | "nb" => "nb-NO",
+        other => other,
+    }
+}
+
 /// Optional cloud STT fallback when local Whisper is disabled or bypassed.
 pub async fn transcribe_cloud(
     client: &reqwest::Client,
@@ -134,10 +177,10 @@ pub async fn transcribe_cloud(
             let region = azure_region
                 .filter(|r| !r.trim().is_empty())
                 .ok_or_else(|| "Azure region is required for Azure Speech REST".to_string())?;
-            let lang = if language.is_empty() || language == "auto" || language == "en" {
+            let lang = if language.is_empty() || language == "auto" {
                 "en-US"
             } else {
-                language
+                azure_stt_locale(language)
             };
             let url = format!(
                 "https://{region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language={lang}"
@@ -176,5 +219,20 @@ mod tests {
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(wav.len(), 44 + 8);
+    }
+
+    #[test]
+    fn azure_locale_maps_bare_whisper_codes_to_required_region_tags() {
+        // Before, only "en" was mapped; every other bare code (what whisper_language
+        // actually holds, e.g. "hi" per the settings test fixtures) went to Azure as-is
+        // and Azure rejects a locale without a region.
+        assert_eq!(azure_stt_locale("en"), "en-US");
+        assert_eq!(azure_stt_locale("hi"), "hi-IN");
+        assert_eq!(azure_stt_locale("ja"), "ja-JP");
+        assert_eq!(azure_stt_locale("zh"), "zh-CN");
+        // A code that already carries a region passes through unchanged.
+        assert_eq!(azure_stt_locale("en-GB"), "en-GB");
+        // An unmapped code is passed through rather than guessed at.
+        assert_eq!(azure_stt_locale("xx"), "xx");
     }
 }
