@@ -265,6 +265,71 @@ describe('Onboarding Step 2 API key setup', () => {
     unmount(instance);
     target.remove();
   });
+
+  it('sets up an OpenAI-compatible endpoint without a key', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+
+    const onVerifyKey = vi.fn().mockResolvedValue('Connected');
+    const onFinish = vi.fn();
+    const instance = mount(Onboarding, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: { captureExcluded: true, nonActivating: true, layeredStripped: true, summary: 'ok' },
+        skipLoader: true,
+        onVerifyKey,
+        onFinish,
+      },
+    });
+    flushSync();
+
+    const button = (label: string) =>
+      Array.from(target.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes(label)
+      ) as HTMLButtonElement;
+    const field = (label: string) =>
+      target.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+    const type = (label: string, value: string) => {
+      field(label).value = value;
+      field(label).dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+    };
+
+    button('Continue').click();
+    flushSync();
+    button('OpenAI-compatible').click();
+    flushSync();
+    // The default URL is a placeholder: the field stays empty and shows its hint.
+    expect(field('Base URL').value).toBe('');
+    expect(field('Base URL').placeholder).toContain('http://127.0.0.1:8080/v1');
+    type('Base URL', '  http://127.0.0.1:8080/v1  ');
+    expect(field('Base URL').value).toBe('http://127.0.0.1:8080/v1');
+    // An empty model is not saved: the field goes back to the model already set.
+    type('Model', '   ');
+    expect(field('Model').value).toBe(defaultSettings.routes.find((r) => r.provider === 'custom')!.model);
+    type('Model', 'local-model');
+
+    const testBtn = button('Test');
+    expect(testBtn.disabled).toBe(false);
+    testBtn.click();
+    await vi.waitFor(() => expect(target.textContent).toContain('Connected'));
+    expect(onVerifyKey).toHaveBeenCalledWith('custom', undefined, 'http://127.0.0.1:8080/v1');
+
+    button('Continue').click();
+    flushSync();
+    button('Launch OpenCluely').click();
+    flushSync();
+
+    const finished = onFinish.mock.calls[0][0];
+    const enabled = finished.routes.filter((r: { enabled: boolean }) => r.enabled);
+    expect(enabled).toEqual([
+      { provider: 'custom', model: 'local-model', baseUrl: 'http://127.0.0.1:8080/v1', enabled: true },
+    ]);
+
+    unmount(instance);
+    target.remove();
+  });
 });
 
 describe('AnswerDeck auto-type Play/Pause/End & Pill settings click', () => {
