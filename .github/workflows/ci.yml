@@ -61,6 +61,13 @@ jobs:
       GGML_AVX512: 'OFF'
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode 26+ SDK
+        run: |
+          XCODE_DEV="$(ls -d /Applications/Xcode_26*.app/Contents/Developer 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$XCODE_DEV" ]; then
+            sudo xcode-select -s "$XCODE_DEV"
+          fi
+          xcrun --show-sdk-version || true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
