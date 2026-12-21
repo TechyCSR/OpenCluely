@@ -311,4 +311,71 @@ describe('admin auth & diagnostic reports', () => {
     );
     expect(delRes.getStatus()).toBe(200);
   });
+
+  it('serves macOS prerelease builds to darwin without affecting Windows stable clients', async () => {
+    resetMemoryStoreForTests();
+    clearManifestCacheForTests();
+    const macBetaManifest: UpdaterManifest = {
+      version: '2.1.0-beta.2',
+      notes: 'macOS Beta 2',
+      pub_date: '2026-12-21T04:00:00Z',
+      platforms: {
+        'windows-x86_64': SAMPLE_MANIFEST.platforms['windows-x86_64']!,
+        'darwin-aarch64': {
+          signature: 'MAC_ARM_SIG',
+          url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0-beta.2/OpenCluely_2.1.0-beta.2_aarch64.app.tar.gz',
+        },
+        'darwin-x86_64': {
+          signature: 'MAC_X64_SIG',
+          url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0-beta.2/OpenCluely_2.1.0-beta.2_x64.app.tar.gz',
+        },
+      },
+    };
+
+    const releasesList = [
+      {
+        tag_name: 'v2.1.0-beta.2',
+        draft: false,
+        prerelease: true,
+        assets: [{ name: 'latest.json' }],
+      },
+      {
+        tag_name: 'v2.0.4',
+        draft: false,
+        prerelease: false,
+        assets: [{ name: 'latest.json' }],
+      },
+    ];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/releases/latest/download/latest.json')) {
+        return new Response(JSON.stringify(SAMPLE_MANIFEST), { status: 200 });
+      }
+      if (url.includes('/repos/TechyCSR/OpenCluely/releases?')) {
+        return new Response(JSON.stringify(releasesList), { status: 200 });
+      }
+      if (url.includes('/releases/download/v2.1.0-beta.2/latest.json')) {
+        return new Response(JSON.stringify(macBetaManifest), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const winRes = createMockRes();
+    await updaterHandler(
+      createMockReq({ method: 'GET', query: { target: 'windows', arch: 'x86_64', currentVersion: '2.0.4' } }),
+      winRes.res
+    );
+    expect(winRes.getStatus()).toBe(204);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const macRes = createMockRes();
+    await updaterHandler(
+      createMockReq({ method: 'GET', query: { target: 'darwin', arch: 'aarch64', currentVersion: '2.1.0-beta.1' } }),
+      macRes.res
+    );
+    expect(macRes.getStatus()).toBe(200);
+    expect(macRes.getJson().version).toBe('2.1.0-beta.2');
+    expect(macRes.getJson().platforms['darwin-aarch64']?.signature).toBe('MAC_ARM_SIG');
+  });
 });

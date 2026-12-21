@@ -16,7 +16,18 @@ interface CachedManifest {
   manifest: UpdaterManifest;
 }
 
+interface GitHubReleaseSummary {
+  tag_name?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets?: Array<{
+    name?: string;
+    browser_download_url?: string;
+  }>;
+}
+
 const manifestCache = new Map<string, CachedManifest>();
+const platformManifestCache = new Map<string, { fetchedAt: number; manifest: UpdaterManifest | null }>();
 
 export function manifestUrlForTag(pinnedTag: string | null, repo = process.env.GITHUB_REPO || DEFAULT_GITHUB_REPO): string {
   if (pinnedTag && pinnedTag.trim()) {
@@ -56,6 +67,93 @@ export async function fetchGitHubManifest(
   }
   manifestCache.set(url, { fetchedAt: Date.now(), manifest: json });
   return json;
+}
+
+function githubHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': 'OpenCluely-UpdateServer',
+    Accept: 'application/vnd.github+json',
+  };
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
+  return headers;
+}
+
+/**
+ * Resolves the upstream updater manifest for a specific platform/client channel.
+ * Keeps Windows clients strictly on stable `releases/latest` (unless pinned),
+ * while allowing macOS clients to discover the latest macOS build (including beta
+ * prereleases when `releases/latest` is Windows-only or client runs a prerelease).
+ */
+export async function fetchGitHubManifestForPlatform(params: {
+  pinnedTag: string | null;
+  target: string;
+  arch: string;
+  currentVersion: string;
+  blockedVersions?: string[];
+  fetchImpl?: typeof fetch;
+}): Promise<UpdaterManifest | null> {
+  const { pinnedTag, target, arch, currentVersion, blockedVersions = [], fetchImpl = fetch } = params;
+  const pinnedOrLatest = await fetchGitHubManifest(pinnedTag, fetchImpl);
+
+  const cleanTarget = target.trim();
+  const cleanArch = arch.trim();
+  if ((pinnedTag && pinnedTag.trim()) || cleanTarget !== 'darwin') {
+    return pinnedOrLatest;
+  }
+
+  const platformKey = `${cleanTarget}-${cleanArch}`;
+  const wantsPrerelease = normalizeVersion(currentVersion).includes('-');
+  const latestAsset = pinnedOrLatest?.platforms?.[platformKey];
+  if (latestAsset?.url && latestAsset?.signature && !wantsPrerelease) {
+    return pinnedOrLatest;
+  }
+
+  const repo = process.env.GITHUB_REPO || DEFAULT_GITHUB_REPO;
+  const blockedSet = new Set(blockedVersions.map((v) => normalizeVersion(v)));
+  const cacheKey = `${repo}|${platformKey}|${wantsPrerelease ? 'pre' : 'stable'}|${[...blockedSet].sort().join(',')}`;
+  const cached = platformManifestCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < MANIFEST_CACHE_TTL_MS) {
+    return cached.manifest ?? pinnedOrLatest;
+  }
+
+  try {
+    const releasesRes = await fetchImpl(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
+      signal: AbortSignal.timeout(5000),
+      headers: githubHeaders(),
+    });
+    if (!releasesRes.ok) {
+      return pinnedOrLatest;
+    }
+
+    const releases = (await releasesRes.json()) as GitHubReleaseSummary[];
+    if (!Array.isArray(releases)) {
+      return pinnedOrLatest;
+    }
+
+    const candidates = releases
+      .filter((rel) => {
+        if (!rel || rel.draft || !rel.tag_name) return false;
+        const normTag = normalizeVersion(rel.tag_name);
+        if (blockedSet.has(normTag)) return false;
+        return Boolean(rel.assets?.some((asset) => asset?.name === 'latest.json'));
+      })
+      .sort((a, b) => compareSemver(normalizeVersion(b.tag_name ?? '0.0.0'), normalizeVersion(a.tag_name ?? '0.0.0')));
+
+    for (const rel of candidates) {
+      const candidateManifest = await fetchGitHubManifest(rel.tag_name ?? null, fetchImpl).catch(() => null);
+      const asset = candidateManifest?.platforms?.[platformKey];
+      if (candidateManifest && asset?.url && asset?.signature) {
+        platformManifestCache.set(cacheKey, { fetchedAt: Date.now(), manifest: candidateManifest });
+        return candidateManifest;
+      }
+    }
+  } catch {
+    // Fall back to latest stable manifest if GitHub Releases listing fails transiently.
+  }
+
+  return pinnedOrLatest;
 }
 
 export type UpdateDecision =
@@ -168,4 +266,5 @@ export function sanitizeIncomingReport(raw: unknown): { ok: true; report: Stored
 
 export function clearManifestCacheForTests(): void {
   manifestCache.clear();
+  platformManifestCache.clear();
 }

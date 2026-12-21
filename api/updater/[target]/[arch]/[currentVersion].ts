@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { queryParam, sendJson, sendNoContent } from '../../../../src/http.js';
 import { getRolloutPolicy } from '../../../../src/storage.js';
-import { evaluateUpdateRequest, fetchGitHubManifest } from '../../../../src/updaterLogic.js';
+import { evaluateUpdateRequest, fetchGitHubManifestForPlatform } from '../../../../src/updaterLogic.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'GET') {
@@ -36,7 +36,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       return;
     }
 
-    const manifest = await fetchGitHubManifest(policy.pinnedTag);
+    const manifest = await fetchGitHubManifestForPlatform({
+      pinnedTag: policy.pinnedTag,
+      target,
+      arch,
+      currentVersion,
+      blockedVersions: policy.blockedVersions,
+    });
     const decision = evaluateUpdateRequest({
       target,
       arch,
