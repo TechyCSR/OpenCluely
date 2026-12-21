@@ -726,21 +726,27 @@
 
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-4">
-              <div>
+              <div class={draft.endQuestionOnStop ? 'opacity-50' : ''}>
                 <div class="flex items-center gap-1.5 font-medium">
                   <span>Pause Wait Time ({draft.vadSilenceMs} ms)</span>
                   <button type="button" onclick={() => toggleInfo('vadSilence')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
                     <Info class="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <div class="text-[11px] text-slate-400">How long to wait after someone stops talking</div>
+                <div class="text-[11px] text-slate-400">
+                  {draft.endQuestionOnStop
+                    ? 'Not used while End Question on Stop is on'
+                    : 'How long to wait after someone stops talking'}
+                </div>
               </div>
               <input
                 type="range"
+                aria-label="Pause Wait Time"
                 min="700"
                 max="3200"
                 step="100"
                 value={draft.vadSilenceMs}
+                disabled={draft.endQuestionOnStop}
                 oninput={(e) => {
                   draft.vadSilenceMs = Number(e.currentTarget.value);
                 }}
@@ -749,12 +755,42 @@
                   next.vadSilenceMs = Number(e.currentTarget.value);
                   commit(next);
                 }}
-                class="w-36 accent-emerald-400"
+                class="w-36 accent-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed"
               />
             </div>
             {#if openInfoKey === 'vadSilence'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
                 Higher values wait longer during natural breathing pauses so a question isn't split into two incomplete parts. Gemini Live also uses it to join short spoken pieces into one question.
+              </p>
+            {/if}
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>End Question on Stop (Alt+R)</span>
+                  <button type="button" onclick={() => toggleInfo('endQuestionOnStop')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Pauses never split a question; it ends when you stop listening</div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="End Question on Stop"
+                checked={draft.endQuestionOnStop}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.endQuestionOnStop = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'endQuestionOnStop'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Press Alt+R to start listening and Alt+R again when the interviewer has finished: everything said in between becomes one final transcript line per speaker. Stopping does not send it to the AI: send it with the Answer button. With live captions on, the question so far shows while you listen. Pause Wait Time is not used. Applies the next time you start listening.
               </p>
             {/if}
           </div>
