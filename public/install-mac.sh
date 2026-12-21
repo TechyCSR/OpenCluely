@@ -50,12 +50,20 @@ if [ -n "$TAG" ]; then
   SUMS_URL="https://github.com/$REPO/releases/download/${TAG}/SHA256SUMS.txt"
 else
   info "Finding latest macOS build from GitHub Releases..."
-  API_JSON="$TMP_DIR/releases.json"
-  curl -fsSL -H "Accept: application/vnd.github+json" \
-    "https://api.github.com/repos/$REPO/releases?per_page=15" -o "$API_JSON" \
-    || fail "Could not query GitHub Releases. Check your internet connection."
+  LATEST_JSON="$TMP_DIR/latest.json"
+  if curl -fsSL -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/$REPO/releases/latest" -o "$LATEST_JSON" 2>/dev/null; then
+    TAR_URL="$(grep -Eo "https://github\\.com/$REPO/releases/download/[^\"]+_${ARCH_SUFFIX}\\.app\\.tar\\.gz" "$LATEST_JSON" | head -n 1 || true)"
+  fi
 
-  TAR_URL="$(grep -Eo "https://github\\.com/$REPO/releases/download/[^\"]+_${ARCH_SUFFIX}\\.app\\.tar\\.gz" "$API_JSON" | head -n 1 || true)"
+  if [ -z "$TAR_URL" ]; then
+    API_JSON="$TMP_DIR/releases.json"
+    curl -fsSL -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/$REPO/releases?per_page=15" -o "$API_JSON" \
+      || fail "Could not query GitHub Releases. Check your internet connection."
+    TAR_URL="$(grep -Eo "https://github\\.com/$REPO/releases/download/[^\"]+_${ARCH_SUFFIX}\\.app\\.tar\\.gz" "$API_JSON" | head -n 1 || true)"
+  fi
+
   if [ -z "$TAR_URL" ]; then
     fail "No macOS ($ARCH_SUFFIX) release archive found yet in $REPO releases."
   fi
@@ -107,6 +115,10 @@ mv "$EXTRACT_DIR/$APP_NAME" "$DEST_APP"
 
 info "Clearing Gatekeeper quarantine attributes..."
 xattr -cr "$DEST_APP" >/dev/null 2>&1 || true
+
+# Ensure LaunchServices, Apps/Launchpad, and Spotlight index OpenCluely immediately.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST_APP" >/dev/null 2>&1 || true
+mdimport "$DEST_APP" >/dev/null 2>&1 || true
 
 ok "Installed OpenCluely ($TAG) to $DEST_APP"
 info "Launching OpenCluely..."

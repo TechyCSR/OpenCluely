@@ -8,18 +8,23 @@ const latestPosts = allPublishedPosts.slice(0, 6);
 const morePosts = allPublishedPosts.slice(6);
 
 const FALLBACK_RELEASE = {
-  tag_name: 'v2.0.6',
-  published_at: '2026-12-14T19:01:55Z',
+  tag_name: 'v2.1.0',
+  published_at: '2026-12-21T06:30:00Z',
   assets: [
     {
-      name: 'OpenCluely_2.0.6_x64-setup.exe',
+      name: 'OpenCluely_2.1.0_x64-setup.exe',
       size: 6291456,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.6/OpenCluely_2.0.6_x64-setup.exe',
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0/OpenCluely_2.1.0_x64-setup.exe',
     },
     {
-      name: 'SHA256SUMS.txt',
-      size: 256,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.0.6/SHA256SUMS.txt',
+      name: 'OpenCluely_2.1.0_aarch64.dmg',
+      size: 8300000,
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0/OpenCluely_2.1.0_aarch64.dmg',
+    },
+    {
+      name: 'OpenCluely_2.1.0_x64.dmg',
+      size: 8500000,
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0/OpenCluely_2.1.0_x64.dmg',
     },
   ],
 };
@@ -68,10 +73,10 @@ const jsonLd = [
     alternateName: ['OpenCluely', 'Free Open-Source Cluely Alternative'],
     applicationCategory: 'DeveloperApplication',
     applicationSubCategory: 'AI Desktop Copilot',
-    operatingSystem: 'Windows 10, Windows 11',
-    softwareRequirements: 'Windows 10 or Windows 11 (x64)',
+    operatingSystem: 'Windows 10, Windows 11, macOS 13+',
+    softwareRequirements: 'Windows 10 or Windows 11 (x64), or macOS 13+ (Apple Silicon & Intel)',
     description:
-      'Free open-source Cluely alternative and invisible AI desktop copilot. Screen-share invisible AI overlay for Zoom, Meet, Teams, Discord, and OBS with offline Whisper AI interview assistant, Live Watch, 7 BYOK AI routes, Tap-to-Type code sidebar, and signed auto-updater.',
+      'Free open-source Cluely alternative and invisible AI desktop copilot for Windows and macOS. Screen-share invisible AI overlay for Zoom, Meet, Teams, Discord, and OBS with offline Whisper AI interview assistant, Live Watch, 7 BYOK AI routes, Tap-to-Type code sidebar, and signed auto-updater.',
     url: 'https://opencluely.techycsr.dev/',
     downloadUrl: 'https://github.com/TechyCSR/OpenCluely/releases/latest',
     screenshot: 'https://opencluely.techycsr.dev/og-image.png',
@@ -79,12 +84,12 @@ const jsonLd = [
     dateModified: initialDate,
     sameAs: ['https://github.com/TechyCSR/OpenCluely', 'https://x.com/OpenCluely'],
     featureList: [
-      'Screen-share invisible AI overlay on Zoom, Google Meet, Microsoft Teams, Discord, and OBS',
-      'Offline Whisper AI interview assistant with dual mic and WASAPI speaker audio',
-      'Full-screen snap, region snip, and Live Watch screen context',
+      'Screen-share invisible AI overlay on Zoom, Google Meet, Microsoft Teams, Discord, and OBS (Windows & macOS)',
+      'Offline Whisper AI interview assistant with dual mic and speaker audio (WASAPI & ScreenCaptureKit)',
+      'Full-screen snap, region snip, native OCR (Windows OCR & Apple Vision), and Live Watch screen context',
       '7 BYOK AI routes: Gemini, OpenAI, Anthropic, Groq, OpenRouter, Ollama, and Custom',
-      'Dedicated Code Sidebar with one-click Copy and humanized Tap-to-Type',
-      'Signed in-app auto-updater and Windows Credential Manager encryption',
+      'Dedicated Code Sidebar with one-click Copy and humanized Auto-Type / Tap-to-Type',
+      'Signed in-app auto-updater and Windows Credential Manager / macOS Keychain encryption',
     ],
     author: { '@type': 'Person', name: 'TechyCSR', url: 'https://techycsr.dev' },
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
@@ -100,7 +105,7 @@ const jsonLd = [
         name: 'Is it actually hidden on Zoom, Google Meet, Teams, Discord, and OBS?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Yes on Windows. OpenCluely V2 tells Windows to skip its windows during screen sharing and recording. You read it clearly on your own monitor while everyone on the call only sees what is behind it.',
+          text: 'Yes on both Windows and macOS. OpenCluely V2 excludes its windows from screen sharing and recording (WDA_EXCLUDEFROMCAPTURE on Windows and NSWindowSharingNone on macOS). You read it clearly while callers only see what is behind it.',
         },
       },
       {
@@ -116,23 +121,23 @@ const jsonLd = [
         name: 'Does the offline Whisper AI voice assistant work without internet?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Yes. You can download a built-in Whisper voice model right inside Settings so speech stays on your PC. If you prefer cloud speed, Groq Whisper, Deepgram, and Azure Speech are also built in.',
+          text: 'Yes. You can download a built-in Whisper voice model right inside Settings so speech stays on your Windows PC or Mac. If you prefer cloud speed, Gemini Live, Groq Whisper, Deepgram, and Azure Speech are also built in.',
         },
       },
       {
         '@type': 'Question',
-        name: 'What if I am on macOS or Linux?',
+        name: 'Does OpenCluely V2 support macOS (Apple Silicon & Intel)?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'OpenCluely V2 targets Windows 10 and 11 for the strongest native speed and screen-share hiding. If you need macOS or Linux, our earlier v1 Electron release stays available on the v1 archive branch.',
+          text: 'Yes. OpenCluely V2 supports macOS 13.0+ (both Apple Silicon M1-M4 and Intel Macs). Install with 1 terminal command (curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash) or download the .dmg from GitHub Releases. Linux builds remain on the v1 branch.',
         },
       },
       {
         '@type': 'Question',
-        name: 'Why did Windows SmartScreen show a warning on the installer?',
+        name: 'Why do Windows SmartScreen or macOS Gatekeeper warn on first launch?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Windows shows Unknown publisher for indie open-source builds without a yearly EV certificate. Every release builds cleanly on GitHub Actions with verifiable SHA256SUMS.txt checksums before clicking More info and Run anyway.',
+          text: 'Indie open-source builds show an unsigned publisher prompt until backed by paid code-signing certificates. On Windows click More info then Run anyway. On macOS, our 1-line installer handles quarantine automatically (or run xattr -cr /Applications/OpenCluely.app if installing via .dmg).',
         },
       },
       {
@@ -140,7 +145,7 @@ const jsonLd = [
         name: 'Does OpenCluely send any data or analytics to anyone?',
         acceptedAnswer: {
           '@type': 'Answer',
-          text: 'Never. Zero analytics, zero telemetry, zero accounts. Your keys stay encrypted inside Windows Credential Manager and your chats stay saved locally on your computer.',
+          text: 'Never. Zero analytics, zero telemetry, zero accounts. Your keys stay encrypted inside Windows Credential Manager or macOS Keychain and your chats stay saved locally on your device.',
         },
       },
     ],
@@ -149,8 +154,8 @@ const jsonLd = [
 ---
 <BaseLayout
   title="OpenCluely V2 - Free Open-Source Cluely Alternative & Invisible AI Copilot"
-  description="Free open-source Cluely alternative and invisible AI desktop copilot. Screen-share invisible AI overlay for Zoom, Google Meet, Microsoft Teams, Discord, and OBS with offline Whisper AI interview assistant, screen snipping, and Tap-to-Type."
-  keywords="free open source Cluely alternative, invisible AI desktop copilot, offline Whisper AI interview assistant, screen-share invisible AI overlay, OpenCluely V2, Tauri AI assistant Windows"
+  description="Free open-source Cluely alternative and invisible AI desktop copilot for Windows and macOS. Screen-share invisible AI overlay for Zoom, Google Meet, Microsoft Teams, Discord, and OBS with offline Whisper AI interview assistant, screen snipping, and Tap-to-Type."
+  keywords="free open source Cluely alternative, invisible AI desktop copilot, offline Whisper AI interview assistant, screen-share invisible AI overlay, OpenCluely V2, Tauri AI assistant Windows macOS"
   showLoader={true}
   jsonLd={jsonLd}
 >
@@ -164,9 +169,9 @@ const jsonLd = [
           Your screen-share invisible AI overlay and offline Whisper AI interview assistant for coding, live calls, and tough bugs. Hidden on Zoom, Google Meet, Teams, Discord, and OBS: bring your own AI keys or run 100% offline.
         </p>
         <div class="hero-actions">
-          <a href="#download" class="btn btn-solid">
+          <a href="#download" class="btn btn-solid" id="hero-dl-btn">
             <svg class="ic"><use href="#i-download" /></svg>
-            Download for Windows
+            <span id="hero-dl-label">Download Free</span>
           </a>
           <a href="https://github.com/TechyCSR/OpenCluely" target="_blank" rel="noopener" class="btn btn-line">
             <svg class="ic"><use href="#i-github" /></svg>
@@ -380,7 +385,7 @@ const jsonLd = [
       <div class="sec-head reveal">
         <span class="eyebrow">Download</span>
         <h2>Ready in under 10 seconds</h2>
-        <p>One lightweight Windows installer (~6 MB). Built cleanly from GitHub Actions with verifiable SHA-256 checksums.</p>
+        <p>Native desktop apps for Windows 10/11 and macOS 13+ (Apple Silicon &amp; Intel). Open source, free forever, zero setup bloat.</p>
       </div>
 
       <div id="dl-recommend" class="dl-recommend hidden"></div>
@@ -396,7 +401,7 @@ const jsonLd = [
       <div id="dl-grid" class="dl-grid hidden"></div>
       <div id="dl-foot" class="dl-foot hidden" style="margin-top:26px">
         <a class="btn btn-line" href="https://github.com/TechyCSR/OpenCluely/releases" target="_blank" rel="noopener">See all releases</a>
-        <span class="dl-foot-note"><svg class="ic"><use href="#i-shield" /></svg> Includes SHA-256 file check</span>
+        <span class="dl-foot-note"><svg class="ic"><use href="#i-shield" /></svg> Signed in-app auto-updates</span>
       </div>
       <script type="application/json" id="initial-release" set:html={JSON.stringify(initialRelease)}></script>
     </div>
@@ -483,7 +488,7 @@ const jsonLd = [
       <div class="faq reveal">
         <details>
           <summary>Is it actually hidden on Zoom, Google Meet, Teams, Discord, and OBS?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
-          <p>Yes on Windows. OpenCluely V2 tells Windows to skip its windows during screen sharing and recording. You read it clearly on your own monitor while everyone on the call only sees what is behind it.</p>
+          <p>Yes on both Windows and macOS. OpenCluely V2 tells your OS to exclude its windows from screen sharing and recording (<code>WDA_EXCLUDEFROMCAPTURE</code> on Windows and <code>NSWindowSharingNone</code> on macOS). You read it clearly while everyone on the call only sees what is behind it.</p>
         </details>
         <details>
           <summary>Is OpenCluely a really free, open-source Cluely alternative?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
@@ -491,19 +496,19 @@ const jsonLd = [
         </details>
         <details>
           <summary>Does the offline Whisper AI voice assistant work without internet?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
-          <p>Yes. You can download a built-in Whisper voice model right inside Settings so speech stays on your PC. If you prefer cloud speed, Groq Whisper, Deepgram, and Azure Speech are also built in.</p>
+          <p>Yes. You can download a built-in Whisper voice model right inside Settings so speech stays on your Windows PC or Mac. If you prefer cloud speed, Gemini Live, Groq Whisper, Deepgram, and Azure Speech are also built in.</p>
         </details>
         <details>
-          <summary>What if I am on macOS or Linux?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
-          <p>OpenCluely V2 targets Windows 10 and 11 for the strongest native speed and screen-share hiding. If you need macOS or Linux, our earlier v1 Electron release stays available on the <a href="https://github.com/TechyCSR/OpenCluely/tree/v1" target="_blank" rel="noopener" style="color:var(--cyan)">v1 archive branch</a>.</p>
+          <summary>How do I install and run OpenCluely V2 on macOS?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>Open Terminal and run <code>curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash</code> (works on macOS 13+, Apple Silicon &amp; Intel). It installs <code>/Applications/OpenCluely.app</code>, clears Gatekeeper quarantine, and launches automatically. Or grab the <code>.dmg</code> above and run <code>xattr -cr /Applications/OpenCluely.app</code> after dragging to Applications. Linux builds stay on the <a href="https://github.com/TechyCSR/OpenCluely/tree/v1" target="_blank" rel="noopener" style="color:var(--cyan)">v1 archive branch</a>.</p>
         </details>
         <details>
-          <summary>Why did Windows SmartScreen show a warning on the installer?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
-          <p>Windows shows "Unknown publisher" for indie open-source builds that aren't backed by an expensive yearly signing certificate yet. Every release builds transparently on GitHub Actions with a matching <code>SHA256SUMS.txt</code> checksum so you can verify the exact file before clicking More info, then Run anyway.</p>
+          <summary>Why do Windows SmartScreen or macOS Gatekeeper show a prompt on first launch?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+          <p>Indie open-source builds show an unsigned publisher prompt until backed by paid code-signing certificates. On Windows click <strong>More info</strong> then <strong>Run anyway</strong>. On macOS, the 1-line installer clears quarantine automatically.</p>
         </details>
         <details>
           <summary>Does OpenCluely send any data or analytics to anyone?<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
-          <p>Never. Zero analytics, zero telemetry, zero accounts. Your keys stay encrypted inside Windows Credential Manager and your chats stay saved locally on your computer.</p>
+          <p>Never. Zero analytics, zero telemetry, zero accounts. Your keys stay encrypted inside Windows Credential Manager or macOS Keychain and your chats stay saved locally on your device.</p>
         </details>
       </div>
     </div>
@@ -515,7 +520,7 @@ const jsonLd = [
       <div class="sec-head reveal">
         <span class="eyebrow">Build it yourself</span>
         <h2>Want to run from source?</h2>
-        <p>Everything is open source. You just need Node.js, Rust, and Visual Studio C++ Build Tools on Windows.</p>
+        <p>Everything is open source. Build on Windows with Node.js, Rust, and VS Build Tools, or on macOS 13+ with Xcode CLT and Homebrew.</p>
       </div>
       <ol class="install-list reveal">
         <li>
@@ -538,7 +543,7 @@ cd OpenCluely</code></pre>
               <pre class="term"><code>npm install
 npx tauri build --bundles nsis</code></pre>
             </div>
-            <p class="hint">Make sure Node.js 22+, Rust, and VS 2022 C++ Build Tools (with Windows SDK + LLVM libclang) are ready.</p>
+            <p class="hint">Windows: Node.js 22+, Rust, VS 2022 C++ Build Tools, LLVM libclang. macOS: <code>brew install cmake llvm node rust</code> then <code>npx tauri build --bundles app,dmg</code>.</p>
           </div>
         </li>
         <li>
@@ -772,17 +777,80 @@ npx tauri build --bundles nsis</code></pre>
       });
 
       /* GitHub Releases Downloader */
+      var MAC_INSTALL_CMD = 'curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash';
       function detectOS() {
-        var ua = (navigator.userAgent || '').toLowerCase();
-        if (ua.indexOf('win') !== -1) return 'windows';
-        if (ua.indexOf('mac') !== -1) return 'macos';
-        if (ua.indexOf('linux') !== -1 || ua.indexOf('x11') !== -1) return 'linux';
+        var uad = navigator.userAgentData && navigator.userAgentData.platform ? String(navigator.userAgentData.platform).toLowerCase() : '';
+        var plat = String(navigator.platform || '').toLowerCase();
+        var ua = String(navigator.userAgent || '').toLowerCase();
+        var combined = uad + ' ' + plat + ' ' + ua;
+        if (combined.indexOf('win') !== -1) return 'windows';
+        if (combined.indexOf('mac') !== -1 || combined.indexOf('darwin') !== -1) return 'macos';
+        if (combined.indexOf('linux') !== -1 || combined.indexOf('x11') !== -1) return 'linux';
         return 'windows';
       }
+
+      (function updateHeroLabel() {
+        var os = detectOS();
+        var lbl = document.getElementById('hero-dl-label');
+        if (!lbl) return;
+        if (os === 'macos') lbl.textContent = 'Install for macOS';
+        else if (os === 'windows') lbl.textContent = 'Download for Windows';
+        else lbl.textContent = 'Download V2';
+      })();
+
+      function buildMacInstallBox() {
+        var box = el('div', '');
+        box.style.marginTop = '12px';
+        var cmdRow = el('div', 'term-wrap');
+        var copyBtn = el('button', 'copy-btn', 'Copy');
+        copyBtn.type = 'button';
+        copyBtn.addEventListener('click', function () {
+          copyText(MAC_INSTALL_CMD).then(function () {
+            copyBtn.textContent = 'Copied!';
+            setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1400);
+          });
+        });
+        var pre = el('pre', 'term');
+        var code = el('code', '', MAC_INSTALL_CMD);
+        pre.appendChild(code);
+        cmdRow.appendChild(copyBtn);
+        cmdRow.appendChild(pre);
+        box.appendChild(cmdRow);
+
+        var steps = el('div', '');
+        steps.style.marginTop = '10px';
+        steps.style.fontSize = '0.82rem';
+        steps.style.color = 'var(--muted)';
+        steps.style.lineHeight = '1.55';
+        steps.textContent = '1. Paste into Terminal (auto-selects Apple Silicon M1-M4 or Intel, clears quarantine, installs /Applications/OpenCluely.app).  2. Allow Screen & System Audio + Microphone in Onboarding.  3. Open from Spotlight or press Ctrl+Shift+V.';
+        box.appendChild(steps);
+        return box;
+      }
+
+      function formatMacAssetLabel(name) {
+        var lower = (name || '').toLowerCase();
+        if (lower.indexOf('aarch64') !== -1) return name + ' (Apple Silicon M1-M4)';
+        if (lower.indexOf('x64') !== -1) return name + ' (Intel)';
+        return name;
+      }
+
       var PLATFORMS = [
-        { id: 'windows-nsis', label: 'Windows 10 / 11 (x64)', icon: 'i-windows', note: 'OpenCluely V2 native installer (~6 MB). Fast install, zero extra setup needed.', match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; } },
-        { id: 'checksums', label: 'SHA-256 Checksums', icon: 'i-shield', note: 'Verify your download matches the official GitHub build using PowerShell Get-FileHash.', match: function (n) { return n.indexOf('sha256') !== -1 || n.endsWith('.txt'); } }
+        {
+          id: 'windows-nsis',
+          label: 'Windows 10 / 11 (x64)',
+          icon: 'i-windows',
+          note: 'Native setup (~6 MB), silent WebView2 check, keeps settings on upgrade, and auto-updates in-app.',
+          match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; }
+        },
+        {
+          id: 'macos-dmg',
+          label: 'macOS 13+ (Apple Silicon & Intel)',
+          icon: 'i-apple',
+          note: 'Run the 1-line Terminal installer below (recommended), or download a .dmg (drag to Applications, then run xattr -cr /Applications/OpenCluely.app).',
+          match: function (n) { return n.endsWith('.dmg'); }
+        }
       ];
+
       function renderRelease(rel) {
         var verWrap = document.getElementById('dl-version');
         var recWrap = document.getElementById('dl-recommend');
@@ -793,7 +861,7 @@ npx tauri build --bundles nsis</code></pre>
         verWrap.innerHTML = '';
         var tag = el('span', 'tag');
         tag.appendChild(el('span', 'dot'));
-        tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.0.4') + ' '));
+        tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.1.0') + ' '));
         if (rel.published_at) tag.appendChild(el('span', 'when', '· released ' + fmtAgo(rel.published_at)));
         verWrap.appendChild(tag);
         verWrap.classList.remove('hidden');
@@ -801,6 +869,8 @@ npx tauri build --bundles nsis</code></pre>
         var assets = rel.assets || [];
         var os = detectOS();
         var winExe = assets.find(function (a) { var n = (a.name || '').toLowerCase(); return n.endsWith('.exe') && n.indexOf('blockmap') === -1; });
+        var macArmDmg = assets.find(function (a) { var n = (a.name || '').toLowerCase(); return n.endsWith('.dmg') && n.indexOf('aarch64') !== -1; });
+        var macX64Dmg = assets.find(function (a) { var n = (a.name || '').toLowerCase(); return n.endsWith('.dmg') && n.indexOf('x64') !== -1; });
 
         recWrap.innerHTML = '';
         if (os === 'windows' && winExe) {
@@ -816,13 +886,68 @@ npx tauri build --bundles nsis</code></pre>
           cta.appendChild(svgIcon('i-download')); cta.appendChild(document.createTextNode(' Download V2 (.exe)'));
           recWrap.appendChild(left); recWrap.appendChild(cta);
           recWrap.classList.remove('hidden');
-        } else if (os !== 'windows') {
+        } else if (os === 'macos') {
+          var macBody = el('div', '');
+          macBody.style.width = '100%';
+          var macTop = el('div', '');
+          macTop.style.display = 'flex';
+          macTop.style.alignItems = 'center';
+          macTop.style.justifyContent = 'space-between';
+          macTop.style.flexWrap = 'wrap';
+          macTop.style.gap = '14px';
+
+          var leftMac = el('div', 'rec-left');
+          var icMac = el('div', 'rec-ic'); icMac.appendChild(svgIcon('i-apple')); leftMac.appendChild(icMac);
+          var txtMac = el('div', 'rec-text');
+          txtMac.appendChild(el('span', 'rec-label', 'Recommended for your Mac (macOS 13+)'));
+          txtMac.appendChild(el('span', 'rec-title', '1-Line Terminal Installer (Apple Silicon & Intel)'));
+          txtMac.appendChild(el('span', 'rec-file', 'Installs /Applications/OpenCluely.app, clears Gatekeeper, and launches automatically'));
+          leftMac.appendChild(txtMac);
+
+          var macActions = el('div', '');
+          macActions.style.display = 'flex';
+          macActions.style.gap = '10px';
+          macActions.style.flexWrap = 'wrap';
+          var copyCta = el('button', 'btn btn-solid');
+          copyCta.type = 'button';
+          copyCta.appendChild(svgIcon('i-code'));
+          var copyCtaLbl = el('span', '', ' Copy Mac Install Command');
+          copyCta.appendChild(copyCtaLbl);
+          copyCta.addEventListener('click', function () {
+            copyText(MAC_INSTALL_CMD).then(function () {
+              copyCtaLbl.textContent = ' Copied! Paste in Terminal';
+              setTimeout(function () { copyCtaLbl.textContent = ' Copy Mac Install Command'; }, 2200);
+            });
+          });
+          macActions.appendChild(copyCta);
+          if (macArmDmg) {
+            var armBtn = el('a', 'btn btn-line');
+            armBtn.href = macArmDmg.browser_download_url; armBtn.setAttribute('download', '');
+            armBtn.appendChild(svgIcon('i-download'));
+            armBtn.appendChild(document.createTextNode(' Apple Silicon (.dmg)'));
+            macActions.appendChild(armBtn);
+          }
+          if (macX64Dmg) {
+            var x64Btn = el('a', 'btn btn-line');
+            x64Btn.href = macX64Dmg.browser_download_url; x64Btn.setAttribute('download', '');
+            x64Btn.appendChild(svgIcon('i-download'));
+            x64Btn.appendChild(document.createTextNode(' Intel (.dmg)'));
+            macActions.appendChild(x64Btn);
+          }
+
+          macTop.appendChild(leftMac);
+          macTop.appendChild(macActions);
+          macBody.appendChild(macTop);
+          macBody.appendChild(buildMacInstallBox());
+          recWrap.appendChild(macBody);
+          recWrap.classList.remove('hidden');
+        } else {
           var leftOs = el('div', 'rec-left');
-          var icOs = el('div', 'rec-ic'); icOs.appendChild(svgIcon(os === 'macos' ? 'i-apple' : 'i-linux')); leftOs.appendChild(icOs);
+          var icOs = el('div', 'rec-ic'); icOs.appendChild(svgIcon('i-linux')); leftOs.appendChild(icOs);
           var txtOs = el('div', 'rec-text');
-          txtOs.appendChild(el('span', 'rec-label', 'Heads up (' + (os === 'macos' ? 'macOS' : 'Linux') + ')'));
-          txtOs.appendChild(el('span', 'rec-title', 'OpenCluely V2 is built for Windows 10/11'));
-          txtOs.appendChild(el('span', 'rec-file', 'Looking for macOS or Linux? Our earlier Electron v1 build lives on the v1 branch.'));
+          txtOs.appendChild(el('span', 'rec-label', 'Heads up (Linux)'));
+          txtOs.appendChild(el('span', 'rec-title', 'OpenCluely V2 targets Windows 10/11 & macOS 13+'));
+          txtOs.appendChild(el('span', 'rec-file', 'Looking for Linux? Our earlier Electron v1 edition stays on the v1 branch.'));
           leftOs.appendChild(txtOs);
           var v1Btn = el('a', 'btn btn-line');
           v1Btn.href = 'https://github.com/' + REPO + '/tree/v1'; v1Btn.target = '_blank'; v1Btn.rel = 'noopener noreferrer';
@@ -832,17 +957,22 @@ npx tauri build --bundles nsis</code></pre>
         }
 
         grid.innerHTML = '';
-        PLATFORMS.forEach(function (p) {
+        var orderedPlatforms = os === 'macos' ? [PLATFORMS[1], PLATFORMS[0]] : [PLATFORMS[0], PLATFORMS[1]];
+        orderedPlatforms.forEach(function (p) {
           var card = el('div', 'platform');
           var head = el('div', 'platform-head'); head.appendChild(svgIcon(p.icon)); head.appendChild(el('h4', '', p.label));
           card.appendChild(head); card.appendChild(el('p', 'pnote', p.note));
+          if (p.id === 'macos-dmg' && os !== 'macos') {
+            card.appendChild(buildMacInstallBox());
+          }
           var links = el('div', 'dl-links');
           var matches = assets.filter(function (a) { return p.match((a.name || '').toLowerCase()); });
           if (!matches.length) links.appendChild(el('span', 'asset empty', 'Check GitHub Releases for latest V2 builds'));
           else matches.forEach(function (a) {
             var row = el('a', 'asset'); row.href = a.browser_download_url; row.setAttribute('download', '');
             row.appendChild(svgIcon('i-download'));
-            var meta = el('span', 'meta'); meta.appendChild(el('span', 'fname', a.name));
+            var meta = el('span', 'meta');
+            meta.appendChild(el('span', 'fname', p.id === 'macos-dmg' ? formatMacAssetLabel(a.name) : a.name));
             if (a.size) meta.appendChild(el('span', 'fsize', fmtBytes(a.size)));
             row.appendChild(meta); row.appendChild(svgIcon('i-arrow', 'go'));
             links.appendChild(row);
@@ -851,12 +981,12 @@ npx tauri build --bundles nsis</code></pre>
         });
 
         var v1Card = el('div', 'platform');
-        var v1Head = el('div', 'platform-head'); v1Head.appendChild(svgIcon('i-linux')); v1Head.appendChild(el('h4', '', 'macOS & Linux (v1 Archive)'));
-        v1Card.appendChild(v1Head); v1Card.appendChild(el('p', 'pnote', 'Need the earlier Mac or Linux build? Everything from v1 stays preserved on the v1 branch.'));
+        var v1Head = el('div', 'platform-head'); v1Head.appendChild(svgIcon('i-linux')); v1Head.appendChild(el('h4', '', 'Linux (v1 Archive)'));
+        v1Card.appendChild(v1Head); v1Card.appendChild(el('p', 'pnote', 'Need the earlier Linux build? Everything from Electron v1 stays preserved on the v1 branch.'));
         var v1Links = el('div', 'dl-links');
         var v1Row = el('a', 'asset'); v1Row.href = 'https://github.com/' + REPO + '/tree/v1'; v1Row.target = '_blank'; v1Row.rel = 'noopener noreferrer';
         v1Row.appendChild(svgIcon('i-github'));
-        var v1Meta = el('span', 'meta'); v1Meta.appendChild(el('span', 'fname', 'TechyCSR/OpenCluely (branch: v1)')); v1Meta.appendChild(el('span', 'fsize', 'Older Electron edition for Mac & Linux'));
+        var v1Meta = el('span', 'meta'); v1Meta.appendChild(el('span', 'fname', 'TechyCSR/OpenCluely (branch: v1)')); v1Meta.appendChild(el('span', 'fsize', 'Older Electron edition for Linux'));
         v1Row.appendChild(v1Meta); v1Row.appendChild(svgIcon('i-arrow', 'go')); v1Links.appendChild(v1Row); v1Card.appendChild(v1Links);
         grid.appendChild(v1Card);
 
