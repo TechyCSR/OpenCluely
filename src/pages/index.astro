@@ -778,7 +778,7 @@ npx tauri build --bundles nsis</code></pre>
       });
 
       /* GitHub Releases Downloader */
-      var WIN_INSTALL_CMD = 'irm https://opencluely.techycsr.dev/install-win.ps1 | iex';
+      var WIN_INSTALL_CMD = 'powershell -NoProfile -Command "irm https://opencluely.techycsr.dev/install-win.ps1 | iex"';
       var MAC_INSTALL_CMD = 'curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash';
       function detectOS() {
         var uad = navigator.userAgentData && navigator.userAgentData.platform ? String(navigator.userAgentData.platform).toLowerCase() : '';
