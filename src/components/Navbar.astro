@@ -1,4 +1,6 @@
 ---
+import AnnouncementStrip from './AnnouncementStrip.astro';
+
 interface Props {
   activePath?: string;
 }
@@ -40,6 +42,8 @@ const isBlog = activePath.startsWith('/blog');
       </button>
     </div>
   </div>
+
+  <AnnouncementStrip activePath={activePath} />
 
   <div class="mobile-drawer" id="mobile-drawer" aria-hidden="true">
     <div class="mobile-drawer-inner">

@@ -1,0 +1,40 @@
+---
+import { ANNOUNCEMENT_CONFIG } from '../config/announcement';
+
+interface Props {
+  activePath?: string;
+}
+
+const { activePath = '/' } = Astro.props;
+const cfg = ANNOUNCEMENT_CONFIG;
+const messages = cfg.items.map((s) => s.trim()).filter(Boolean).slice(0, 2);
+const showStrip = cfg.enabled && (!cfg.homeOnly || activePath === '/') && messages.length > 0;
+const styleVars = `--announce-speed: ${Math.max(8, cfg.speedSeconds || 24)}s`;
+---
+{showStrip && (
+  <div class="announce-wrap">
+    <a
+      href={cfg.href}
+      class="announce-ribbon"
+      style={styleVars}
+      aria-label={messages.join(' - ')}
+    >
+      <span class="announce-track">
+        {[0, 1].map((halfIdx) => (
+          <span class="announce-half" aria-hidden={halfIdx === 1 ? 'true' : undefined}>
+            {[0, 1].map(() => (
+              <span class="announce-pair">
+                {messages.map((text, i) => (
+                  <span class="announce-item">
+                    <span class={i === 0 ? 'pulse-dot announce-dot' : 'announce-sep'} aria-hidden="true"></span>
+                    <span>{text}</span>
+                  </span>
+                ))}
+              </span>
+            ))}
+          </span>
+        ))}
+      </span>
+    </a>
+  </div>
+)}
