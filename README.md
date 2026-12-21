@@ -1,5 +1,11 @@
 <div align="center">
 
+<p>
+  <a href="#download">
+    <img src="https://opencluely.techycsr.dev/announce-strip.svg" width="880" alt="macOS V2 is now live (Apple Silicon &amp; Intel) - Download v2.1.0 for Windows &amp; macOS" />
+  </a>
+</p>
+
 # OpenCluely V2
 
 **Your invisible, zero-BS, local-first AI desktop copilot.**
