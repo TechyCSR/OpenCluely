@@ -52,7 +52,6 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
       var isBot = navigator.webdriver || /bot|crawl|spider|slurp|lighthouse|pagespeed|inspection|google|bing|duckduckgo|baidu|yandex|facebookexternalhit|twitterbot|gptbot|claudebot|perplexitybot/i.test(ua);
       var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (!isBot && !reduced) {
-        document.documentElement.classList.add('oc-reveal-init');
         try {
           if (!sessionStorage.getItem('oc_v2_seen')) {
             sessionStorage.setItem('oc_v2_seen', '1');
@@ -240,21 +239,8 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
         document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && drawer.classList.contains('open')) setDrawer(false); });
       }
 
-      /* Scroll reveals */
-      var reveals = document.querySelectorAll('.reveal');
-      if (document.documentElement.classList.contains('oc-reveal-init') && 'IntersectionObserver' in window) {
-        var io = new IntersectionObserver(function (entries) {
-          entries.forEach(function (e) {
-            if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-          });
-        }, { threshold: 0.08 });
-        reveals.forEach(function (r) { io.observe(r); });
-        setTimeout(function () {
-          reveals.forEach(function (r) { r.classList.add('in'); });
-        }, 1800);
-      } else {
-        reveals.forEach(function (r) { r.classList.add('in'); });
-      }
+      /* Scroll reveals: keep DOM visible by default so crawlers and users never wait on opacity: 0 */
+      document.querySelectorAll('.reveal').forEach(function (r) { r.classList.add('in'); });
 
       /* Image Lightbox for screenshots inside blog posts */
       var lb = document.getElementById('lightbox');
@@ -274,6 +260,10 @@ const ogImageUrl = image.startsWith('http') ? image : new URL(image, Astro.site)
         });
       }
     })();
+  </script>
+  <script>
+    import { inject } from '@vercel/analytics';
+    inject({ mode: import.meta.env.PROD ? 'production' : 'development' });
   </script>
 </body>
 </html>

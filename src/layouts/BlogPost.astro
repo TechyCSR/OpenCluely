@@ -16,7 +16,7 @@ interface Props {
 }
 
 const { post, headings, prevPost, nextPost } = Astro.props;
-const { title, description, pubDate, updatedDate, category, coverImage, coverAlt, quickAnswer, readTime } = post.data;
+const { title, description, pubDate, updatedDate, category, tags, coverImage, coverAlt, quickAnswer, readTime, faqs } = post.data;
 
 const allPublished = await getCollection('blog', ({ data }) => !data.draft);
 const relatedPosts = allPublished
@@ -32,9 +32,11 @@ const canonical = new URL(`/blog/${post.id}`, Astro.site).href;
 const isoPub = pubDate.toISOString();
 const isoMod = (updatedDate ?? pubDate).toISOString();
 const fmtDate = pubDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const hasUpdate = Boolean(updatedDate && updatedDate.toISOString().slice(0, 10) !== pubDate.toISOString().slice(0, 10));
+const fmtUpdated = updatedDate ? updatedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
 
-const jsonLd = [
+const jsonLd: Record<string, unknown>[] = [
   {
     '@context': 'https://schema.org',
     '@type': 'TechArticle',
@@ -61,11 +63,25 @@ const jsonLd = [
     ],
   },
 ];
+
+if (faqs && faqs.length > 0) {
+  jsonLd.push({
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: faqs.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: { '@type': 'Answer', text: item.a },
+    })),
+  });
+}
 ---
 <BaseLayout
   title={`${title} | OpenCluely V2 Blog`}
   description={description}
+  keywords={tags.join(', ')}
   image={coverImage}
+  imageAlt={coverAlt}
   type="article"
   publishedTime={isoPub}
   jsonLd={jsonLd}
@@ -86,6 +102,12 @@ const jsonLd = [
         <div class="post-meta">
           <span class="cat-tag">{category}</span>
           <span>{fmtDate}</span>
+          {hasUpdate && (
+            <>
+              <span>·</span>
+              <span>Updated {fmtUpdated}</span>
+            </>
+          )}
           <span>·</span>
           <span>{readTime}</span>
         </div>
@@ -131,6 +153,20 @@ const jsonLd = [
         <slot />
       </div>
 
+      {faqs && faqs.length > 0 && (
+        <section style="margin-top:2rem" aria-label="Frequently asked questions">
+          <h2 id="faq" style="font-size:1.35rem;font-weight:800;letter-spacing:-0.4px;margin-bottom:14px">Frequently Asked Questions</h2>
+          <div class="faq">
+            {faqs.map((item) => (
+              <details>
+                <summary>{item.q}<svg class="ic chev"><use href="#i-arrow" /></svg></summary>
+                <p>{item.a}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section class="author-card" aria-label="About the author">
         <div>
           <strong style="font-size:.98rem;color:#fff">Written by @TechyCSR</strong>
@@ -144,8 +180,8 @@ const jsonLd = [
 
       <section class="article-cta">
         <div>
-          <strong style="font-size:1.1rem;display:block;margin-bottom:4px">Try OpenCluely V2 Free (~6 MB)</strong>
-          <span style="color:var(--muted);font-size:.91rem">Open source MIT Windows installer with stealth mode, offline Whisper voice, and 7 AI providers.</span>
+          <strong style="font-size:1.1rem;display:block;margin-bottom:4px">Try OpenCluely V2 Free (Windows &amp; macOS)</strong>
+          <span style="color:var(--muted);font-size:.91rem">Open-source MIT desktop copilot with screen-share hiding, offline Whisper voice, and 7 AI routes.</span>
         </div>
         <a href="/#download" class="btn btn-solid">
           <svg class="ic"><use href="#i-download" /></svg>

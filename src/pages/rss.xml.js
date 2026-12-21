@@ -9,6 +9,7 @@ export async function GET(context) {
     title: 'OpenCluely V2 Blog',
     description: 'Guides, comparisons, and engineering stories from OpenCluely V2.',
     site: context.site,
+    trailingSlash: false,
     items: posts.map((post) => ({
       title: post.data.title,
       pubDate: post.data.pubDate,
