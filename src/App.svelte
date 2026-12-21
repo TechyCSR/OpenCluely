@@ -8,6 +8,7 @@
   import type { MacosPermissionsStatus } from './lib/platform';
   import { checkAiReadiness, checkVoiceReadiness } from './lib/readiness';
   import { createSingleFlight } from './lib/singleFlight';
+  import { createInterviewerQuestion } from './lib/interviewer-question';
   import type {
     AppSettings,
     AppUpdateState,
@@ -87,6 +88,8 @@
   let panicWipeTick = $state(0);
   let githubStats = $state<GitHubRepoStats | null>(null);
   let liveTranscript = $state<TranscriptLine | null>(null);
+  // What the interviewer said since the last answer; only the answer window sends it.
+  const interviewerQuestion = createInterviewerQuestion();
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
   let collapsePopoversTick = $state(0);
@@ -358,6 +361,7 @@
       }),
       hud.onListeningChanged((nextListening) => {
         listening = nextListening;
+        interviewerQuestion.clear();
       }),
       hud.onAudioError((msg) => {
         // An error does not always end listening (a failed turn, or one of two sources lost),
@@ -382,8 +386,11 @@
       }),
       hud.onHistoryCleared(() => {
         activeIndex = 0;
+        interviewerQuestion.clear();
       }),
       hud.onChatsUpdated((payload) => {
+        // A new chat, or a switch made elsewhere: the question belonged to the chat before.
+        if (payload.activeSessionId !== activeChatId) interviewerQuestion.clear();
         syncChatsFromBackend(payload.sessions, payload.activeSessionId, true);
       }),
       hud.onFocusFollowup(() => {
@@ -420,6 +427,12 @@
       }),
       hud.onTranscriptLine((line) => {
         liveTranscript = line;
+        if (surface === 'answer' && interviewerQuestion.add(line) && settings.autoAnswer) {
+          void interviewerQuestion.autoAnswer(
+            (question) => handleAskAiPrompt(question, 'voice'),
+            () => settings.autoAnswer
+          );
+        }
       }),
       hud.onShortcutSnap(() => {
         if (surface === 'pill') {
@@ -433,6 +446,7 @@
       }),
       hud.onPanicWipe(() => {
         liveTranscript = null;
+        interviewerQuestion.clear();
         listening = false;
         answerOpen = false;
         activeIndex = 0;
@@ -634,6 +648,7 @@
     {dropFeedback}
     onDismissFeedback={dismissFeedback}
     onSelectSession={(sessionId) => {
+      if (sessionId !== activeChatId) interviewerQuestion.clear();
       activeChatId = sessionId;
       const target = chatSessions.find((s) => s.id === sessionId);
       activeIndex = Math.max(0, (target?.entries.length ?? 1) - 1);
@@ -643,7 +658,11 @@
     onDeleteSession={(sessionId) => void hud.deleteChatSession(sessionId)}
     onChangeIndex={(idx) => (activeIndex = idx)}
     onSubmitFollowUp={(prompt) => void handleAskAiPrompt(prompt, 'chat')}
-    onSolveTranscript={(text) => void handleAskAiPrompt(text, 'voice')}
+    onSolveTranscript={(text) =>
+      void handleAskAiPrompt(
+        (liveTranscript?.speaker === 'interviewer' && interviewerQuestion.take()) || text,
+        'voice'
+      )}
     onToggleMic={() => void toggleMicListening()}
     onOpenSettings={() => void hud.toggleSettings(true)}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}

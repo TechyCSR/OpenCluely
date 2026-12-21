@@ -80,6 +80,7 @@ export const defaultSettings: AppSettings = {
   typerTrimIndent: true,
   typerDelaySecs: 5,
   typerTapEnabled: false,
+  autoAnswer: false,
   onboardingCompleted: false,
 };
 
