@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>OpenCluely uses your microphone to transcribe live voice prompts and interview conversations.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>OpenCluely uses Screen &amp; System Audio Recording to snap screen regions, read text on screen, and capture system audio from calls.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>OpenCluely can optionally simulate keystrokes when you click Tap-to-Type or Auto-Type.</string>
+</dict>
+</plist>

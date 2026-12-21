@@ -22,7 +22,7 @@ gpu-vulkan = ["whisper-rs/vulkan"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-clipboard-manager = "2"
@@ -64,6 +64,19 @@ windows = { version = "0.62", features = [
   "Foundation",
   "Foundation_Collections",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["std", "NSString", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", features = ["std", "NSApplication", "NSColor", "NSPanel", "NSResponder", "NSScreen", "NSWindow", "NSEvent", "NSRunningApplication", "NSWorkspace"] }
+objc2-vision = { version = "0.3", features = ["std", "VNRecognizeTextRequest", "VNRequestHandler", "VNObservation", "VNRequest", "VNTypes"] }
+block2 = "0.6"
+security-framework = "3"
+xcap = "0.9"
+cpal = "0.15"
+screencapturekit = { version = "12", features = ["macos_13_0"] }
+core-graphics = "0.25"
+core-foundation = "0.10"
 
 # Smaller release executable: cross-crate inlining (thin LTO), one codegen unit, and no
 # symbol table in the file. Debug and test builds do not change.

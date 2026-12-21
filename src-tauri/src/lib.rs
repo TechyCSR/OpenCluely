@@ -37,8 +37,21 @@ use tracing_subscriber::prelude::*;
 use updater::{AppUpdateState, UpdaterRuntime};
 use window_coordinator::{HudVisibilitySnapshot, WindowCoordinator, stealth_hw_changed};
 
+#[cfg(target_os = "macos")]
+use platform::macos::permissions::{self as macos_permissions, MacosPermissions};
+#[cfg(target_os = "macos")]
+use platform::macos::typer::MacosKeyTyper as PlatformKeyTyper;
 #[cfg(target_os = "windows")]
-use platform::windows::typer::WindowsKeyTyper;
+use platform::windows::typer::WindowsKeyTyper as PlatformKeyTyper;
+
+#[cfg(not(target_os = "macos"))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacosPermissions {
+    pub screen_recording: bool,
+    pub accessibility: bool,
+    pub microphone: String,
+}
 
 pub struct AppState {
     pub settings: Mutex<AppSettings>,
@@ -51,8 +64,8 @@ pub struct AppState {
     pub active_download: AtomicBool,
     pub panic_generation: AtomicU64,
     pub updater: UpdaterRuntime,
-    #[cfg(target_os = "windows")]
-    pub typer: WindowsKeyTyper,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    pub typer: PlatformKeyTyper,
 }
 
 struct ActiveFlagGuard<'a>(&'a AtomicBool);
@@ -367,7 +380,7 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
         let _ = save_chats(app, &chats);
         let _ = app.emit("hud:chats-updated", &*chats);
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     state.typer.cancel();
     // Panic also stops an update: a finished install would restart the app and show it again.
     let _ = state.updater.cancel_download(app);
@@ -1382,9 +1395,9 @@ async fn auto_type_text(
         .map(|s| (s.typer_wpm, s.typer_trim_indent, s.typer_delay_secs.min(15)))
         .unwrap_or((88, true, 5));
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        use platform::windows::typer::build_typer_steps;
+        use platform::typer_common::build_typer_steps;
 
         let total_chars = build_typer_steps(&text).len();
         if total_chars == 0 {
@@ -1483,20 +1496,27 @@ async fn auto_type_text(
         Ok(())
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (app, text, wpm, trim_indent, delay_secs);
-        Err("Auto-typer implemented for Windows in Milestone 1".to_string())
+        Err("Auto-typer implemented for Windows and macOS".to_string())
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn handle_typer_result(app: &AppHandle, err: String, fallback_text: &str) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     if err.contains("Administrator") {
         let _ = app.clipboard().write_text(fallback_text);
         return Err(
-            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard: press Ctrl+V to paste, or run @OpenCluely V2 as Administrator."
+            "Target window is running as Administrator (Windows UIPI blocks typing from standard apps). Snippet copied to clipboard: press Ctrl+V to paste, or run OpenCluely V2 as Administrator."
+                .to_string(),
+        );
+    }
+    if err.contains("Accessibility") {
+        let _ = app.clipboard().write_text(fallback_text);
+        return Err(
+            "Accessibility permission required for Auto-Type on macOS. Snippet copied to clipboard: press Cmd+V to paste, or enable OpenCluely in System Settings > Privacy & Security > Accessibility."
                 .to_string(),
         );
     }
@@ -1515,9 +1535,9 @@ async fn start_tap_type(
         .map(|s| s.typer_trim_indent)
         .unwrap_or(true);
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        use platform::windows::typer::build_typer_steps;
+        use platform::typer_common::build_typer_steps;
         if build_typer_steps(&text).is_empty() {
             return Err("Code snippet is empty: nothing to tap-type.".to_string());
         }
@@ -1549,16 +1569,16 @@ async fn start_tap_type(
         Ok(())
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (app, text, trim_indent);
-        Err("Tap-to-Type implemented for Windows only".to_string())
+        Err("Tap-to-Type implemented for Windows and macOS".to_string())
     }
 }
 
 #[tauri::command]
 fn pause_auto_type(app: AppHandle, state: State<AppState>) {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         state.typer.pause();
         if state.typer.is_active() {
@@ -1573,13 +1593,13 @@ fn pause_auto_type(app: AppHandle, state: State<AppState>) {
             );
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = (app, state);
 }
 
 #[tauri::command]
 fn resume_auto_type(app: AppHandle, state: State<AppState>) {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         let was_paused = state.typer.is_paused();
         state.typer.skip_countdown();
@@ -1596,13 +1616,13 @@ fn resume_auto_type(app: AppHandle, state: State<AppState>) {
             );
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = (app, state);
 }
 
 #[tauri::command]
 fn cancel_auto_type(app: AppHandle, state: State<AppState>) {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         state.typer.cancel();
         let _ = app.emit(
@@ -1615,8 +1635,41 @@ fn cancel_auto_type(app: AppHandle, state: State<AppState>) {
             },
         );
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = (app, state);
+}
+
+#[tauri::command]
+fn check_macos_permissions() -> MacosPermissions {
+    #[cfg(target_os = "macos")]
+    {
+        macos_permissions::check_permissions()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        MacosPermissions {
+            screen_recording: true,
+            accessibility: true,
+            microphone: "granted".to_string(),
+        }
+    }
+}
+
+#[tauri::command]
+fn request_macos_permission(kind: String) -> Result<MacosPermissions, String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_permissions::request_permission(&kind)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = kind;
+        Ok(MacosPermissions {
+            screen_recording: true,
+            accessibility: true,
+            microphone: "granted".to_string(),
+        })
+    }
 }
 
 #[tauri::command]
@@ -1673,6 +1726,18 @@ fn cancel_app_update(app: AppHandle, state: State<AppState>) -> AppUpdateState {
 
 fn register_global_shortcuts(app: &AppHandle) {
     let gs = app.global_shortcut();
+    #[cfg(target_os = "macos")]
+    let specs: &[(&str, &str)] = &[
+        ("Control+Shift+V", "visibility"),
+        ("Control+Alt+Q", "panic"),
+        ("Control+Alt+A", "click_through"),
+        ("Control+Shift+S", "snap"),
+        ("Control+Shift+A", "snip"),
+        ("Control+Alt+R", "mic_toggle"),
+        ("Control+Shift+C", "chat_focus"),
+        ("Control+Comma", "settings"),
+    ];
+    #[cfg(not(target_os = "macos"))]
     let specs: &[(&str, &str)] = &[
         ("CommandOrControl+Shift+V", "visibility"),
         ("CommandOrControl+Alt+Q", "panic"),
@@ -1741,8 +1806,17 @@ fn register_global_shortcuts(app: &AppHandle) {
                     let _ = app_handle.emit("hud:shortcut-mic", ());
                 }
                 "chat_focus" => {
-                    let gap = state.settings.lock().map(|s| s.window_gap_px).unwrap_or(10);
-                    let _ = state.coordinator.open_answer_deck(app_handle, gap);
+                    let settings_clone =
+                        state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+                    let _ = state
+                        .coordinator
+                        .open_answer_deck(app_handle, settings_clone.window_gap_px);
+                    let _ = state.coordinator.set_input_focus_unlock(
+                        app_handle,
+                        "answer",
+                        &settings_clone,
+                        true,
+                    );
                     let _ = app_handle.emit("hud:focus-followup", ());
                 }
                 "settings" => {
@@ -1793,6 +1867,9 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             let loaded = load_settings(app.handle());
             let profile = load_profile(app.handle());
             let chats = load_chats(app.handle());
@@ -1821,8 +1898,8 @@ pub fn run() {
                 active_download: AtomicBool::new(false),
                 panic_generation: AtomicU64::new(0),
                 updater: UpdaterRuntime::new(env!("CARGO_PKG_VERSION")),
-                #[cfg(target_os = "windows")]
-                typer: WindowsKeyTyper::default(),
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                typer: PlatformKeyTyper::default(),
             });
             register_global_shortcuts(app.handle());
             let startup_handle = app.handle().clone();
@@ -1846,7 +1923,7 @@ pub fn run() {
                     whisper_idle.unload_if_idle();
                 }
             });
-            info!("@OpenCluely V2 HUD & Native Core active");
+            info!("OpenCluely V2 HUD & Native Core active");
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1918,14 +1995,33 @@ pub fn run() {
             pause_auto_type,
             resume_auto_type,
             cancel_auto_type,
+            check_macos_permissions,
+            request_macos_permission,
             quit_app,
             get_update_state,
             check_for_update,
             install_app_update,
             cancel_app_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenCluely");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenCluely")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event
+                && let Some(state) = app.try_state::<AppState>()
+            {
+                let stealth = state
+                    .settings
+                    .lock()
+                    .map(|s| s.stealth.clone())
+                    .unwrap_or_default();
+                let _ = state
+                    .coordinator
+                    .ensure_hud_visible_on_relaunch(app, &stealth);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
 
 #[cfg(test)]

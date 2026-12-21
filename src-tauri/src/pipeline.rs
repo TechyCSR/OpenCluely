@@ -20,15 +20,21 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tracing::warn;
 
-#[cfg(target_os = "windows")]
-use crate::platform::windows::{
-    audio::WindowsAudioCapture,
-    capture::{WindowsScreenGrabber, encode_frame_jpeg, frame_fingerprint},
-    ocr::WindowsOcrEngine,
+use crate::platform::capture_common::{encode_frame_jpeg, frame_fingerprint};
+#[cfg(target_os = "macos")]
+use crate::platform::macos::{
+    audio::MacosAudioCapture as PlatformAudioCapture,
+    capture::MacosScreenGrabber as PlatformScreenGrabber, ocr::MacosOcrEngine as PlatformOcrEngine,
 };
 #[cfg(target_os = "windows")]
+use crate::platform::windows::{
+    audio::WindowsAudioCapture as PlatformAudioCapture,
+    capture::WindowsScreenGrabber as PlatformScreenGrabber,
+    ocr::WindowsOcrEngine as PlatformOcrEngine,
+};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use crate::stt::gemini_live::GeminiLiveConfig;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use gemini_live_worker::{VoiceUpdate, run_gemini_live_worker};
 
 const MAX_HISTORY_MESSAGES: usize = 30;
@@ -127,8 +133,8 @@ pub struct PipelineRuntime {
 
 struct ActiveAudioPipeline {
     /// Shared with the Gemini Live worker, which stops it when the service refuses the session.
-    #[cfg(target_os = "windows")]
-    capture: Arc<WindowsAudioCapture>,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    capture: Arc<PlatformAudioCapture>,
     stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
     task: tauri::async_runtime::JoinHandle<()>,
 }
@@ -262,12 +268,12 @@ impl PipelineRuntime {
             _ => None,
         };
 
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             let (tx, mut rx) = mpsc::unbounded_channel::<AudioChunk>();
             let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(AudioSourceKind, String)>();
             let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-            let capture = Arc::new(WindowsAudioCapture::with_error_channel(tx, err_tx));
+            let capture = Arc::new(PlatformAudioCapture::with_error_channel(tx, err_tx));
             let (mic_on, loopback_on) = match settings.audio_source_mode {
                 AudioSourceMode::Mic => (true, false),
                 AudioSourceMode::Loopback => (false, true),
@@ -467,10 +473,10 @@ impl PipelineRuntime {
             Ok(())
         }
 
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             let _ = (app, settings, gemini_live_key);
-            Err("Audio capture implemented on Windows in Milestone 1".to_string())
+            Err("Audio capture implemented on Windows and macOS".to_string())
         }
     }
 
@@ -481,7 +487,7 @@ impl PipelineRuntime {
             .map_err(|_| "audio worker lock poisoned".to_string())?
             .take();
         if let Some(mut worker) = taken {
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             {
                 let _ = worker.capture.stop();
             }
@@ -508,7 +514,7 @@ impl PipelineRuntime {
             .map_err(|_| "audio worker lock poisoned".to_string())?
             .take();
         if let Some(worker) = taken {
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             {
                 let _ = worker.capture.stop();
             }
@@ -588,9 +594,9 @@ impl PipelineRuntime {
         settings: &AppSettings,
         skip_if_unchanged: bool,
     ) -> Result<(CaptureSummary, String, Option<Vec<u8>>), String> {
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
-            let frame = WindowsScreenGrabber::with_scale_and_origin(scale_factor, origin_override)
+            let frame = PlatformScreenGrabber::with_scale_and_origin(scale_factor, origin_override)
                 .capture_screen(rect)?;
             let hash = frame_fingerprint(&frame.rgba);
 
@@ -616,7 +622,7 @@ impl PipelineRuntime {
             analyze_captured_frame(&frame, settings, "captured screen")
         }
 
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             let _ = (
                 scale_factor,
@@ -625,7 +631,7 @@ impl PipelineRuntime {
                 settings,
                 skip_if_unchanged,
             );
-            Err("Screen capture implemented on Windows in Milestone 1".to_string())
+            Err("Screen capture implemented on Windows and macOS".to_string())
         }
     }
 
@@ -706,10 +712,10 @@ fn analyze_captured_frame(
     settings: &AppSettings,
     source_label: &str,
 ) -> Result<(CaptureSummary, String, Option<Vec<u8>>), String> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         if settings.ocr_prefer_text_fast_path {
-            match WindowsOcrEngine.extract_text(frame) {
+            match PlatformOcrEngine.extract_text(frame) {
                 Ok(ocr) if ocr.text.len() >= 24 => {
                     let preview = ocr.text.chars().take(120).collect::<String>();
                     let prompt = format!(
@@ -741,7 +747,7 @@ fn analyze_captured_frame(
                     ));
                 }
                 Err(err) => {
-                    warn!(error = %err, "Windows.Media.Ocr fallback to JPEG vision");
+                    warn!(error = %err, "Local OCR fallback to JPEG vision");
                 }
             }
         }
@@ -759,10 +765,10 @@ fn analyze_captured_frame(
         ))
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (frame, settings, source_label);
-        Err("Image OCR and capture encoding implemented on Windows in Milestone 1".to_string())
+        Err("Image OCR and capture encoding implemented on Windows and macOS".to_string())
     }
 }
 
@@ -783,7 +789,7 @@ async fn transcribe_turn(
         }
         SttEngineMode::GroqWhisper => {
             let key = secrets::load_api_key("groq")
-                .ok_or_else(|| "Missing Groq API key in Credential Manager".to_string())?;
+                .ok_or_else(|| "Missing Groq API key in OS credential storage".to_string())?;
             cloud_stt::transcribe_cloud(
                 http,
                 SttEngineMode::GroqWhisper,
@@ -796,7 +802,7 @@ async fn transcribe_turn(
         }
         SttEngineMode::Deepgram => {
             let key = secrets::load_api_key("deepgram")
-                .ok_or_else(|| "Missing Deepgram API key in Credential Manager".to_string())?;
+                .ok_or_else(|| "Missing Deepgram API key in OS credential storage".to_string())?;
             cloud_stt::transcribe_cloud(
                 http,
                 SttEngineMode::Deepgram,
@@ -809,7 +815,7 @@ async fn transcribe_turn(
         }
         SttEngineMode::AzureRest => {
             let key = secrets::load_api_key("azure_speech")
-                .ok_or_else(|| "Missing Azure Speech key in Credential Manager".to_string())?;
+                .ok_or_else(|| "Missing Azure Speech key in OS credential storage".to_string())?;
             let region = secrets::load_api_key("azure_region");
             cloud_stt::transcribe_cloud(
                 http,

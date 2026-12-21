@@ -1,5 +1,10 @@
+pub mod audio_common;
+pub mod capture_common;
+#[cfg(target_os = "macos")]
 pub mod macos;
 pub mod traits;
+pub mod typer_common;
+#[cfg(target_os = "windows")]
 pub mod windows;
 
 use tauri::WebviewWindow;
@@ -12,7 +17,7 @@ pub fn current_stealth_status() -> StealthStatus {
     }
     #[cfg(target_os = "macos")]
     {
-        macos::MacosStealth.capabilities()
+        macos::stealth::MacosStealth.capabilities()
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
@@ -30,7 +35,7 @@ pub fn apply_window_stealth(
     }
     #[cfg(target_os = "macos")]
     {
-        macos::MacosStealth.apply(window, config)
+        macos::stealth::MacosStealth.apply(window, config)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {

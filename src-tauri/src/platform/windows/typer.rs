@@ -1,4 +1,7 @@
 use crate::platform::traits::{KeyTyper, TyperOptions};
+pub use crate::platform::typer_common::{
+    POLL_INTERVAL, TyperStep, build_typer_steps, closing_bracket, prepare_typer_text,
+};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread;
@@ -16,71 +19,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
     WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
-
-/// Normalizes CRLF line endings while preserving every line's exact leading indentation.
-pub fn prepare_typer_text(raw: &str, _trim_auto_indent: bool) -> String {
-    raw.replace("\r\n", "\n")
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TyperStep {
-    Char(char),
-    Newline {
-        indent: String,
-    },
-    /// An opening bracket that ends its line, so its closer comes on a later line.
-    BlockOpen(char),
-}
-
-/// The closer of a bracket that editors close by themselves.
-fn closing_bracket(open: char) -> Option<char> {
-    match open {
-        '(' => Some(')'),
-        '[' => Some(']'),
-        '{' => Some('}'),
-        _ => None,
-    }
-}
-
-/// Pushes the characters of one line. An opening bracket that is the last non-blank character
-/// becomes a `BlockOpen` step.
-fn push_line_chars(steps: &mut Vec<TyperStep>, content: &str) {
-    let last_non_blank = content
-        .char_indices()
-        .rev()
-        .find(|&(_, c)| c != ' ' && c != '\t')
-        .map(|(i, _)| i);
-    for (i, ch) in content.char_indices() {
-        if Some(i) == last_non_blank && closing_bracket(ch).is_some() {
-            steps.push(TyperStep::BlockOpen(ch));
-        } else {
-            steps.push(TyperStep::Char(ch));
-        }
-    }
-}
-
-/// Tokenizes code into characters and atomic `Newline { indent }` steps so indentation stays exact across all languages.
-pub fn build_typer_steps(raw: &str) -> Vec<TyperStep> {
-    let normalized = prepare_typer_text(raw, false);
-    let mut lines = normalized.split('\n');
-    let mut steps = Vec::new();
-
-    if let Some(first) = lines.next() {
-        push_line_chars(&mut steps, first);
-    }
-
-    for line in lines {
-        let indent_end = line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len());
-        let indent = line[..indent_end].to_string();
-        steps.push(TyperStep::Newline { indent });
-        push_line_chars(&mut steps, &line[indent_end..]);
-    }
-
-    steps
-}
-
-/// How often the typer checks Esc and the modifier keys while it waits.
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 // Lock-free global state for the active Windows low-level keyboard hook (`WH_KEYBOARD_LL`).
 static TAP_ACTIVE: AtomicBool = AtomicBool::new(false);
