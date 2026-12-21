@@ -76,7 +76,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 
 | Platform | Installer | How to Install |
 | :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [OpenCluely V2 Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **NSIS Installer (~6 MB):** Run `.exe` setup (click **More info -> Run anyway** on SmartScreen), preserves settings & auto-updates in-app (`v2.0.4+`). |
+| **Windows 10 / 11 (x64)** | 1-Line Installer or [Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **1-Line PowerShell Install (Recommended):**<br>`irm https://opencluely.techycsr.dev/install-win.ps1 \| iex`<br>Or run the NSIS `.exe` directly (click **More info -> Run anyway** on SmartScreen), preserves settings & auto-updates in-app (`v2.0.4+`). |
 | **macOS 13+ (Apple Silicon & Intel)** | 1-Line Installer or [`.dmg` Downloads](https://github.com/TechyCSR/OpenCluely/releases/latest) | **1-Line Terminal Install (Recommended):**<br>`curl -fsSL https://opencluely.techycsr.dev/install-mac.sh \| bash`<br>Or download `_aarch64.dmg` (M1-M4) / `_x64.dmg` (Intel), drag to **Applications**, and run `xattr -cr /Applications/OpenCluely.app`. |
 | **Linux** | Available in `v1` | For Linux Electron builds, check the [`v1` branch](https://github.com/TechyCSR/OpenCluely/tree/v1). |
 
