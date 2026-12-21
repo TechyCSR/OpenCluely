@@ -20,11 +20,12 @@
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { getOsLabels } from '../lib/platform';
   import { errorNeedsSettingsAction } from '../lib/readiness';
-  import type { AppSettings, AppUpdateState, AudioSourceMode, StealthStatus } from '../lib/types';
+  import type { AppSettings, AppUpdateState, AudioSourceMode, SkillMeta, StealthStatus } from '../lib/types';
 
   interface Props {
     platformOs?: string;
     settings: AppSettings;
+    skills?: readonly SkillMeta[];
     stealth: StealthStatus;
     listening: boolean;
     answerOpen: boolean;
@@ -52,6 +53,7 @@
   let {
     platformOs = 'windows',
     settings,
+    skills = BUILTIN_SKILLS,
     stealth,
     listening,
     answerOpen,
@@ -84,7 +86,7 @@
   const osLabels = $derived(getOsLabels(platformOs));
   const effectiveCollapseSignal = $derived(collapsePopoversTick + manualCollapseCount);
 
-  const activeSkillMeta = $derived(findSkill(settings.activeSkill));
+  const activeSkillMeta = $derived(findSkill(settings.activeSkill, skills));
   const hasUpdateNotice = $derived(
     updateState?.status === 'available' ||
       updateState?.status === 'downloading' ||
@@ -275,7 +277,7 @@
         value={settings.activeSkill}
         maxHeightClass="max-h-[172px]"
         collapseSignal={effectiveCollapseSignal}
-        options={BUILTIN_SKILLS.map((s) => ({
+        options={skills.map((s) => ({
           id: s.id,
           label: s.name,
           shortLabel: s.shortLabel,
