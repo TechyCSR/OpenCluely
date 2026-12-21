@@ -798,9 +798,9 @@ npx tauri build --bundles nsis</code></pre>
         else lbl.textContent = 'Download V2';
       })();
 
-      function buildMacInstallBox() {
+      function buildMacInstallBox(releaseUrl) {
         var box = el('div', '');
-        box.style.marginTop = '12px';
+        box.style.marginTop = '10px';
         var cmdRow = el('div', 'term-wrap');
         var copyBtn = el('button', 'copy-btn', 'Copy');
         copyBtn.type = 'button';
@@ -817,19 +817,23 @@ npx tauri build --bundles nsis</code></pre>
         cmdRow.appendChild(pre);
         box.appendChild(cmdRow);
 
-        var steps = el('div', '');
-        steps.style.marginTop = '10px';
-        steps.style.fontSize = '0.82rem';
-        steps.style.color = 'var(--muted)';
-        steps.style.lineHeight = '1.55';
-        steps.textContent = '1. Paste into Terminal (auto-selects Apple Silicon M1-M4 or Intel, clears quarantine, installs /Applications/OpenCluely.app).  2. Allow Screen & System Audio + Microphone in Onboarding.  3. Open from Spotlight or press Ctrl+Shift+V.';
-        box.appendChild(steps);
+        var guide = el('div', '');
+        guide.style.marginTop = '8px';
+        guide.style.fontSize = '0.8rem';
+        var guideLink = el('a', '', 'Full macOS setup guide ->');
+        guideLink.href = releaseUrl;
+        guideLink.target = '_blank';
+        guideLink.rel = 'noopener noreferrer';
+        guideLink.style.color = 'var(--cyan)';
+        guideLink.style.textDecoration = 'none';
+        guide.appendChild(guideLink);
+        box.appendChild(guide);
         return box;
       }
 
       function formatMacAssetLabel(name) {
         var lower = (name || '').toLowerCase();
-        if (lower.indexOf('aarch64') !== -1) return name + ' (Apple Silicon M1-M4)';
+        if (lower.indexOf('aarch64') !== -1) return name + ' (Apple Silicon)';
         if (lower.indexOf('x64') !== -1) return name + ' (Intel)';
         return name;
       }
@@ -846,7 +850,7 @@ npx tauri build --bundles nsis</code></pre>
           id: 'macos-dmg',
           label: 'macOS 13+ (Apple Silicon & Intel)',
           icon: 'i-apple',
-          note: 'Run the 1-line Terminal installer below (recommended), or download a .dmg (drag to Applications, then run xattr -cr /Applications/OpenCluely.app).',
+          note: 'One-line Terminal install below (recommended), or grab a .dmg directly.',
           match: function (n) { return n.endsWith('.dmg'); }
         }
       ];
@@ -868,9 +872,8 @@ npx tauri build --bundles nsis</code></pre>
 
         var assets = rel.assets || [];
         var os = detectOS();
+        var releaseUrl = rel.html_url || ('https://github.com/' + REPO + '/releases/' + (rel.tag_name ? 'tag/' + encodeURIComponent(rel.tag_name) : 'latest'));
         var winExe = assets.find(function (a) { var n = (a.name || '').toLowerCase(); return n.endsWith('.exe') && n.indexOf('blockmap') === -1; });
-        var macArmDmg = assets.find(function (a) { var n = (a.name || '').toLowerCase(); return n.endsWith('.dmg') && n.indexOf('aarch64') !== -1; });
-        var macX64Dmg = assets.find(function (a) { var n = (a.name || '').toLowerCase(); return n.endsWith('.dmg') && n.indexOf('x64') !== -1; });
 
         recWrap.innerHTML = '';
         if (os === 'windows' && winExe) {
@@ -887,21 +890,12 @@ npx tauri build --bundles nsis</code></pre>
           recWrap.appendChild(left); recWrap.appendChild(cta);
           recWrap.classList.remove('hidden');
         } else if (os === 'macos') {
-          var macBody = el('div', '');
-          macBody.style.width = '100%';
-          var macTop = el('div', '');
-          macTop.style.display = 'flex';
-          macTop.style.alignItems = 'center';
-          macTop.style.justifyContent = 'space-between';
-          macTop.style.flexWrap = 'wrap';
-          macTop.style.gap = '14px';
-
           var leftMac = el('div', 'rec-left');
           var icMac = el('div', 'rec-ic'); icMac.appendChild(svgIcon('i-apple')); leftMac.appendChild(icMac);
           var txtMac = el('div', 'rec-text');
           txtMac.appendChild(el('span', 'rec-label', 'Recommended for your Mac (macOS 13+)'));
-          txtMac.appendChild(el('span', 'rec-title', '1-Line Terminal Installer (Apple Silicon & Intel)'));
-          txtMac.appendChild(el('span', 'rec-file', 'Installs /Applications/OpenCluely.app, clears Gatekeeper, and launches automatically'));
+          txtMac.appendChild(el('span', 'rec-title', '1-Line macOS Installer (Apple Silicon & Intel)'));
+          txtMac.appendChild(el('span', 'rec-file', MAC_INSTALL_CMD));
           leftMac.appendChild(txtMac);
 
           var macActions = el('div', '');
@@ -919,27 +913,17 @@ npx tauri build --bundles nsis</code></pre>
               setTimeout(function () { copyCtaLbl.textContent = ' Copy Mac Install Command'; }, 2200);
             });
           });
+          var guideBtn = el('a', 'btn btn-line');
+          guideBtn.href = releaseUrl;
+          guideBtn.target = '_blank';
+          guideBtn.rel = 'noopener noreferrer';
+          guideBtn.appendChild(svgIcon('i-github'));
+          guideBtn.appendChild(document.createTextNode(' Install Guide'));
           macActions.appendChild(copyCta);
-          if (macArmDmg) {
-            var armBtn = el('a', 'btn btn-line');
-            armBtn.href = macArmDmg.browser_download_url; armBtn.setAttribute('download', '');
-            armBtn.appendChild(svgIcon('i-download'));
-            armBtn.appendChild(document.createTextNode(' Apple Silicon (.dmg)'));
-            macActions.appendChild(armBtn);
-          }
-          if (macX64Dmg) {
-            var x64Btn = el('a', 'btn btn-line');
-            x64Btn.href = macX64Dmg.browser_download_url; x64Btn.setAttribute('download', '');
-            x64Btn.appendChild(svgIcon('i-download'));
-            x64Btn.appendChild(document.createTextNode(' Intel (.dmg)'));
-            macActions.appendChild(x64Btn);
-          }
+          macActions.appendChild(guideBtn);
 
-          macTop.appendChild(leftMac);
-          macTop.appendChild(macActions);
-          macBody.appendChild(macTop);
-          macBody.appendChild(buildMacInstallBox());
-          recWrap.appendChild(macBody);
+          recWrap.appendChild(leftMac);
+          recWrap.appendChild(macActions);
           recWrap.classList.remove('hidden');
         } else {
           var leftOs = el('div', 'rec-left');
@@ -962,8 +946,8 @@ npx tauri build --bundles nsis</code></pre>
           var card = el('div', 'platform');
           var head = el('div', 'platform-head'); head.appendChild(svgIcon(p.icon)); head.appendChild(el('h4', '', p.label));
           card.appendChild(head); card.appendChild(el('p', 'pnote', p.note));
-          if (p.id === 'macos-dmg' && os !== 'macos') {
-            card.appendChild(buildMacInstallBox());
+          if (p.id === 'macos-dmg') {
+            card.appendChild(buildMacInstallBox(releaseUrl));
           }
           var links = el('div', 'dl-links');
           var matches = assets.filter(function (a) { return p.match((a.name || '').toLowerCase()); });
