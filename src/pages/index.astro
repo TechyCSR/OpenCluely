@@ -778,6 +778,7 @@ npx tauri build --bundles nsis</code></pre>
       });
 
       /* GitHub Releases Downloader */
+      var WIN_INSTALL_CMD = 'irm https://opencluely.techycsr.dev/install-win.ps1 | iex';
       var MAC_INSTALL_CMD = 'curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash';
       function detectOS() {
         var uad = navigator.userAgentData && navigator.userAgentData.platform ? String(navigator.userAgentData.platform).toLowerCase() : '';
@@ -799,14 +800,14 @@ npx tauri build --bundles nsis</code></pre>
         else lbl.textContent = 'Download V2';
       })();
 
-      function buildMacInstallBox() {
+      function buildCmdBar(cmd) {
         var bar = el('div', 'cmd-bar-dl');
-        var code = el('code', '', MAC_INSTALL_CMD);
-        code.title = MAC_INSTALL_CMD;
+        var code = el('code', '', cmd);
+        code.title = cmd;
         var copyBtn = el('button', 'cmd-copy', 'Copy');
         copyBtn.type = 'button';
         copyBtn.addEventListener('click', function () {
-          copyText(MAC_INSTALL_CMD).then(function () {
+          copyText(cmd).then(function () {
             copyBtn.textContent = 'Copied!';
             setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1600);
           });
@@ -834,13 +835,15 @@ npx tauri build --bundles nsis</code></pre>
           id: 'windows-nsis',
           label: 'Windows 10 / 11 (x64)',
           icon: 'i-windows',
-          note: 'Lightweight NSIS installer with silent WebView2 check, settings preservation, and in-app auto-updates.',
+          cmd: WIN_INSTALL_CMD,
+          note: 'Install in one PowerShell command below, or download the setup .exe directly.',
           match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; }
         },
         {
           id: 'macos-dmg',
           label: 'macOS 13+ (Apple Silicon & Intel)',
           icon: 'i-apple',
+          cmd: MAC_INSTALL_CMD,
           note: 'Install in one Terminal command below (recommended), or download a .dmg directly.',
           match: function (n) { return n.endsWith('.dmg'); }
         }
@@ -875,10 +878,28 @@ npx tauri build --bundles nsis</code></pre>
           txt.appendChild(el('span', 'rec-title', 'OpenCluely V2 Installer (' + fmtBytes(winExe.size) + ')'));
           txt.appendChild(el('span', 'rec-file', winExe.name));
           left.appendChild(txt);
+
+          var winActions = el('div', '');
+          winActions.style.display = 'flex';
+          winActions.style.gap = '10px';
+          winActions.style.flexWrap = 'wrap';
           var cta = el('a', 'btn btn-solid');
           cta.href = winExe.browser_download_url; cta.setAttribute('download', '');
           cta.appendChild(svgIcon('i-download')); cta.appendChild(document.createTextNode(' Download V2 (.exe)'));
-          recWrap.appendChild(left); recWrap.appendChild(cta);
+          var winCopy = el('button', 'btn btn-line');
+          winCopy.type = 'button';
+          winCopy.appendChild(svgIcon('i-code'));
+          var winCopyLbl = el('span', '', ' Copy PowerShell Install');
+          winCopy.appendChild(winCopyLbl);
+          winCopy.addEventListener('click', function () {
+            copyText(WIN_INSTALL_CMD).then(function () {
+              winCopyLbl.textContent = ' Copied! Paste in PowerShell';
+              setTimeout(function () { winCopyLbl.textContent = ' Copy PowerShell Install'; }, 2200);
+            });
+          });
+          winActions.appendChild(cta);
+          winActions.appendChild(winCopy);
+          recWrap.appendChild(left); recWrap.appendChild(winActions);
           recWrap.classList.remove('hidden');
         } else if (os === 'macos') {
           var leftMac = el('div', 'rec-left');
@@ -937,8 +958,8 @@ npx tauri build --bundles nsis</code></pre>
           var card = el('div', 'platform');
           var head = el('div', 'platform-head'); head.appendChild(svgIcon(p.icon)); head.appendChild(el('h4', '', p.label));
           card.appendChild(head); card.appendChild(el('p', 'pnote', p.note));
-          if (p.id === 'macos-dmg') {
-            card.appendChild(buildMacInstallBox());
+          if (p.cmd) {
+            card.appendChild(buildCmdBar(p.cmd));
             card.appendChild(el('div', 'dl-or', 'OR'));
           }
           var links = el('div', 'dl-links');

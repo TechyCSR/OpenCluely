@@ -20,6 +20,7 @@ export async function GET() {
     '',
     '## Key Features',
     '- Native desktop app for Windows 10/11 (x64) and macOS 13+ (Apple Silicon & Intel).',
+    '- 1-line Windows install: irm https://opencluely.techycsr.dev/install-win.ps1 | iex',
     '- 1-line macOS install: curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash',
     '- Screen-share invisible AI overlay on Zoom, Google Meet, Microsoft Teams, Discord, and OBS (`WDA_EXCLUDEFROMCAPTURE` on Windows, `NSWindowSharingNone` on macOS).',
     '- Offline Whisper AI interview assistant: captures mic + speaker audio locally with offline Whisper or cloud keys.',
