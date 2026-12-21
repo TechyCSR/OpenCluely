@@ -385,7 +385,7 @@ const jsonLd = [
       <div class="sec-head reveal">
         <span class="eyebrow">Download</span>
         <h2>Ready in under 10 seconds</h2>
-        <p>Native desktop apps for Windows 10/11 and macOS 13+ (Apple Silicon &amp; Intel). Open source, free forever, zero setup bloat.</p>
+        <p>Pick your OS to install in one step. Free, open source, and ready in seconds.</p>
       </div>
 
       <div id="dl-recommend" class="dl-recommend hidden"></div>
@@ -836,7 +836,7 @@ npx tauri build --bundles nsis</code></pre>
           label: 'Windows 10 / 11 (x64)',
           icon: 'i-windows',
           cmd: WIN_INSTALL_CMD,
-          note: 'Install in one PowerShell command below, or download the setup .exe directly.',
+          note: 'Install in 1 command (CMD or PowerShell):',
           match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; }
         },
         {
@@ -844,7 +844,7 @@ npx tauri build --bundles nsis</code></pre>
           label: 'macOS 13+ (Apple Silicon & Intel)',
           icon: 'i-apple',
           cmd: MAC_INSTALL_CMD,
-          note: 'Install in one Terminal command below (recommended), or download a .dmg directly.',
+          note: 'Install in 1 command (Terminal):',
           match: function (n) { return n.endsWith('.dmg'); }
         }
       ];
@@ -889,12 +889,12 @@ npx tauri build --bundles nsis</code></pre>
           var winCopy = el('button', 'btn btn-line');
           winCopy.type = 'button';
           winCopy.appendChild(svgIcon('i-code'));
-          var winCopyLbl = el('span', '', ' Copy PowerShell Install');
+          var winCopyLbl = el('span', '', ' Copy Install Command');
           winCopy.appendChild(winCopyLbl);
           winCopy.addEventListener('click', function () {
             copyText(WIN_INSTALL_CMD).then(function () {
-              winCopyLbl.textContent = ' Copied! Paste in PowerShell';
-              setTimeout(function () { winCopyLbl.textContent = ' Copy PowerShell Install'; }, 2200);
+              winCopyLbl.textContent = ' Copied!';
+              setTimeout(function () { winCopyLbl.textContent = ' Copy Install Command'; }, 1800);
             });
           });
           winActions.appendChild(cta);
@@ -979,10 +979,10 @@ npx tauri build --bundles nsis</code></pre>
 
           var pFoot = el('div', 'platform-foot-note');
           if (p.id === 'windows-nsis') {
-            pFoot.appendChild(el('span', '', 'SmartScreen prompt: click More info -> Run anyway'));
+            pFoot.appendChild(el('span', '', 'Windows 10 / 11 x64'));
           } else {
-            pFoot.appendChild(el('span', '', 'Auto-clears Gatekeeper via 1-line install'));
-            var gLink = el('a', '', 'Full macOS install guide ->');
+            pFoot.appendChild(el('span', '', 'Requires macOS 13+'));
+            var gLink = el('a', '', 'Install guide ->');
             gLink.href = releaseUrl; gLink.target = '_blank'; gLink.rel = 'noopener noreferrer';
             pFoot.appendChild(gLink);
           }
