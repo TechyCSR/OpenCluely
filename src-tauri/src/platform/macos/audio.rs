@@ -419,6 +419,26 @@ fn spawn_system_audio_worker(
     })
 }
 
+/// Handles microphone initialization failures: fails hard in mic-only mode, or emits a non-fatal
+/// warning/notice when system loopback capture can continue alone (for example on headless Macs).
+fn handle_mic_setup_failure(
+    mic_err: String,
+    enable_loopback: bool,
+    err_tx: Option<&UnboundedSender<(AudioSourceKind, String)>>,
+) -> Result<(), String> {
+    if !enable_loopback {
+        return Err(mic_err);
+    }
+    warn!(
+        error = %mic_err,
+        "macOS microphone unavailable; continuing with system audio capture only"
+    );
+    if let Some(etx) = err_tx {
+        let _ = etx.send((AudioSourceKind::Microphone, mic_err));
+    }
+    Ok(())
+}
+
 impl AudioCapture for MacosAudioCapture {
     fn start(&self, enable_mic: bool, enable_loopback: bool) -> Result<(), String> {
         let _ = self.stop();
@@ -426,32 +446,40 @@ impl AudioCapture for MacosAudioCapture {
         let mut handles = Vec::new();
 
         if enable_mic {
-            let status = microphone_authorization_status();
-            if status == "not_determined" && !request_microphone_access() {
-                return Err(
-                    "macOS Microphone permission denied. Allow OpenCluely in System Settings > Privacy & Security > Microphone."
-                        .to_string(),
-                );
-            }
-            if status == "denied" {
-                return Err(
-                    "macOS Microphone permission denied. Enable OpenCluely in System Settings > Privacy & Security > Microphone."
-                        .to_string(),
-                );
-            }
+            let mic_setup = (|| -> Result<cpal::Device, String> {
+                let status = microphone_authorization_status();
+                if status == "not_determined" && !request_microphone_access() {
+                    return Err(
+                        "macOS Microphone permission denied. Allow OpenCluely in System Settings > Privacy & Security > Microphone."
+                            .to_string(),
+                    );
+                }
+                if status == "denied" {
+                    return Err(
+                        "macOS Microphone permission denied. Enable OpenCluely in System Settings > Privacy & Security > Microphone."
+                            .to_string(),
+                    );
+                }
 
-            let host = cpal::default_host();
-            let device = host.default_input_device().ok_or_else(|| {
-                "No macOS microphone input device available; check System Settings > Sound & Privacy."
-                    .to_string()
-            })?;
-            handles.push(spawn_cpal_input_worker(
-                device,
-                AudioSourceKind::Microphone,
-                Arc::clone(&stop),
-                self.tx.clone(),
-                self.err_tx.clone(),
-            ));
+                let host = cpal::default_host();
+                host.default_input_device().ok_or_else(|| {
+                    "No macOS microphone input device available; check System Settings > Sound & Privacy."
+                        .to_string()
+                })
+            })();
+
+            match mic_setup {
+                Ok(device) => handles.push(spawn_cpal_input_worker(
+                    device,
+                    AudioSourceKind::Microphone,
+                    Arc::clone(&stop),
+                    self.tx.clone(),
+                    self.err_tx.clone(),
+                )),
+                Err(mic_err) => {
+                    handle_mic_setup_failure(mic_err, enable_loopback, self.err_tx.as_ref())?;
+                }
+            }
         }
 
         if enable_loopback {
@@ -487,5 +515,38 @@ impl AudioCapture for MacosAudioCapture {
 impl Drop for MacosAudioCapture {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    #[test]
+    fn mic_failure_aborts_when_loopback_disabled() {
+        let (err_tx, mut err_rx) = unbounded_channel();
+        let res = handle_mic_setup_failure("no mic device".to_string(), false, Some(&err_tx));
+        assert_eq!(res.unwrap_err(), "no mic device");
+        assert!(err_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn mic_failure_notifies_and_continues_when_loopback_enabled() {
+        let (err_tx, mut err_rx) = unbounded_channel();
+        let res = handle_mic_setup_failure("no mic device".to_string(), true, Some(&err_tx));
+        assert!(res.is_ok());
+        assert_eq!(
+            err_rx.try_recv().expect("expected non-fatal mic error"),
+            (AudioSourceKind::Microphone, "no mic device".to_string())
+        );
+    }
+
+    #[test]
+    fn start_noop_when_both_channels_disabled() {
+        let (tx, _rx) = unbounded_channel();
+        let capture = MacosAudioCapture::new(tx);
+        assert!(capture.start(false, false).is_ok());
+        assert!(capture.stop().is_ok());
     }
 }

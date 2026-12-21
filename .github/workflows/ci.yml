@@ -54,6 +54,11 @@ jobs:
 
   rust-macos:
     runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CMAKE_OSX_DEPLOYMENT_TARGET: '13.0'
+      GGML_NATIVE: 'OFF'
+      GGML_AVX512: 'OFF'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

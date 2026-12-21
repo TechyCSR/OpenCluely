@@ -203,6 +203,9 @@ Pass the inline config override so unsigned local builds skip updater signing (`
 ```zsh
 eval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null || true
 export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export CMAKE_OSX_DEPLOYMENT_TARGET=13.0
+export GGML_NATIVE=OFF
 npx tauri build --bundles app,dmg -c '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
@@ -225,7 +228,7 @@ Build outputs land at:
    - **Screen & System Audio Recording:** needed for Snap/Snip captures and system/call loopback audio (`ScreenCaptureKit`).
    - **Microphone:** needed for mic capture.
    - **Accessibility:** needed only for **Auto-Type** and **Tap-to-Type** (`CGEvent` / `CGEventTap`). Without it, snippets copy cleanly to clipboard for `Cmd + V`.
-3. **macOS Shortcuts:** OpenCluely uses `Cmd + Shift + S` (Snap), `Cmd + Shift + A` (Snip), `Option + R` (Voice), `Cmd + Shift + C` (Chat), `Option + A` (Click-through), `Cmd + Shift + V` (Show/Hide), `Cmd + ,` (Preferences), `Ctrl + Option + Q` (Panic Clear), and `Esc` (Stop).
+3. **macOS Shortcuts:** OpenCluely uses `Ctrl + Shift + S` (Snap), `Ctrl + Shift + A` (Snip), `Ctrl + Option + R` (Voice), `Ctrl + Shift + C` (Chat), `Ctrl + Option + A` (Click-through), `Ctrl + Shift + V` (Show/Hide), `Ctrl + ,` (Preferences), `Ctrl + Option + Q` (Panic Clear), and `Esc` (Stop).
 
 ---
 
