@@ -28,7 +28,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
-    "jsdom": "^29.0.0",
+    "jsdom": "^31.3.0",
     "svelte": "^5.61.0",
     "svelte-check": "^4.8.0",
     "tailwindcss": "^4.3.5",
