@@ -402,6 +402,7 @@ const jsonLd = [
       <div id="dl-foot" class="dl-foot hidden" style="margin-top:26px">
         <a class="btn btn-line" href="https://github.com/TechyCSR/OpenCluely/releases" target="_blank" rel="noopener">See all releases</a>
         <span class="dl-foot-note"><svg class="ic"><use href="#i-shield" /></svg> Signed in-app auto-updates</span>
+        <span class="dl-foot-note"><svg class="ic"><use href="#i-linux" /></svg> Linux? <a href="https://github.com/TechyCSR/OpenCluely/tree/v1" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none">Electron v1 archive -></a></span>
       </div>
       <script type="application/json" id="initial-release" set:html={JSON.stringify(initialRelease)}></script>
     </div>
@@ -798,44 +799,34 @@ npx tauri build --bundles nsis</code></pre>
         else lbl.textContent = 'Download V2';
       })();
 
-      function buildMacInstallBox(releaseUrl) {
-        var box = el('div', '');
-        box.style.marginTop = '10px';
-        var cmdRow = el('div', 'term-wrap');
-        var copyBtn = el('button', 'copy-btn', 'Copy');
+      function buildMacInstallBox() {
+        var bar = el('div', 'cmd-bar-dl');
+        var code = el('code', '', MAC_INSTALL_CMD);
+        code.title = MAC_INSTALL_CMD;
+        var copyBtn = el('button', 'cmd-copy', 'Copy');
         copyBtn.type = 'button';
         copyBtn.addEventListener('click', function () {
           copyText(MAC_INSTALL_CMD).then(function () {
             copyBtn.textContent = 'Copied!';
-            setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1400);
+            setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1600);
           });
         });
-        var pre = el('pre', 'term');
-        var code = el('code', '', MAC_INSTALL_CMD);
-        pre.appendChild(code);
-        cmdRow.appendChild(copyBtn);
-        cmdRow.appendChild(pre);
-        box.appendChild(cmdRow);
-
-        var guide = el('div', '');
-        guide.style.marginTop = '8px';
-        guide.style.fontSize = '0.8rem';
-        var guideLink = el('a', '', 'Full macOS setup guide ->');
-        guideLink.href = releaseUrl;
-        guideLink.target = '_blank';
-        guideLink.rel = 'noopener noreferrer';
-        guideLink.style.color = 'var(--cyan)';
-        guideLink.style.textDecoration = 'none';
-        guide.appendChild(guideLink);
-        box.appendChild(guide);
-        return box;
+        bar.appendChild(code);
+        bar.appendChild(copyBtn);
+        return bar;
       }
 
-      function formatMacAssetLabel(name) {
-        var lower = (name || '').toLowerCase();
-        if (lower.indexOf('aarch64') !== -1) return name + ' (Apple Silicon)';
-        if (lower.indexOf('x64') !== -1) return name + ' (Intel)';
-        return name;
+      function formatAssetMeta(asset, platformId) {
+        var name = asset.name || '';
+        var lower = name.toLowerCase();
+        var sizeStr = asset.size ? fmtBytes(asset.size) : '';
+        if (platformId === 'macos-dmg') {
+          if (lower.indexOf('aarch64') !== -1) return sizeStr ? 'Apple Silicon (M1-M4) · ' + sizeStr : 'Apple Silicon (M1-M4)';
+          if (lower.indexOf('x64') !== -1) return sizeStr ? 'Intel (x86_64) · ' + sizeStr : 'Intel (x86_64)';
+        } else if (platformId === 'windows-nsis') {
+          return sizeStr ? 'x64 Installer · ' + sizeStr : 'x64 Installer';
+        }
+        return sizeStr;
       }
 
       var PLATFORMS = [
@@ -843,14 +834,14 @@ npx tauri build --bundles nsis</code></pre>
           id: 'windows-nsis',
           label: 'Windows 10 / 11 (x64)',
           icon: 'i-windows',
-          note: 'Native setup (~6 MB), silent WebView2 check, keeps settings on upgrade, and auto-updates in-app.',
+          note: 'Lightweight NSIS installer with silent WebView2 check, settings preservation, and in-app auto-updates.',
           match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; }
         },
         {
           id: 'macos-dmg',
           label: 'macOS 13+ (Apple Silicon & Intel)',
           icon: 'i-apple',
-          note: 'One-line Terminal install below (recommended), or grab a .dmg directly.',
+          note: 'Install in one Terminal command below (recommended), or download a .dmg directly.',
           match: function (n) { return n.endsWith('.dmg'); }
         }
       ];
@@ -947,7 +938,8 @@ npx tauri build --bundles nsis</code></pre>
           var head = el('div', 'platform-head'); head.appendChild(svgIcon(p.icon)); head.appendChild(el('h4', '', p.label));
           card.appendChild(head); card.appendChild(el('p', 'pnote', p.note));
           if (p.id === 'macos-dmg') {
-            card.appendChild(buildMacInstallBox(releaseUrl));
+            card.appendChild(buildMacInstallBox());
+            card.appendChild(el('div', 'dl-or', 'OR'));
           }
           var links = el('div', 'dl-links');
           var matches = assets.filter(function (a) { return p.match((a.name || '').toLowerCase()); });
@@ -956,23 +948,26 @@ npx tauri build --bundles nsis</code></pre>
             var row = el('a', 'asset'); row.href = a.browser_download_url; row.setAttribute('download', '');
             row.appendChild(svgIcon('i-download'));
             var meta = el('span', 'meta');
-            meta.appendChild(el('span', 'fname', p.id === 'macos-dmg' ? formatMacAssetLabel(a.name) : a.name));
-            if (a.size) meta.appendChild(el('span', 'fsize', fmtBytes(a.size)));
+            meta.appendChild(el('span', 'fname', a.name));
+            var subMeta = formatAssetMeta(a, p.id);
+            if (subMeta) meta.appendChild(el('span', 'fsize', subMeta));
             row.appendChild(meta); row.appendChild(svgIcon('i-arrow', 'go'));
             links.appendChild(row);
           });
-          card.appendChild(links); grid.appendChild(card);
-        });
+          card.appendChild(links);
 
-        var v1Card = el('div', 'platform');
-        var v1Head = el('div', 'platform-head'); v1Head.appendChild(svgIcon('i-linux')); v1Head.appendChild(el('h4', '', 'Linux (v1 Archive)'));
-        v1Card.appendChild(v1Head); v1Card.appendChild(el('p', 'pnote', 'Need the earlier Linux build? Everything from Electron v1 stays preserved on the v1 branch.'));
-        var v1Links = el('div', 'dl-links');
-        var v1Row = el('a', 'asset'); v1Row.href = 'https://github.com/' + REPO + '/tree/v1'; v1Row.target = '_blank'; v1Row.rel = 'noopener noreferrer';
-        v1Row.appendChild(svgIcon('i-github'));
-        var v1Meta = el('span', 'meta'); v1Meta.appendChild(el('span', 'fname', 'TechyCSR/OpenCluely (branch: v1)')); v1Meta.appendChild(el('span', 'fsize', 'Older Electron edition for Linux'));
-        v1Row.appendChild(v1Meta); v1Row.appendChild(svgIcon('i-arrow', 'go')); v1Links.appendChild(v1Row); v1Card.appendChild(v1Links);
-        grid.appendChild(v1Card);
+          var pFoot = el('div', 'platform-foot-note');
+          if (p.id === 'windows-nsis') {
+            pFoot.appendChild(el('span', '', 'SmartScreen prompt: click More info -> Run anyway'));
+          } else {
+            pFoot.appendChild(el('span', '', 'Auto-clears Gatekeeper via 1-line install'));
+            var gLink = el('a', '', 'Full macOS install guide ->');
+            gLink.href = releaseUrl; gLink.target = '_blank'; gLink.rel = 'noopener noreferrer';
+            pFoot.appendChild(gLink);
+          }
+          card.appendChild(pFoot);
+          grid.appendChild(card);
+        });
 
         loading.classList.add('hidden'); grid.classList.remove('hidden'); foot.classList.remove('hidden');
       }
