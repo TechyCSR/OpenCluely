@@ -17,7 +17,7 @@ use config::secrets;
 use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
 use logger::LogEntry;
 use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput, read_dropped_text_file};
-use platform::traits::{CaptureRect, KeyTyper, StealthStatus, TyperOptions};
+use platform::traits::{CaptureRect, KeyTyper, StealthConfig, StealthStatus, TyperOptions};
 use serde::Serialize;
 use skills::loader::save_custom_skill;
 use skills::profile::{CandidateProfile, load_profile, save_profile};
@@ -97,6 +97,17 @@ pub struct AppBootstrapPayload {
     pub active_chat_id: String,
 }
 
+/// Whether the overlay's `WS_EX_LAYERED` bit is stripped for this config. `compute_ex_style_bits`
+/// (platform::windows::stealth) sets that bit only while `click_through` is on, regardless of
+/// `opaque_mode` - `click_through` and `opaque_mode` can both be on at once (see its own test
+/// `click_through_enables_transparent_layered_and_focus_unlock_drops_noactivate`). Before, the
+/// bootstrap payload folded `opaque_mode` into this flag too, so that combination was reported
+/// as "layered stripped" here while the real applied style, and `update_settings`'s own
+/// no-hardware-change branch, both agreed `WS_EX_LAYERED` was still set.
+fn layered_stripped_for(cfg: &StealthConfig) -> bool {
+    !cfg.click_through
+}
+
 fn key_presence_map() -> HashMap<String, bool> {
     let mut map = HashMap::new();
     for provider in [
@@ -123,7 +134,7 @@ fn build_bootstrap_payload(state: &AppState) -> AppBootstrapPayload {
     let mut stealth = platform::current_stealth_status();
     stealth.non_activating = settings.stealth.non_activating;
     stealth.capture_excluded = settings.stealth.exclude_from_capture;
-    stealth.layered_stripped = settings.stealth.opaque_mode || !settings.stealth.click_through;
+    stealth.layered_stripped = layered_stripped_for(&settings.stealth);
     let (chats, active_chat_id) = state
         .chats
         .lock()
@@ -291,7 +302,7 @@ fn update_settings(
         let mut status = platform::current_stealth_status();
         status.non_activating = next.stealth.non_activating;
         status.capture_excluded = next.stealth.exclude_from_capture;
-        status.layered_stripped = !next.stealth.click_through;
+        status.layered_stripped = layered_stripped_for(&next.stealth);
         status
     };
     let _ = app.emit("hud:settings-updated", &next);
@@ -2016,6 +2027,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layered_stripped_tracks_click_through_only_not_opaque_mode() {
+        // Before, opaque_mode=true + click_through=true reported layered_stripped=true here even
+        // though compute_ex_style_bits sets WS_EX_LAYERED whenever click_through is on, regardless
+        // of opaque_mode, so the style actually applied was not stripped at all.
+        let mut cfg = StealthConfig {
+            opaque_mode: true,
+            click_through: true,
+            ..StealthConfig::default()
+        };
+        assert!(!layered_stripped_for(&cfg));
+        cfg.click_through = false;
+        assert!(layered_stripped_for(&cfg));
+    }
 
     #[test]
     fn links_must_be_web_links() {
