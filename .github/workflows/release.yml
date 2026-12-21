@@ -388,10 +388,15 @@ jobs:
             ""
             "**Native Tauri v2 + Rust + Svelte 5 desktop overlay for Windows and macOS.**"
             ""
-            "### macOS Quick Install (1-Line Command, Apple Silicon & Intel)"
+            "### Install on macOS (Apple Silicon & Intel, macOS 13+)"
+            "Run this 1-line command in Terminal (auto-detects M1-M4 vs Intel, installs `/Applications/OpenCluely.app`, clears quarantine, and launches):"
             '```bash'
             'curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash'
             '```'
+            "Or install manually via `.dmg`: drag **OpenCluely.app** into **Applications**, run ``xattr -cr /Applications/OpenCluely.app`` once in Terminal if macOS blocks the unsigned bundle, then grant **Screen & System Audio Recording** and **Microphone** access in Onboarding (plus **Accessibility** for Auto-Type)."
+            ""
+            "### Install on Windows (10 / 11 x64)"
+            "Download ``OpenCluely_${ver}_x64-setup.exe`` below and run the installer (click **More info -> Run anyway** if SmartScreen prompts on first launch)."
             ""
             "### Downloads"
           )
@@ -399,7 +404,6 @@ jobs:
           if ($armDmg) { $lines += "- macOS Apple Silicon (M1-M4): ``$($armDmg.Name)``" }
           if ($x64Dmg) { $lines += "- macOS Intel (x86_64): ``$($x64Dmg.Name)``" }
           $lines += @(
-            "- Checksums: ``SHA256SUMS.txt``"
             ""
           )
           if ($feat) { $lines += @("### Features") + $feat + @("") }

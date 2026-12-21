@@ -61,9 +61,9 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 ## Core Highlights
 
 - **Invisible on Screen Share & Focus-Safe:** Hides from Zoom, Teams, Meet, Discord, and OBS. Buttons never steal keyboard focus so standard browsers don't fire random *"tab switched"* alerts. Even if you hide the overlay (`Ctrl+Shift+V`) and relaunch the app shortcut, single-instance relaunch brings your HUD right back cleanly.
-- **Offline Dual Audio + Smart Captions:** Listens to your mic and speaker loopback together on Windows. Local Whisper models (`Base`, `Small`, `Large v3 Turbo`) run on CPU with Pause/Resume/Cancel downloads and $0 voice bills, plus automatic trailing-sentence drain when you stop (`Alt+R`).
+- **Offline Dual Audio + Smart Captions:** Listens to your mic and speaker loopback together (WASAPI on Windows, CoreAudio + ScreenCaptureKit on macOS). Local Whisper models (`Base`, `Small`, `Large v3 Turbo`) run on CPU with Pause/Resume/Cancel downloads and $0 voice bills, plus automatic trailing-sentence drain when you stop (`Alt+R` / `Ctrl+Option+R`).
 - **Gemini Live Real-Time Voice (Optional):** Pick **Gemini Live (Real-Time)** in **Settings -> Audio & Whisper** to stream audio to Google's `gemini-3.5-transcribe-live` model with your existing Gemini key. Captions update while people speak, your mic and the speaker audio each get their own session (so labels stay correct), short pauses join into one question, and sessions renew before Google's 10-minute limit.
-- **Cursor-Monitor Snap, Region Snip & Live Watch:** Hit `Ctrl+Shift+S` to snap the monitor under your cursor (or `Ctrl+Shift+A` to drag a region). Windows OCR reads text in milliseconds before falling back to vision for diagrams. Need hands-free tracking? Toggle **Live Watch** for automatic interval checks.
+- **Cursor-Monitor Snap, Region Snip & Live Watch:** Hit `Ctrl+Shift+S` to snap the monitor under your cursor (or `Ctrl+Shift+A` to drag a region). Native OCR (Windows OCR / Apple Vision) reads text in milliseconds before falling back to vision for diagrams. Need hands-free tracking? Toggle **Live Watch** for automatic interval checks.
 - **Clean Code Sidebar, Auto-Type & Tap-to-Type:** Moves code blocks into a right-hand sidebar stripped of comments. Use humanized **Auto-Type** (with live countdown + `Play`, `Pause`, `End`/`Esc`), or flip on **Tap-to-Type** *(Experimental)* to type one character of the solution per key tap at your own pace. Administrator windows blocked by UIPI fall back to auto-clipboard + `Ctrl+V`.
 - **Saved Multi-Chat Sessions (`< >`):** Every Snap, Snip, Voice turn, Dropped File, and follow-up lands in your active chat. Hop between chats with `< >`, start `+ New Chat`, or wipe an active session anytime.
 - **Drag-and-Drop Solving & Profile Context:** Drop screenshots (`.png`, `.jpg`, `.webp`) or code/text files straight onto the pill or Answer Box, or drop a `.txt`/`.md` resume in Preferences to tailor behavioral answers.
@@ -74,13 +74,13 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 
 ## Download
 
-| Platform | Installer | Status & Notes |
+| Platform | Installer | How to Install |
 | :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [OpenCluely V2 Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **NSIS Installer (~6 MB):** Self-contained runtime, silent WebView2 check, preserves existing settings on upgrade, and includes signed in-app updates from `v2.0.4+`. |
-| **macOS 13+ (Apple Silicon & Intel)** | Build from [`feat/macos-v2`](https://github.com/TechyCSR/OpenCluely/tree/feat/macos-v2) | Native macOS V2 core (`NSWindowSharingNone`, `ScreenCaptureKit` system audio + `cpal` mic, Apple Vision OCR, Keychain, `CGEvent` Auto-Type). See [Build & Run on macOS](#build--run-on-macos-apple-silicon--intel). |
+| **Windows 10 / 11 (x64)** | [OpenCluely V2 Setup `.exe`](https://github.com/TechyCSR/OpenCluely/releases/latest) | **NSIS Installer (~6 MB):** Run `.exe` setup (click **More info -> Run anyway** on SmartScreen), preserves settings & auto-updates in-app (`v2.0.4+`). |
+| **macOS 13+ (Apple Silicon & Intel)** | 1-Line Installer or [`.dmg` Downloads](https://github.com/TechyCSR/OpenCluely/releases/latest) | **1-Line Terminal Install (Recommended):**<br>`curl -fsSL https://opencluely.techycsr.dev/install-mac.sh \| bash`<br>Or download `_aarch64.dmg` (M1-M4) / `_x64.dmg` (Intel), drag to **Applications**, and run `xattr -cr /Applications/OpenCluely.app`. |
 | **Linux** | Available in `v1` | For Linux Electron builds, check the [`v1` branch](https://github.com/TechyCSR/OpenCluely/tree/v1). |
 
-> **First-Time Windows SmartScreen Notice:** Direct unsigned GitHub builds show *"Windows protected your PC -> More info -> Run anyway"* until signed with an Authenticode cert. Every release includes `SHA256SUMS.txt` + `.sig` for verification.
+> **macOS Spotlight & Permissions Note:** After installing into `/Applications`, search **OpenCluely** in Spotlight (`Cmd + Space`) or Applications/Launchpad, and grant **Screen & System Audio Recording** and **Microphone** in Onboarding (plus **Accessibility** for Auto-Type). Both Windows and macOS ship signed in-app auto-updates via `server.opencluely.techycsr.dev`.
 
 ---
 
@@ -100,12 +100,12 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 | :--- | :--- | :--- |
 | **Snap Screen** | `Ctrl + Shift + S` | Capture the whole monitor under your cursor and solve |
 | **Snip Area** | `Ctrl + Shift + A` | Drag across any region on your cursor's monitor to solve |
-| **Toggle Voice** | `Alt + R` | Start / stop dual mic + speaker transcription (drains trailing speech) |
+| **Toggle Voice** | `Alt + R` *(Win)* / `Ctrl + Option + R` *(Mac)* | Start / stop dual mic + speaker transcription (drains trailing speech) |
 | **Open / Focus Chat** | `Ctrl + Shift + C` | Open the Answer & Code Sidebar window and focus follow-up input |
-| **Click-Through Mode** | `Alt + A` | Let mouse clicks pass straight through the floating Toolbar & Answer Box |
+| **Click-Through Mode** | `Alt + A` *(Win)* / `Ctrl + Option + A` *(Mac)* | Let mouse clicks pass straight through the floating Toolbar & Answer Box |
 | **Show / Hide Overlay** | `Ctrl + Shift + V` | Instantly hide or restore all OpenCluely windows |
 | **Preferences** | `Ctrl + ,` | Open / close Preferences (`Models`, `Audio`, `Skills`, `Stealth`, `Logs`, `About`) |
-| **Panic Clear** | `Ctrl + Alt + Q` | Immediately hide overlay, stop audio/typing/Auto-Watch, and wipe active session state |
+| **Panic Clear** | `Ctrl + Alt + Q` *(Win)* / `Ctrl + Option + Q` *(Mac)* | Immediately hide overlay, stop audio/typing/Auto-Watch, and wipe active session state |
 | **Stop Action** | `Esc` | Abort Auto-Type / Tap-to-Type immediately or cancel an active region snip |
 
 ---
@@ -177,7 +177,7 @@ eval "$(/opt/homebrew/bin/brew shellenv)"
 #### Compile, Test & Run in Dev Mode
 
 ```zsh
-git clone -b feat/macos-v2 https://github.com/TechyCSR/OpenCluely.git
+git clone https://github.com/TechyCSR/OpenCluely.git
 cd OpenCluely
 eval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null || true
 export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
