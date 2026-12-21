@@ -1,55 +1,96 @@
 ---
 title: "Run an Invisible AI Copilot 100% Offline Using Whisper and Ollama"
-description: "Zero API bills and zero cloud audio uploads. Here is how to pair OpenCluely V2's built-in Whisper voice models with Ollama on your Windows laptop."
+description: "Zero API bills and zero cloud audio uploads. Step-by-step beginner guide to running OpenCluely V2 offline on Windows and macOS with built-in Whisper models and local Ollama."
 pubDate: 2026-11-29
+updatedDate: 2026-12-21
 category: Guides
-tags: ["offline", "whisper", "ollama", "privacy", "local-ai", "guide"]
+tags: ["offline", "whisper", "ollama", "privacy", "local-ai", "guide", "windows", "macos"]
 coverImage: /media/v2-settings-audio.png
 coverAlt: "OpenCluely V2 Audio & Whisper settings showing dual capture and offline models"
-quickAnswer: "Download an offline Whisper model inside Preferences -> Audio & Whisper, enable Ollama inside Preferences -> AI Models, and OpenCluely V2 runs completely on your local machine with zero cloud keys and zero per-token costs."
-readTime: 4 min read
+quickAnswer: "Download a built-in Whisper model inside Preferences -> Audio & Whisper, install Ollama with a coding model like qwen2.5-coder:7b, enable Ollama inside Preferences -> AI Models, and OpenCluely V2 runs 100% locally on your Windows PC or Mac with zero cloud calls."
+readTime: 7 min read
+faqs:
+  - q: "Do I need Python, FFmpeg, or CUDA installed to use offline Whisper in OpenCluely V2?"
+    a: "No. OpenCluely V2 compiles whisper.cpp directly inside the app binary. Just open Preferences -> Audio & Whisper and click Download on any Whisper model."
+  - q: "Which offline Whisper model should I pick for an older laptop?"
+    a: "Pick Base English (base.en.q5_1, ~60 MB). It transcribes in near real-time on standard CPUs with minimal RAM. Step up to Small (small.q5_0) or Large v3 Turbo (large-v3-turbo-q5_0) for multilingual calls or stronger accents."
+  - q: "How much RAM do I need for local Ollama + Whisper together?"
+    a: "8 GB RAM works cleanly with base.en.q5_1 + a 3B model (qwen2.5-coder:3b). For 7B coding models (qwen2.5-coder:7b) plus Whisper running smoothly during calls, 16 GB RAM (or 16 GB unified memory on Apple Silicon) is ideal."
 ---
 import AppShot from '../../components/blog/AppShot.astro';
 import Callout from '../../components/blog/Callout.astro';
 
-Want an AI helper that keeps every word, screenshot, and line of code on your own computer without paying a penny in API fees? You can set up **OpenCluely V2** to run completely offline in under three minutes.
+Want an AI desktop assistant that keeps every spoken word, screen snip, and line of code strictly on your own computer, with **zero API keys and $0 in ongoing costs**?
 
-## Step 1: Turn On Local Voice Recognition
+You can configure **OpenCluely V2** to run **100% offline** on both **Windows** and **macOS** in about three minutes, with zero Python environments or CLI audio dependencies to debug.
 
-OpenCluely V2 bundles `whisper.cpp` directly inside the installer. You never need to install Python, FFmpeg, or external command-line tools.
+## How the 100% Offline Stack Works
+
+Instead of shipping audio and screenshots to cloud servers:
+
+1. **Audio Capture:** Windows captures mic + speaker audio natively via **WASAPI**; macOS captures mic + system audio via **CoreAudio + ScreenCaptureKit**.
+2. **Silence Detection (Silero VAD v5):** Automatically filters quiet background hum and only sends real speech chunks to transcription.
+3. **Speech-to-Text (`whisper.cpp`):** Transcribes speech directly on your CPU inside OpenCluely (and automatically unloads the model after idle timeouts to free RAM).
+4. **Screen Reading (Native OCR):** Uses **Windows OCR** or **Apple Vision** right on your OS to turn screenshots into text locally.
+5. **AI Brain (Local Ollama):** Runs open-weights coding/chat models on `http://localhost:11434`.
+
+## Step 1: Download a Built-In Whisper Model
 
 Open **Preferences (`Ctrl+,`)** and go to **Audio & Whisper**:
 
 1. Keep **Voice Recognition Engine** set to **Offline Voice (No API Key)**.
-2. Set **Sound Input Source** to **Both (You + Speaker Audio)** so it picks up both your mic and anyone talking on your speakers or headphones.
-3. Click **Download** next to `base.en.q5_1` (~60 MB). It downloads inside the app with pause, resume, and cancel controls, then becomes ready right away.
+2. Set **Sound Input Source** to **Both (You + Speaker Audio)** so OpenCluely labels your speech as `You` and the other person's voice as `Speaker`.
+3. Pick a Whisper model based on your laptop and click **Download** (you can pause, resume, or cancel anytime):
+
+| Model Option | Model ID | Best For | Hardware Guidance |
+| :--- | :--- | :--- | :--- |
+| **Base (English)** | `base.en.q5_1` | Fastest English call captions & low RAM (~60 MB) | Works on almost any laptop (8 GB+ RAM) |
+| **Small (Multilingual)** | `small.q5_0` | Better accuracy + non-English languages | 8-16 GB RAM recommended |
+| **Large v3 Turbo** | `large-v3-turbo-q5_0` | Best accuracy across heavy accents & tech terms | 16 GB+ RAM / Apple Silicon M1-M4 |
+
+*(Note: If `Auto` language detection is selected on multilingual models, OpenCluely detects the spoken language and transcribes the turn cleanly without dropping short phrases.)*
 
 <AppShot
   src="/media/v2-settings-audio.png"
   alt="OpenCluely V2 Audio and Whisper offline model downloader"
-  caption="Inside Preferences -> Audio & Whisper, built-in Whisper models download directly with no extra runtimes required."
+  caption="Inside Preferences -> Audio & Whisper, built-in Whisper models download directly inside the app with zero Python setup."
 />
 
-## Step 2: Connect Local Ollama for Private AI Answers
+## Step 2: Install Ollama and Pick the Right Model Size
 
-Next, install [Ollama](https://ollama.com/) on Windows and pull a fast coding model such as `qwen2.5-coder:7b`:
+Download [Ollama](https://ollama.com/) for Windows or macOS, then pull a model that matches your laptop's memory:
 
-```powershell
+- **8 GB RAM laptops:** `qwen2.5-coder:3b` (fast, light on memory)
+- **16 GB RAM / M1-M4 Macs:** `qwen2.5-coder:7b` (great balance for coding & system explanations)
+- **32 GB+ RAM / Pro workstations:** `qwen2.5-coder:14b` or `gemma3:12b`
+
+Run in PowerShell or Terminal:
+
+```bash
 ollama pull qwen2.5-coder:7b
 ```
 
-Then inside **Preferences -> AI Models**, scroll down to **Ollama**, turn on **Active**, and click **Test**.
+Verify Ollama is serving locally (`http://localhost:11434` by default), then open OpenCluely **Preferences -> AI Models**, scroll to **Ollama**, turn on **Active**, select your model from the picker (or type its exact tag), and click **Test**.
 
 <AppShot
   src="/media/v2-onboarding.png"
   alt="OpenCluely V2 clean setup screen highlighting offline audio and stealth"
-  caption="The V2 setup wizard verifies your screen-share hiding and connects your AI route in one quick flow."
+  caption="Onboarding checks invisibility and verifies your active AI connection before your first prompt."
 />
 
-## Prefer Cloud Speed? Use Free Tiers Instead
+## Bonus: Hybrid Setup (Best Speed for Light Laptops)
 
-If your laptop does not have enough RAM for a local 7B model, you can keep **voice** 100% offline with Whisper while sending text prompts to **Google Gemini** or **Groq**. Both providers offer free personal API tiers that work smoothly for fast responses without paying monthly subscriptions.
+If your laptop only has 8 GB of RAM and running Zoom + your IDE + a 7B Ollama model feels sluggish:
 
-<Callout type="tip" title="Mixing Providers Safely">
-A popular hybrid setup is **Offline Whisper** for dual audio transcription + **Groq (`llama-3.3-70b-versatile`)** or **Gemini Flash** for fast answers, with Ollama enabled as a fallback route if Wi-Fi drops.
+- Keep **Voice = Offline Whisper (`base.en.q5_1`)** so **zero call audio ever leaves your laptop**.
+- Enable **Google Gemini (`gemini-2.5-flash`)** or **Groq (`llama-3.3-70b-versatile`)** using their free API tiers as your primary text route, and leave **Ollama** active right below as your **automatic offline fallback** if Wi-Fi drops.
+
+## Quick Troubleshooting
+
+- **Ollama Test says unreachable:** Make sure the Ollama app is running in the menu bar / system tray, and verify the endpoint is `http://127.0.0.1:11434` (or `http://localhost:11434`) inside AI Models.
+- **Slow first answer:** The very first prompt loads the Ollama model weights into RAM/VRAM (`2-8` seconds). Follow-up replies stay fast while warm.
+- **macOS hears mic but not speaker audio:** Open **System Settings -> Privacy & Security -> Screen & System Audio Recording** and verify **OpenCluely** is toggled ON, then restart the app.
+
+<Callout type="tip" title="Zero-cost, zero-cloud mode">
+Once Whisper is downloaded and Ollama is tested green, you can literally turn off Wi-Fi and still snap your screen, ask voice follow-ups, and stream full code solutions in the sidebar.
 </Callout>

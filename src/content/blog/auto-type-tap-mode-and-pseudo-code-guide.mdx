@@ -1,0 +1,75 @@
+---
+title: "Clean Code Sidebar, Pseudo Code, Auto-Type & Tap Mode: Step-by-Step Guide"
+description: "How OpenCluely V2 extracts clean code into its dedicated sidebar, supports Pseudo Code in the language dropdown, and types cleanly with Auto-Type or Tap-to-Type without ruining indentation."
+pubDate: 2026-12-21
+category: Guides
+tags: ["auto-type", "tap-to-type", "pseudo-code", "code-sidebar", "coding", "opencluely"]
+coverImage: /media/v2-answer-code.png
+coverAlt: "OpenCluely V2 Answer Box with split Clean Code Sidebar and Copy/Type actions"
+quickAnswer: "OpenCluely V2 pulls fenced code blocks out of explanations into a dedicated Code Sidebar, supports Pseudo Code right in the language dropdown, types into editors cleanly via Auto-Type (with Play/Pause/End/Esc and countdown), and includes Tap-to-Type Mode so every key tap outputs one exact character at your own pace."
+readTime: 6 min read
+faqs:
+  - q: "What is Pseudo Code mode in the language dropdown?"
+    a: "Selecting Pseudo Code switches answers away from strict boilerplate syntax into clean, readable step-by-step logic, Django/SQL-style outlines, or system-design pseudocode, great for whiteboard rounds or conceptual questions."
+  - q: "How does Auto-Type avoid breaking Python indentation or closing brackets?"
+    a: "OpenCluely respects editor auto-indent rules and neutralizes leading-space multiplication and auto-closed pairs like ) or ], while pausing automatically whenever you hold Ctrl, Alt, or Win/Cmd so no typed character turns into an unintended hotkey."
+  - q: "What is the difference between Auto-Type and Tap-to-Type?"
+    a: "Auto-Type waits for your countdown (configurable in Skills & Profile) and types continuously with Play, Pause, and End controls. Tap-to-Type (Experimental) waits on each keypress and types the next exact character only when you tap a normal letter or number key."
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Reading code jammed inside narrow chat bubbles is painful, and blind copy-pasting breaks formatting or triggers clumsy mistakes inside editors.
+
+**OpenCluely V2** solves that with four tightly integrated tools built right into the **Answer Deck**: the **Clean Code Sidebar**, **`Pseudo Code`** language support, humanized **Auto-Type**, and **`Tap-to-Type Mode`**.
+
+## 1. The Clean Code Sidebar (No Duplicate Wall of Text)
+
+When an AI replies with both an explanation and code:
+
+- The **left column** keeps the concise explanation, time/space complexity notes, and follow-up box.
+- The **right-hand Code Sidebar** extracts fenced code blocks automatically, removes noisy inline comments by default (so code stays short and scannable), and gives you **Copy**, **Type**, and **Tap** controls right at the top.
+
+<AppShot
+  src="/media/v2-answer-code.png"
+  alt="OpenCluely V2 Answer Deck showing split explanation and clean code sidebar"
+  caption="Explanations stay on the left while clean, comment-free code lives in the right-hand sidebar with one-click Copy and Type."
+/>
+
+## 2. Picking `Pseudo Code` in the Language Dropdown
+
+Not every question asks for runnable C++ or Java. Online backend assessments, system design prompts, and algorithm walkthroughs often specifically ask for **Pseudo Code** (readable structured steps, schema outlines, or class sketches without compiler boilerplate).
+
+Click the **Language selector** right on the floating command bar (or inside **Preferences -> Skills & Profile**) and select **`Pseudo Code`**:
+
+- Keeps answers structured cleanly with step-by-step indentation and clear method logic.
+- Works alongside `Python`, `JavaScript`, `TypeScript`, `Java`, `C++`, `Go`, `Rust`, `SQL`, and `Auto`.
+- Still flows cleanly into the right-hand sidebar so you can copy or review it side-by-side with your editor.
+
+## 3. Humanized Auto-Type (`Play` / `Pause` / `End` + Countdown)
+
+When you click **Type** next to a snippet in the Code Sidebar:
+
+1. **Countdown (`Auto-Type Countdown` slider in Skills & Profile):** Gives you a live countdown (defaulting to a few seconds, adjustable down to `0s` or up if you want extra time) to click cleanly into VS Code, IntelliJ, or a browser editor.
+2. **Modifier-safe typing:** If you touch `Ctrl`, `Alt`, `Cmd`, or `Win` while typing runs, OpenCluely pauses momentarily so typed characters never combine into accidental OS hotkeys.
+3. **Full live playback controls:** Steer typing anytime with **Pause**, **Play**, **End**, or hit **`Esc`** anywhere to stop instantly.
+4. **Cross-editor indent safety:** Handles automatic IDE indentation and auto-closed delimiters (`)`, `]`, `}`) cleanly across Python, JS/TS, Java, and C++.
+
+## 4. `Tap-to-Type Mode` *(Experimental)*: Type at Your Exact Pace
+
+Want 100% manual control over rhythm instead of an automated timer?
+
+1. Open **Preferences (`Ctrl+,`) -> Skills & Profile**.
+2. Toggle on **`Tap-to-Type Mode`** *(Experimental)*.
+3. Back in the Code Sidebar, tick the **`Tap`** checkbox next to any code block.
+4. Click into your target editor and **tap any normal letter or number key**: each tap outputs the next exact character from your snippet (`Esc` cancels anytime).
+
+<Callout type="tip" title="Permissions & Admin Window Fallback">
+On Windows, if you try to auto-type into an elevated Administrator window while OpenCluely runs as a standard user, Windows UIPI blocks synthetic input; OpenCluely catches this cleanly and copies the snippet to your clipboard with a note so you can paste with Ctrl+V. On macOS, grant Accessibility under System Settings -> Privacy & Security -> Accessibility for Auto-Type and Tap-to-Type.
+</Callout>
+
+## Bonus: Resume & Job Description Context
+
+Inside **Preferences -> Skills & Profile**, you can also drag-and-drop a `.txt` or `.md` resume plus paste a **Job Description**. Whenever you answer behavioral or architecture questions, OpenCluely grounds examples in your real projects instead of generic templates.
+
+Want to test it on your setup? [Download OpenCluely V2 free for Windows or macOS](/#download).

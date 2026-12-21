@@ -1,50 +1,80 @@
 ---
-title: "How Screen-Share Hiding Works on Windows (and Honest Limits)"
-description: "A plain-English look at how OpenCluely V2 stays invisible on Zoom, Google Meet, Microsoft Teams, Discord, and OBS, plus where OS lockdown proctors behave differently."
+title: "How Screen-Share Hiding Works on Windows & macOS (and Honest Limits)"
+description: "A plain-English guide to how OpenCluely V2 stays invisible on Zoom, Google Meet, Teams, Discord, and OBS on both Windows and macOS, plus real limits to know."
 pubDate: 2026-11-30
+updatedDate: 2026-12-21
 category: Stealth
-tags: ["stealth", "screen-share", "zoom", "google-meet", "proctoring"]
+tags: ["stealth", "screen-share", "zoom", "google-meet", "proctoring", "windows", "macos"]
 coverImage: /og-image.png
 coverAlt: "OpenCluely invisible overlay staying hidden from screen sharing"
-quickAnswer: "On Windows 10 and 11, OpenCluely marks its overlay windows with Windows' built-in display capture exclusion flag so Zoom, Meet, Teams, Discord, and OBS skip drawing them. Standard browser tests cannot scan OS processes, whereas full kiosk lockdown apps like Safe Exam Browser inspect running processes."
-readTime: 5 min read
+quickAnswer: "OpenCluely V2 tells your OS to exclude its overlay windows from capture: WDA_EXCLUDEFROMCAPTURE on Windows 10/11 and NSWindowSharingNone on macOS 13+. Zoom, Meet, Teams, Discord, and OBS skip drawing them, while privileged desktop lockdown apps like Safe Exam Browser operate at the OS process level."
+readTime: 7 min read
+faqs:
+  - q: "Does screen-share hiding work if I share my entire monitor instead of just one window?"
+    a: "Yes. Both WDA_EXCLUDEFROMCAPTURE (Windows) and NSWindowSharingNone (macOS) operate at the OS window compositor level, so OpenCluely disappears even during full-screen monitor shares and OBS display captures."
+  - q: "How can I prove it is hidden before joining an important call?"
+    a: "Open OBS Studio or start a private Discord/Zoom recording, add Display Capture, and look at the preview. You will see OpenCluely on your physical screen while the capture preview shows an empty desktop underneath."
+  - q: "Do buttons on the overlay trigger browser tab-switch or focus-loss warnings?"
+    a: "No for toolbar/answer buttons or Scroll/Click-Through mode (Alt+A / Ctrl+Option+A), because OpenCluely marks its overlay windows non-activating. Focus moves only if you intentionally click inside the chat text input or open Preferences (Ctrl+,)."
 ---
 import DemoVideo from '../../components/blog/DemoVideo.astro';
 import StealthCompare from '../../components/blog/StealthCompare.astro';
 import Callout from '../../components/blog/Callout.astro';
 
-The single most misunderstood feature in desktop copilots is screen-share invisibility. So let's skip hype and explain clearly what works, how you can test it yourself in 10 seconds, and where real technical limits exist.
+The single most misunderstood feature in desktop AI tools is screen-share invisibility. Half the internet thinks it is magic; the other half assumes any shared screen leaks everything.
+
+Let's skip the hype and explain clearly how OpenCluely V2 hides on both **Windows** and **macOS**, how you can verify it yourself in 10 seconds, and where real technical limits exist.
 
 ## What Everyone Else Sees vs. What You See
 
-Try flipping the toggle below to preview how display exclusion behaves during a live call.
+Flip the toggle below to preview how OS capture exclusion behaves during a live screen share.
 
 <StealthCompare />
 
-Behind the scenes, Windows provides an official window setting (`SetWindowDisplayAffinity` with `WDA_EXCLUDEFROMCAPTURE`, originally built for DRM video players and password overlays). When applied to OpenCluely's floating HUD windows, the Windows Desktop Window Manager literally omits those windows from screen captures, recordings, and call shares while still drawing them on your physical monitor.
+## How It Works Under the Hood (Windows & macOS)
 
-## Watch the Real Recording
+Operating systems include built-in capture exclusion APIs originally created for password managers, DRM video players, and secure banking overlays. OpenCluely V2 applies them natively to both its floating **Command Pill** and **Answer + Code Window**:
 
-Here is an actual screen recording taken while sharing a screen in a video call. You see the overlay on your monitor, while the call recording captures only the workspace underneath.
+- **Windows 10 / 11 (`SetWindowDisplayAffinity`):** Applies `WDA_EXCLUDEFROMCAPTURE` at the Desktop Window Manager (DWM) level. Starting in recent builds (`v2.0.5+` / `v2.1.0`), OpenCluely also automatically re-applies the flag on `WM_DWMCOMPOSITIONCHANGED`, `WM_DISPLAYCHANGE`, and `WM_SETTINGCHANGE` events, so plugging in a second monitor or waking from sleep never drops capture protection.
+- **macOS 13+ (`NSWindow.sharingType = .none`):** Sets `NSWindowSharingNone` cleanly on the native Cocoa windows, so ScreenCaptureKit, Zoom, Meet, Discord, QuickTime, and OBS exclude OpenCluely frames while drawing them sharply on your display.
 
 <DemoVideo />
 
-## Focus-Safe Clicking (No Accidental Tab Switches)
+## Focus-Safe Clicking (Why Tab-Switch Events Stay Quiet)
 
-Screen pixels are only half the story. In standard browsers like Chrome and Edge, clicking a normal app window causes the webpage to fire a `blur` focus-loss event.
+Hiding pixels is only half of clean stealth. In normal apps, clicking a button on another window makes Chrome, Edge, or Safari fire a `blur` / `visibilitychange` event on the active webpage.
 
-OpenCluely V2 marks the floating **Command Bar** and **Answer Window** as non-activating tool windows (plus optional **Click-Through mode** with `Alt+A`). Clicking buttons or scrolling answers leaves keyboard focus anchored on your editor or call, so you avoid unwanted focus changes during normal workflows.
+OpenCluely V2 prevents accidental focus loss in three layers:
 
-*(One honest note: if you manually click inside the text input box to type a follow-up question, or open **Preferences (`Ctrl+,`)**, Windows moves focus into OpenCluely temporarily so your keyboard can type into it.)*
+1. **Non-activating overlay windows:** Clicking **Snap**, **Snip**, `< >` chat arrows, **Copy**, or scrolling an answer keeps keyboard focus inside your active editor or browser tab.
+2. **Click-Through Mode (`Alt+A` on Windows / `Ctrl+Option+A` on macOS):** Lets mouse clicks pass directly through the OpenCluely box onto whatever app is underneath.
+3. **One-hotkey hide & panic wipe:** Press `Ctrl+Shift+V` to hide/restore every OpenCluely window, or `Ctrl+Alt+Q` (Windows) / `Ctrl+Option+Q` (macOS) for **Panic Clear** to immediately hide everything and stop audio/typing.
 
-## Being Honest About Lockdown Browsers (SEB & Desktop Proctors)
+*(Honest note: if you intentionally click inside the follow-up text input box to type a custom prompt, or press `Ctrl+,` to open **Preferences**, the OS moves keyboard focus to OpenCluely so you can type into it.)*
 
-It is important to understand the difference between normal video calls and strict exam lockdown apps:
+## 10-Second Self-Test Before Any Live Call
 
-- **Zoom, Google Meet, Microsoft Teams, Discord, OBS:** Capture pixels from Windows. OpenCluely's windows stay completely invisible.
-- **Standard Browser Assessments (Chrome / Edge):** Sandboxed web pages cannot inspect your computer's process list or detect external windows unless you manually steal focus or paste large blocks rapidly.
-- **Native Desktop Lockdown Apps (Safe Exam Browser, HackerEarth Smart Browser, HackerRank Desktop):** Unlike websites, these install native apps on Windows that scan running process names, check active windows, and in SEB's case switch into an isolated desktop environment. No user-space overlay should claim to be invisible to privileged OS process monitors.
+Never trust any tool blindly before an important meeting or demo. Verify it on your own machine in 10 seconds:
+
+1. Launch **OpenCluely V2** and press `Ctrl+Shift+V` if needed so the floating bar is visible on your screen.
+2. Open **OBS Studio** (or start a solo test call on **Zoom** or **Discord**) and share your **entire screen**.
+3. Look at the OBS preview window or a second device viewing the test share.
+4. Drag the OpenCluely Answer Box over your code editor: on your monitor you read it clearly, while on the OBS preview or test call it is completely gone.
+
+*(On macOS, remember to grant **Screen & System Audio Recording** in System Settings -> Privacy & Security during Onboarding so Snap/Snip and system audio work cleanly; OpenCluely's own window still stays excluded via `NSWindowSharingNone`.)*
+
+## Honest Limits: Normal Calls vs. Dedicated Lockdown Apps
+
+You should always know the exact boundary between video calls and specialized exam software:
+
+| Environment | Can It See OpenCluely Pixels? | Can It Detect the App Process? | Notes |
+| :--- | :--- | :--- | :--- |
+| **Zoom, Google Meet, Microsoft Teams, Discord, OBS** | **No** | No | Captures pixels from the OS compositor; OpenCluely is excluded. |
+| **Standard Browser Pages (Chrome / Edge / Safari)** | **No** | No (sandboxed) | Websites cannot read your OS process list. Keep focus-safe shortcuts enabled and avoid rapid clipboard paste flags. |
+| **Native Lockdown Browsers (Safe Exam Browser, HackerEarth Smart Browser, Respondus, HackerRank Desktop)** | Depends on OS mode | **Yes** | These are privileged native executables that scan running processes, open window titles, and (for SEB) switch into an isolated kiosk desktop. |
+
+No user-space desktop overlay should claim to be undetectable by kernel-level or native OS process monitors.
 
 <Callout type="warn" title="Use Responsibly">
-OpenCluely is built for learning, practice, mock prep, and personal productivity. Always follow the rules of any platform, employer, or assessment you participate in.
+OpenCluely V2 is built for learning, interview practice, debugging, and daily meetings. Always respect the rules of any school, employer, or platform you use.
 </Callout>

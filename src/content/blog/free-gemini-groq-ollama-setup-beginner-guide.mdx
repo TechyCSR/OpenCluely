@@ -1,0 +1,90 @@
+---
+title: "How to Get Free AI Keys (Gemini, Groq & Ollama) for OpenCluely V2 in 2 Minutes"
+description: "Step-by-step beginner guide to getting free Google Gemini and Groq API keys, setting up automatic fallback routes, and fixing common API errors in OpenCluely V2."
+pubDate: 2026-12-21
+category: Guides
+tags: ["gemini", "groq", "ollama", "byok", "free-api-key", "beginner-guide", "opencluely"]
+coverImage: /media/v2-settings-models.png
+coverAlt: "OpenCluely V2 AI Models preferences showing free Gemini, Groq, and Ollama setup"
+quickAnswer: "Open Google AI Studio for a free Gemini key and console.groq.com for a free Groq key. Paste either into OpenCluely Preferences -> AI Models, click Test to confirm an OK reply, and enable both routes so OpenCluely fails over automatically if one hits a free-tier rate limit."
+readTime: 6 min read
+faqs:
+  - q: "Which free API key should a beginner create first?"
+    a: "Start with Google Gemini (from aistudio.google.com) because it handles both text and screenshot vision cleanly on its free tier. Pair it with Groq (from console.groq.com) as a super-fast fallback route."
+  - q: "Does clicking Test actually verify the selected model works?"
+    a: "Yes. OpenCluely sends a real tiny 'OK' prompt to the selected route and model, checks that the response is valid non-HTML text, and highlights any quota, billing, or URL mismatch clearly."
+  - q: "What happens if Gemini hits a rate limit (429) during a session?"
+    a: "If you leave two or more routes marked Active (for example Gemini first, Groq second, Ollama third), OpenCluely automatically fails over to the next active route without losing your prompt."
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+Most people think running an AI desktop copilot requires paying $20 to $100 every month. In reality, **OpenCluely V2** has **no accounts and no credits** because Google and Groq both give personal developers free API keys, and **Ollama** lets you run models locally for free forever.
+
+This beginner guide shows you how to set up a **$0 multi-provider setup** in under two minutes, with automatic fallback if one free tier ever slows down.
+
+## Option 1: Free Google Gemini Key (Best All-Rounder + Vision)
+
+Google Gemini is the easiest starting point because its free tier supports **both text reasoning and screen-snap vision** (useful for diagrams, architecture charts, and UI bugs).
+
+1. Go to [Google AI Studio (`aistudio.google.com`)](https://aistudio.google.com/) and sign in with a regular Google account.
+2. Click **Get API key** -> **Create API key**.
+3. Copy the key (starts with `AIza...`).
+4. Open **OpenCluely V2 -> Preferences (`Ctrl+,`) -> AI Models -> Gemini**.
+5. Paste the key, pick a fast model such as `gemini-2.5-flash` from the searchable dropdown, turn on **Active**, and click **Test**.
+
+*(Bonus: saving a Gemini key also unlocks optional **Gemini Live (Real-Time)** voice transcription inside **Preferences -> Audio & Whisper** with zero extra keys!)*
+
+## Option 2: Free Groq Key (Fastest Streaming Backup)
+
+Groq runs open-weights models like Llama on ultra-fast inference hardware and gives generous free personal rate limits.
+
+1. Go to [Groq Console (`console.groq.com`)](https://console.groq.com/) and sign in.
+2. Open **API Keys** -> **Create API Key** and copy the key (starts with `gsk_...`).
+3. Inside **OpenCluely -> AI Models -> Groq**, paste the key, pick a model like `llama-3.3-70b-versatile`, mark **Active**, and click **Test**.
+
+*(Tip: Groq also powers super-fast cloud Whisper speech-to-text if you want cloud transcription in **Audio & Whisper** instead of running local `whisper.cpp`.)*
+
+<AppShot
+  src="/media/v2-settings-models.png"
+  alt="OpenCluely V2 AI Models configuration screen"
+  caption="Enable multiple providers in AI Models. Hit Test once per route to verify both your API key and selected model ID."
+/>
+
+## Option 3: Local Ollama (100% Free & Works Without Internet)
+
+If you want a permanent offline fallback (or zero cloud usage at all):
+
+1. Install [Ollama](https://ollama.com/) on Windows or macOS.
+2. Pull a compact coding model: `ollama pull qwen2.5-coder:7b` (or `3b` on 8 GB laptops).
+3. Inside **AI Models -> Ollama**, turn on **Active** and hit **Test**.
+
+Now if your Wi-Fi ever drops or both cloud free tiers hit a rate limit, OpenCluely smoothly hands the request to your local Ollama server.
+
+## Best Recommended Order (How Auto-Failover Saves You)
+
+In **AI Models**, OpenCluely tries **Active** routes in priority order:
+
+| Priority | Provider | Why It Belongs There |
+| :--- | :--- | :--- |
+| **1st** | **Google Gemini** | Handles screen images, diagrams, and code explanations smoothly on the free tier |
+| **2nd** | **Groq** | Crazy fast token streaming if Gemini briefly returns `429 Rate Limit` |
+| **3rd** | **Ollama (Local)** | Always available offline backup if internet drops |
+
+You can also drag or toggle **OpenRouter**, **OpenAI**, **Anthropic Claude**, or any **Custom OpenAI-Compatible Endpoint** (such as LM Studio or vLLM) with the searchable model picker (`ModelPicker`) or manual model typing.
+
+## Where Are My Keys Saved? (Security Note)
+
+- **Windows:** Encrypted inside **Windows Credential Manager** (never written to plaintext JSON).
+- **macOS:** Encrypted inside **macOS Keychain**.
+- **Logs:** API keys and secrets are automatically masked (`***`) inside **Guide & Logs**.
+
+## Common Setup Errors and Quick Fixes
+
+- **"Test returned an HTML web page instead of JSON":** Usually means a Custom URL points to a web homepage instead of `/v1` API base (or a Wi-Fi captive portal is blocking requests). Double-check your base URL, or keep default endpoints unchanged for Gemini/Groq/OpenAI/Claude.
+- **"429 Too Many Requests / Quota exceeded":** Free-tier bursts are normal if you spam prompts quickly. Keep **Groq** or **Ollama** enabled as a second Active route so failover rescues the request automatically.
+- **"Route skipped / inactive":** Make sure the **Active** toggle on the provider card is switched **ON** after pasting your key, not just saved off.
+
+<Callout type="tip" title="Keep Live Voice Free Too">
+Pair your free Gemini/Groq text keys with Offline Voice (`whisper.cpp`) inside Preferences -> Audio & Whisper so your speech transcription uses zero API quota at all.
+</Callout>

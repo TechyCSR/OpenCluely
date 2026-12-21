@@ -1,0 +1,100 @@
+---
+title: "OpenCluely V2 for macOS (M1-M4 & Intel): 1-Line Install, Permissions & Call Hiding"
+description: "Complete macOS guide for OpenCluely V2 (v2.1.0+): 1-line Terminal installer for Apple Silicon and Intel, Gatekeeper fix, Privacy & Security permissions, and Mac hotkeys."
+pubDate: 2026-12-21
+category: Guides
+tags: ["macos", "apple-silicon", "install-guide", "screencapturekit", "opencluely", "stealth"]
+coverImage: /media/v2-onboarding.png
+coverAlt: "OpenCluely V2 macOS setup and stealth readiness screen"
+quickAnswer: "Run curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash in Terminal on macOS 13+. It auto-picks Apple Silicon (aarch64) or Intel (x64), verifies SHA-256, clears Gatekeeper quarantine, and installs /Applications/OpenCluely.app with NSWindowSharingNone screen-share hiding."
+readTime: 6 min read
+featured: true
+faqs:
+  - q: "Which macOS versions and chips does OpenCluely V2 support?"
+    a: "OpenCluely V2 (v2.1.0+) requires macOS 13.0 (Ventura) or newer and ships native builds for both Apple Silicon (M1, M2, M3, M4 arm64) and Intel Macs (x86_64)."
+  - q: "Why did macOS say OpenCluely is damaged or cannot be opened after dragging the .dmg?"
+    a: "Because indie open-source builds are not yet notarized with a paid Apple Developer ID, macOS adds a quarantine flag to manually downloaded .dmg apps. Our 1-line Terminal installer clears it automatically, or you can run xattr -cr /Applications/OpenCluely.app once after dragging the .dmg."
+  - q: "Why are Screen Recording, Microphone, and Accessibility permissions requested?"
+    a: "Screen & System Audio Recording lets OpenCluely capture screen snips and speaker/call audio via ScreenCaptureKit. Microphone captures your voice. Accessibility is optional and needed only if you want Auto-Type or Tap-to-Type."
+---
+import AppShot from '../../components/blog/AppShot.astro';
+import Callout from '../../components/blog/Callout.astro';
+
+With **OpenCluely v2.1.0**, the full **Rust + Tauri v2** rebuild runs natively on **macOS 13+ (both Apple Silicon M1-M4 and Intel Macs)** alongside Windows.
+
+No Electron bloat, no Python setup, and no manual Homebrew compilation required unless you want to build from source. This walkthrough takes you from zero to running cleanly on Mac in under two minutes.
+
+## Step 1: Install OpenCluely in One Terminal Command (Recommended)
+
+Open **Terminal** (`Cmd + Space`, type `Terminal`, press Enter) and run:
+
+```bash
+curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash
+```
+
+Here is exactly what the script does on your Mac:
+
+1. Checks `macOS 13.0+` and detects **Apple Silicon (`aarch64`)** vs **Intel (`x64`)** (including Macs running under Rosetta).
+2. Downloads the matching `.app.tar.gz` bundle from the latest GitHub Release.
+3. Verifies the file's **SHA-256 checksum** against `SHA256SUMS.txt`.
+4. Strips the Gatekeeper quarantine attribute and installs `/Applications/OpenCluely.app` so you can launch it cleanly from **Spotlight (`Cmd + Space`)**, **Applications**, or **Launchpad**.
+
+### Prefer Manual `.dmg` Drag-and-Drop?
+
+You can also grab `_aarch64.dmg` (M1-M4) or `_x64.dmg` (Intel) from [GitHub Releases](https://github.com/TechyCSR/OpenCluely/releases/latest), drag `OpenCluely.app` into **Applications**, and clear the unsigned quarantine flag once:
+
+```bash
+xattr -cr /Applications/OpenCluely.app
+open /Applications/OpenCluely.app
+```
+
+<Callout type="note" title="Your Keys Stay in macOS Keychain">
+When you save a Gemini, Groq, OpenAI, Claude, or OpenRouter key inside OpenCluely, macOS encrypts it inside your native Keychain. Local chats and settings stay on your drive with zero analytics sent anywhere.
+</Callout>
+
+## Step 2: Allow the 3 macOS Permissions (2-Minute One-Time Setup)
+
+When Onboarding opens on first launch, macOS asks for up to three permissions under **System Settings -> Privacy & Security**:
+
+1. **Screen & System Audio Recording (Required for Snap & Call Audio):** Lets OpenCluely grab Snap/Snip screenshots (`Apple Vision` OCR reads them locally first) and listen to speaker audio on Zoom, Meet, Teams, or Discord via `ScreenCaptureKit`.
+2. **Microphone (Required for Voice):** Lets OpenCluely hear your side of the conversation alongside speakers.
+3. **Accessibility (Optional, for Auto-Type / Tap-to-Type):** Lets OpenCluely type code snippets smoothly into VS Code, Xcode, or Chrome. If you keep Accessibility off, snippets still copy cleanly to your clipboard so you can press `Cmd + V`.
+
+*(If you toggle **Screen & System Audio Recording** on while OpenCluely is already open, macOS asks you to quit and reopen the app once for the permission to take effect.)*
+
+<AppShot
+  src="/media/v2-onboarding.png"
+  alt="OpenCluely V2 onboarding permission and setup check"
+  caption="Onboarding walks you through stealth check, AI provider setup, and offline Whisper download in one screen."
+/>
+
+## Step 3: Learn the macOS Keyboard Shortcuts
+
+Notice a couple of shortcuts swap `Alt` for `Option` on Mac so they feel natural and avoid macOS Spotlight/system clashes:
+
+| Action | macOS Shortcut | What It Does |
+| :--- | :--- | :--- |
+| **Snap Screen** | `Ctrl + Shift + S` | Capture the full display under your mouse cursor and solve |
+| **Snip Area** | `Ctrl + Shift + A` | Drag a box around just the question or terminal error |
+| **Voice Listen / Stop** | `Ctrl + Option + R` | Toggle dual Mic + System Audio capture |
+| **Focus Chat** | `Ctrl + Shift + C` | Jump straight into the follow-up box inside the Answer Deck |
+| **Click-Through Mode** | `Ctrl + Option + A` | Let mouse clicks pass right through the overlay |
+| **Show / Hide Overlay** | `Ctrl + Shift + V` | Instantly hide or restore all OpenCluely windows |
+| **Preferences** | `Ctrl + ,` | Open Models, Audio & Whisper, Skills, Stealth, Logs, and About |
+| **Panic Clear** | `Ctrl + Option + Q` | Hide everything, stop listening/typing, and wipe active session state |
+| **Stop Typing / Snip** | `Esc` | Immediately cancel active Auto-Type, Tap-to-Type, or Snip selection |
+
+## How Screen-Share Hiding Works on macOS
+
+Every OpenCluely V2 window on macOS sets `NSWindowSharingNone`. Whether you share your full display or an app window in **Zoom**, **Google Meet**, **Microsoft Teams**, **Discord**, **QuickTime**, or **OBS**, macOS excludes the floating bar and Answer Box from the capture stream while keeping them sharp on your monitor.
+
+You can verify it anytime in 10 seconds using **QuickTime Player -> File -> New Screen Recording** or **OBS Display Capture** before joining an important call.
+
+## Troubleshooting Common macOS Snags
+
+- **OpenCluely does not appear in Applications:** Re-run `curl -fsSL https://opencluely.techycsr.dev/install-mac.sh | bash` and verify `/Applications/OpenCluely.app` exists, then open from Spotlight (`Cmd + Space` -> `OpenCluely`).
+- **Voice hears mic (`You`), but not the caller (`Speaker`):** Open **System Settings -> Privacy & Security -> Screen & System Audio Recording**, toggle **OpenCluely** on, and restart the app.
+- **Auto-Type stops or copies to clipboard instead:** Open **System Settings -> Privacy & Security -> Accessibility**, add **OpenCluely**, and toggle it on.
+- **Updating to future versions:** OpenCluely includes a built-in signed auto-updater (`Preferences -> About -> Check Updates`) that installs new releases without losing your Keychain keys or settings.
+
+Ready to run it on your Mac? Grab the 1-line installer on the [download section](/#download).
