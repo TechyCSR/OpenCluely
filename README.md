@@ -167,6 +167,9 @@ Output installer lands at:
 ```zsh
 xcode-select --install
 brew install cmake llvm node rust
+# Apple Silicon Macs: load Homebrew into your current terminal PATH (and persist for new terminals)
+echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
+eval "$(/opt/homebrew/bin/brew shellenv)"
 ```
 
 *(Prefer `rustup` instead of Homebrew `rust`? Run `brew install rustup && rustup-init -y && source "$HOME/.cargo/env"`.)*
@@ -176,9 +179,10 @@ brew install cmake llvm node rust
 ```zsh
 git clone -b feat/macos-v2 https://github.com/TechyCSR/OpenCluely.git
 cd OpenCluely
-npm ci
+eval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null || true
 export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
 
+npm ci
 npm run check
 npm test
 npm run build
@@ -197,9 +201,12 @@ npm run tauri dev
 Pass the inline config override so unsigned local builds skip updater signing (`TAURI_SIGNING_PRIVATE_KEY`):
 
 ```zsh
+eval "$(/opt/homebrew/bin/brew shellenv)" 2>/dev/null || true
 export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
 npx tauri build --bundles app,dmg -c '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
+
+*(On headless/SSH macOS builds without an active Finder desktop session, prepend `CI=true` so `.dmg` creation skips Finder AppleScript styling.)*
 
 *(Pass `--target universal-apple-darwin` after `rustup target add aarch64-apple-darwin x86_64-apple-darwin` if you want a universal binary.)*
 

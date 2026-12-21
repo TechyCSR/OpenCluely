@@ -96,4 +96,39 @@ mod tests {
         };
         assert!(engine.extract_text(&frame).is_err());
     }
+
+    #[test]
+    fn valid_rgba_frame_runs_vision_ocr_cleanly() {
+        let width = 160u32;
+        let height = 80u32;
+        let mut rgba = vec![255u8; (width * height * 4) as usize];
+        let mut draw_rect = |x0: u32, y0: u32, w: u32, h: u32| {
+            for y in y0..(y0 + h).min(height) {
+                for x in x0..(x0 + w).min(width) {
+                    let idx = ((y * width + x) * 4) as usize;
+                    rgba[idx] = 0;
+                    rgba[idx + 1] = 0;
+                    rgba[idx + 2] = 0;
+                    rgba[idx + 3] = 255;
+                }
+            }
+        };
+        // Draw crisp block letters "HI" so Apple Vision exercises both PNG encoding and VNRecognizeTextRequest.
+        draw_rect(25, 18, 8, 44);
+        draw_rect(55, 18, 8, 44);
+        draw_rect(25, 36, 38, 8);
+        draw_rect(82, 18, 8, 44);
+
+        let engine = MacosOcrEngine;
+        let frame = CapturedFrame {
+            width,
+            height,
+            scale_factor: 1.0,
+            rgba,
+        };
+        let out = engine
+            .extract_text(&frame)
+            .expect("Apple Vision OCR should process valid RGBA frames");
+        assert!(out.text.to_ascii_uppercase().contains("HI"));
+    }
 }
