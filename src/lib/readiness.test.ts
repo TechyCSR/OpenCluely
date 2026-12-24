@@ -68,6 +68,13 @@ describe('feature readiness checks', () => {
     }));
     expect(checkAiReadiness(ollamaSettings, {}).ready).toBe(true);
 
+    const claudeCliSettings = structuredClone(defaultSettings);
+    claudeCliSettings.routes = claudeCliSettings.routes.map((r) => ({
+      ...r,
+      enabled: r.provider === 'claude_cli',
+    }));
+    expect(checkAiReadiness(claudeCliSettings, {}).ready).toBe(true);
+
     // Setting ANY LLM key (e.g. Gemini) never blocks AI features even if another route was toggled active.
     const groqSelected = structuredClone(defaultSettings);
     groqSelected.routes = groqSelected.routes.map((r) => ({

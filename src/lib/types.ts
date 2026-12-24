@@ -8,6 +8,7 @@ export type LlmProviderId =
   | 'openrouter'
   | 'openai'
   | 'anthropic'
+  | 'claude_cli'
   | 'ollama'
   | 'custom';
 

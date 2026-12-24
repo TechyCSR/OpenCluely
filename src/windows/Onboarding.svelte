@@ -408,7 +408,7 @@
                 <div>
                   <h1 class="text-lg font-semibold text-white">Connect Your AI Engine</h1>
                   <p class="text-xs text-slate-400 mt-0.5">
-                    Pick a default provider & paste your key, or switch anytime among 7 providers in Settings (<kbd class="font-mono text-slate-200">{osLabels.settingsKey}</kbd>).
+                    Pick a default provider & paste your key, or switch anytime among 8 providers in Settings (<kbd class="font-mono text-slate-200">{osLabels.settingsKey}</kbd>).
                   </p>
                 </div>
                 <div class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/30">
@@ -421,6 +421,7 @@
                   { id: 'gemini', title: 'Google Gemini', sub: 'Fastest multimodal · Free tier' },
                   { id: 'groq', title: 'Groq', sub: 'Ultra-low latency Llama / Whisper' },
                   { id: 'openrouter', title: 'OpenRouter', sub: 'All models via single key' },
+                  { id: 'claude_cli', title: 'Claude Code', sub: 'Your local claude login · No API key' },
                   { id: 'ollama', title: 'Local Ollama', sub: '100% offline · No API key' },
                 ] as item (item.id)}
                   <button
@@ -455,6 +456,10 @@
               {#if activeProvider === 'ollama'}
                 <div class="rounded-xl border border-white/10 bg-black/30 px-3.5 py-3 text-[11px] text-slate-300">
                   No API key needed. Connects directly to local Ollama at <span class="font-mono text-emerald-300">http://127.0.0.1:11434</span>.
+                </div>
+              {:else if activeProvider === 'claude_cli'}
+                <div class="rounded-xl border border-white/10 bg-black/30 px-3.5 py-3 text-[11px] text-slate-300">
+                  No API key needed. Runs <span class="font-mono text-emerald-300">claude -p</span> on this computer with your Claude Code login.
                 </div>
               {:else}
                 <div class="rounded-xl border border-white/10 bg-black/30 p-3.5 space-y-2">

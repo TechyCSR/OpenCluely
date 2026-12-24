@@ -63,6 +63,7 @@ export const defaultSettings: AppSettings = {
     { provider: 'openrouter', model: 'openrouter/auto', enabled: false },
     { provider: 'openai', model: 'gpt-4.1-mini', enabled: false },
     { provider: 'anthropic', model: 'claude-sonnet-4-20250514', enabled: false },
+    { provider: 'claude_cli', model: 'sonnet', enabled: false },
     {
       provider: 'ollama',
       model: 'qwen2.5-coder:7b',

@@ -45,7 +45,10 @@ function mountDrawer(
     unmount(instance);
     target.remove();
   };
-  return { onSaveKey, onVerifyKey, onTestRoute, geminiKeyInput, geminiTestButton, line, done };
+  const claudeCodeTestButton = target.querySelector(
+    'button[title^="Finds the claude command"]'
+  ) as HTMLButtonElement;
+  return { claudeCodeTestButton, onSaveKey, onVerifyKey, onTestRoute, geminiKeyInput, geminiTestButton, line, done };
 }
 
 describe('Test button in AI Models', () => {
@@ -63,6 +66,23 @@ describe('Test button in AI Models', () => {
     expect(route).toMatchObject({ provider: 'gemini', model: 'gemini-2.5-flash' });
     expect(key).toBeUndefined();
     expect(ui.line()).toBe('Chat OK: gemini-2.5-flash replied "OK" in 1.2 s');
+    ui.done();
+  });
+
+  it('tests the Claude Code route without a key', async () => {
+    const ui = mountDrawer(
+      async () => 'Found Claude Code',
+      async () => ({ reply: 'OK', elapsedMs: 2000 })
+    );
+    ui.claudeCodeTestButton.click();
+    await vi.waitFor(() => expect(ui.onTestRoute).toHaveBeenCalledTimes(1));
+
+    expect(ui.onVerifyKey).toHaveBeenCalledWith('claude_cli', undefined, undefined);
+    expect(ui.onTestRoute.mock.calls[0][0]).toMatchObject({
+      provider: 'claude_cli',
+      model: 'sonnet',
+    });
+    expect(ui.onSaveKey).not.toHaveBeenCalled();
     ui.done();
   });
 
