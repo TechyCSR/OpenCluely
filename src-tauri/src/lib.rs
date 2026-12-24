@@ -1233,6 +1233,7 @@ async fn verify_provider_key(
         LlmProviderId::Openrouter => "openrouter",
         LlmProviderId::Openai => "openai",
         LlmProviderId::Anthropic => "anthropic",
+        LlmProviderId::ClaudeCli => "claude_cli",
         LlmProviderId::Ollama => "ollama",
         LlmProviderId::Custom => "custom",
     };

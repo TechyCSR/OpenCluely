@@ -1,3 +1,4 @@
+use crate::ai::claude_cli;
 use crate::config::settings::LlmProviderId;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -44,6 +45,7 @@ pub fn endpoint_for_provider(
         LlmProviderId::Openrouter => "https://openrouter.ai/api/v1/chat/completions".to_string(),
         LlmProviderId::Openai => "https://api.openai.com/v1/chat/completions".to_string(),
         LlmProviderId::Anthropic => "https://api.anthropic.com/v1/messages".to_string(),
+        LlmProviderId::ClaudeCli => "claude -p".to_string(),
         LlmProviderId::Ollama => {
             let base = custom_base
                 .map(str::trim)
@@ -175,6 +177,9 @@ where
     let url = endpoint_for_provider(provider, base_url, model);
 
     let response = match provider {
+        LlmProviderId::ClaudeCli => {
+            return claude_cli::stream_response(model, req, on_raw_chunk).await;
+        }
         LlmProviderId::Gemini => {
             let key = api_key.ok_or_else(|| "Missing Gemini API key".to_string())?;
             let mut contents = Vec::new();
@@ -487,11 +492,12 @@ pub async fn verify_provider_api_key(
     api_key: &str,
 ) -> Result<String, String> {
     let key = api_key.trim();
-    if key.is_empty() && !matches!(provider, LlmProviderId::Ollama | LlmProviderId::Custom) {
+    if key.is_empty() && provider.requires_key() {
         return Err("No API key stored for this provider".to_string());
     }
 
     let res = match provider {
+        LlmProviderId::ClaudeCli => return claude_cli::verify().await,
         LlmProviderId::Gemini => client
             .get("https://generativelanguage.googleapis.com/v1beta/models")
             .header("x-goog-api-key", key)

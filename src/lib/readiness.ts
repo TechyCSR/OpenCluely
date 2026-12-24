@@ -13,6 +13,7 @@ const PROVIDER_LABELS: Record<LlmProviderId, string> = {
   openrouter: 'OpenRouter',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
+  claude_cli: 'Claude Code',
   ollama: 'Ollama',
   custom: 'Custom',
 };
@@ -105,7 +106,7 @@ const AI_KEY_PROVIDERS: LlmProviderId[] = [
   'anthropic',
 ];
 
-/** Checks whether ANY AI provider key is configured or Ollama/custom endpoint is active. */
+/** Checks whether ANY AI provider key is configured or a Claude Code/Ollama/custom route is active. */
 export function checkAiReadiness(
   settings: AppSettings,
   apiKeysConfigured: Record<string, boolean>
@@ -126,7 +127,7 @@ export function checkAiReadiness(
   }
 
   const hasLocalRoute = enabled.some((route) => {
-    if (route.provider === 'ollama') return true;
+    if (route.provider === 'claude_cli' || route.provider === 'ollama') return true;
     if (route.provider === 'custom') {
       const base = route.baseUrl?.trim() ?? '';
       return base.length > 0 && base !== 'https://api.example.com/v1';
@@ -140,7 +141,7 @@ export function checkAiReadiness(
   return {
     ready: false,
     shortReason: `${primary} API key not set`,
-    message: `AI API key not set (${primary}). Open Settings -> AI Models to add a key or enable Ollama.`,
+    message: `AI API key not set (${primary}). Open Settings -> AI Models to add a key, or enable Claude Code or Ollama.`,
     needsSettings: true,
   };
 }

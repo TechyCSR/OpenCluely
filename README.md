@@ -57,7 +57,7 @@ Compared to the [v1 Electron edition (`v1` branch)](https://github.com/TechyCSR/
 | **Screen-Share Stealth** | Basic content protection | **Capture Hiding (`WDA_EXCLUDEFROMCAPTURE` / `NSWindowSharingNone`) + Non-Focus Mode** |
 | **Audio & Voice** | Python Whisper CLI / Azure | **Dual Capture (WASAPI / CoreAudio + ScreenCaptureKit) + Silero VAD v5 + `whisper.cpp`** |
 | **Screen Reading** | Full JPEG upload only | **Cursor-Monitor Snap + Region Snip + Native OCR (Windows OCR / Apple Vision) + Vision Fallback** |
-| **AI Providers (BYOK)** | Gemini primary | **7 Providers With Auto Failover** (Gemini, Groq, OpenRouter, OpenAI, Claude, Ollama, Custom) |
+| **AI Providers (BYOK)** | Gemini primary | **8 Providers With Auto Failover** (Gemini, Groq, OpenRouter, OpenAI, Claude, Claude Code CLI, Ollama, Custom) |
 | **Code Workflow** | Inline Markdown blocks | **Dedicated Code Sidebar (Comment-Free) + Auto-Type (`Play` / `Pause` / `End`) + Tap-to-Type** |
 | **Chat & Updates** | In-memory single view, manual updates | **Saved Multi-Chat Sessions (`chats.json`) + Signed In-App Auto-Updater (`v2.0.4+`)** |
 | **Setup & Runtime** | Required Node/Python setup | **Self-contained C++ runtime, silent WebView2 check, bundled Inter font** |
@@ -111,7 +111,7 @@ Or download the `.dmg` for [Apple Silicon / Intel](https://github.com/TechyCSR/O
 
 ## Quick Flow
 
-1. **Setup Wizard:** First launch opens the Onboarding walkthrough: check screen-share invisibility, drop in an AI key (**Google Gemini**, **Groq**, **OpenRouter**, **OpenAI**, **Claude**, or local **Ollama**) and hit **Test**, then pick your default offline Whisper model.
+1. **Setup Wizard:** First launch opens the Onboarding walkthrough: check screen-share invisibility, drop in an AI key (**Google Gemini**, **Groq**, **OpenRouter**, **OpenAI**, **Claude**, your local **Claude Code** login via `claude -p`, or local **Ollama**) and hit **Test**, then pick your default offline Whisper model.
 2. **Snap (`Ctrl+Shift+S`) or Snip (`Ctrl+Shift+A`):** Captures your problem and opens the Answer Box with streaming explanations on the left and clean code in the **Code Sidebar** on the right.
 3. **Live Voice (`Alt+R`):** Captures mic + speaker audio with live captions so you can solve spoken questions straight in the active chat.
 4. **Stay in Context (`< >`):** Follow-ups, voice turns, files, and screenshots stay grouped per chat session.

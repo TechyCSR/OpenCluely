@@ -23,8 +23,17 @@ pub enum LlmProviderId {
     Openrouter,
     Openai,
     Anthropic,
+    /// The local Claude Code CLI (`claude -p`), with its own login.
+    ClaudeCli,
     Ollama,
     Custom,
+}
+
+impl LlmProviderId {
+    /// False for routes that run without a stored API key.
+    pub fn requires_key(self) -> bool {
+        !matches!(self, Self::ClaudeCli | Self::Ollama | Self::Custom)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -160,6 +169,12 @@ impl Default for AppSettings {
                 ProviderRoute {
                     provider: LlmProviderId::Anthropic,
                     model: "claude-sonnet-4-20250514".to_string(),
+                    base_url: None,
+                    enabled: false,
+                },
+                ProviderRoute {
+                    provider: LlmProviderId::ClaudeCli,
+                    model: "sonnet".to_string(),
                     base_url: None,
                     enabled: false,
                 },

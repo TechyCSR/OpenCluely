@@ -60,6 +60,25 @@ describe('Onboarding keeps the saved settings', () => {
     target.remove();
   });
 
+  it('picks Claude Code without asking for an API key', () => {
+    const onFinish = vi.fn();
+    const { target, instance } = mountOnboarding(onFinish);
+
+    click(target, 'Continue');
+    click(target, 'Claude Code');
+    expect(target.querySelector('input[type="password"]')).toBeNull();
+    click(target, 'Continue');
+    click(target, 'Launch OpenCluely');
+
+    const finished = onFinish.mock.calls[0][0] as AppSettings;
+    expect(finished.routes.filter((r) => r.enabled).map((r) => r.provider)).toEqual([
+      'claude_cli',
+    ]);
+
+    unmount(instance);
+    target.remove();
+  });
+
   it('keeps a provider picked in the onboarding when settings load afterwards', () => {
     const onFinish = vi.fn();
     const { target, props, instance } = mountOnboarding(onFinish);

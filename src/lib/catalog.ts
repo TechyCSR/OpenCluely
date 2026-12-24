@@ -119,6 +119,13 @@ export const PROVIDER_PRESETS: readonly ProviderPresetMeta[] = [
     hint: 'Deep coding and system design reasoning.',
   },
   {
+    id: 'claude_cli',
+    name: 'Claude Code (Local CLI)',
+    defaultModel: 'sonnet',
+    requiresKey: false,
+    hint: 'Runs claude -p on this computer with your Claude Code login. No API key.',
+  },
+  {
     id: 'ollama',
     name: 'Ollama (Local)',
     defaultModel: 'qwen2.5-coder:7b',
