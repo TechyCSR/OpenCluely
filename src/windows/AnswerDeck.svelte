@@ -104,10 +104,63 @@
     onInputFocusChange,
   }: Props = $props();
 
+  const SIDEBAR_WIDTH_STORAGE_KEY = 'opencluely:code-sidebar-width';
+  const DEFAULT_SIDEBAR_WIDTH_PX = 265;
+  const MIN_SIDEBAR_WIDTH_PX = 200;
+  const MIN_MAIN_WIDTH_PX = 180;
+  const DIVIDER_FLEX_WIDTH_PX = 2;
+
+  function loadSidebarWidth(): number {
+    try {
+      const raw = globalThis.localStorage?.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+      if (!raw) return DEFAULT_SIDEBAR_WIDTH_PX;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) && parsed >= MIN_SIDEBAR_WIDTH_PX
+        ? Math.round(parsed)
+        : DEFAULT_SIDEBAR_WIDTH_PX;
+    } catch {
+      return DEFAULT_SIDEBAR_WIDTH_PX;
+    }
+  }
+
+  function saveSidebarWidth(width: number | null): void {
+    try {
+      if (width === null) {
+        globalThis.localStorage?.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+      } else {
+        globalThis.localStorage?.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)));
+      }
+    } catch {
+      // Ignore storage access errors in restricted webviews.
+    }
+  }
+
+  function maxSidebarWidthFor(containerWidth: number): number | null {
+    if (containerWidth <= 0) return null;
+    return Math.max(
+      MIN_SIDEBAR_WIDTH_PX,
+      Math.floor(containerWidth - MIN_MAIN_WIDTH_PX - DIVIDER_FLEX_WIDTH_PX)
+    );
+  }
+
+  function clampSidebarWidth(rawWidth: number, containerWidth: number): number {
+    const rounded = Math.round(rawWidth);
+    const max = maxSidebarWidthFor(containerWidth);
+    if (max === null) {
+      return Math.max(MIN_SIDEBAR_WIDTH_PX, rounded);
+    }
+    return Math.min(max, Math.max(MIN_SIDEBAR_WIDTH_PX, rounded));
+  }
+
   let followUp = $state('');
   let copiedFeedback = $state(false);
   let sidebarCopied = $state(false);
   let showCodeSidebar = $state(true);
+  let sidebarWidth = $state(loadSidebarWidth());
+  let splitContainer = $state<HTMLDivElement | null>(null);
+  let splitContainerWidth = $state(0);
+  let isResizingSidebar = $state(false);
+  let stopActiveSidebarResize: (() => void) | null = null;
   let selectedSnippetIndex = $state(0);
   let tapSnippetKey = $state<string | null>(null);
   let followUpInput = $state<HTMLInputElement | null>(null);
@@ -116,6 +169,107 @@
   let lastSnippetCount = 0;
   let lastFocusTick = 0;
   let lastPanicTick = 0;
+
+  const maxSidebarWidth = $derived(
+    maxSidebarWidthFor(splitContainerWidth) ?? Math.max(DEFAULT_SIDEBAR_WIDTH_PX, sidebarWidth)
+  );
+  const effectiveSidebarWidth = $derived(clampSidebarWidth(sidebarWidth, splitContainerWidth));
+
+  $effect(() => {
+    const el = splitContainer;
+    if (!el) return;
+    const measure = () => {
+      const next = el.getBoundingClientRect().width;
+      if (next > 0) splitContainerWidth = next;
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    return () => {
+      stopActiveSidebarResize?.();
+    };
+  });
+
+  function resetSidebarWidth() {
+    sidebarWidth = DEFAULT_SIDEBAR_WIDTH_PX;
+    saveSidebarWidth(null);
+  }
+
+  function handleSidebarResizeStart(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    stopActiveSidebarResize?.();
+    const liveWidth = splitContainer?.getBoundingClientRect().width ?? 0;
+    if (liveWidth > 0) splitContainerWidth = liveWidth;
+    const startX = e.clientX;
+    const startWidth = clampSidebarWidth(sidebarWidth, splitContainerWidth);
+    let moved = false;
+    isResizingSidebar = true;
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const deltaX = startX - moveEvent.clientX;
+      if (deltaX !== 0) moved = true;
+      sidebarWidth = clampSidebarWidth(startWidth + deltaX, splitContainerWidth);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleEnd);
+      window.removeEventListener('pointercancel', handleEnd);
+      window.removeEventListener('blur', handleEnd);
+      stopActiveSidebarResize = null;
+      isResizingSidebar = false;
+    };
+
+    const handleEnd = () => {
+      const shouldSave = moved;
+      const finalWidth = clampSidebarWidth(sidebarWidth, splitContainerWidth);
+      cleanup();
+      if (shouldSave) {
+        saveSidebarWidth(finalWidth);
+      }
+    };
+
+    stopActiveSidebarResize = cleanup;
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
+    window.addEventListener('blur', handleEnd);
+  }
+
+  function handleSidebarResizeKeyDown(e: KeyboardEvent) {
+    const step = e.shiftKey ? 60 : 24;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const next = clampSidebarWidth(effectiveSidebarWidth + step, splitContainerWidth);
+      sidebarWidth = next;
+      saveSidebarWidth(next);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = clampSidebarWidth(effectiveSidebarWidth - step, splitContainerWidth);
+      sidebarWidth = next;
+      saveSidebarWidth(next);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      resetSidebarWidth();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      sidebarWidth = MIN_SIDEBAR_WIDTH_PX;
+      saveSidebarWidth(MIN_SIDEBAR_WIDTH_PX);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      const max = maxSidebarWidthFor(splitContainerWidth);
+      if (max !== null) {
+        sidebarWidth = max;
+        saveSidebarWidth(max);
+      }
+    }
+  }
 
   const effectiveSessions = $derived(
     sessions.length > 0
@@ -597,12 +751,16 @@
     {/if}
 
     <!-- Split Workspace: Main Session Thread (Left) + Extracted Code Snippets Sidebar (Right) -->
-    <div class="flex-1 min-h-0 flex overflow-hidden">
+    <div
+      bind:this={splitContainer}
+      class="flex-1 min-h-0 flex overflow-hidden {isResizingSidebar ? 'select-none cursor-col-resize' : ''}"
+    >
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         bind:this={scrollContainer}
         onclick={handleBodyClick}
+        style={isResizingSidebar ? 'pointer-events: none;' : undefined}
         class="flex-1 min-w-0 overflow-y-auto hud-scroll px-4 py-3 text-[13px] leading-relaxed select-text space-y-4"
       >
         {#if renderedEntries.length === 0}
@@ -686,13 +844,39 @@
       </div>
 
       {#if showCodeSidebar && allCodeSnippets.length > 0 && activeSnippet}
-        <aside class="w-[265px] shrink-0 border-l border-white/10 bg-black/30 flex flex-col min-h-0">
+        <!-- WAI-ARIA window splitter pattern: focusable separator supports keyboard resizing. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize code sidebar"
+          aria-valuemin={MIN_SIDEBAR_WIDTH_PX}
+          aria-valuemax={maxSidebarWidth}
+          aria-valuenow={effectiveSidebarWidth}
+          tabindex="0"
+          title="Drag to resize code sidebar (double-click to reset)"
+          onpointerdown={handleSidebarResizeStart}
+          ondblclick={resetSidebarWidth}
+          onkeydown={handleSidebarResizeKeyDown}
+          class="group relative w-1.5 -mr-[4px] z-10 shrink-0 cursor-col-resize flex justify-start pl-px focus:outline-none"
+        >
+          <div
+            class="w-px h-full transition-colors {isResizingSidebar
+              ? 'bg-emerald-400/80'
+              : 'bg-white/10 group-hover:bg-emerald-400/60 group-focus-visible:bg-emerald-400/80'}"
+          ></div>
+        </div>
+        <aside
+          style={`width: ${effectiveSidebarWidth}px;${isResizingSidebar ? ' pointer-events: none;' : ''}`}
+          class="shrink-0 bg-black/30 flex flex-col min-h-0 min-w-0"
+        >
           <div class="px-2.5 py-2 border-b border-white/10 flex items-center justify-between gap-1.5 shrink-0">
-            <div class="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
-              <Code2 class="w-3.5 h-3.5" />
-              <span>Code Sidebar</span>
+            <div class="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300 min-w-0">
+              <Code2 class="w-3.5 h-3.5 shrink-0" />
+              <span class="truncate">Code Sidebar</span>
             </div>
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onclick={handleCopySidebarSnippet}

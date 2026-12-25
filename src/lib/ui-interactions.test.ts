@@ -1334,3 +1334,183 @@ describe('AnswerDeck cut answers', () => {
     target.remove();
   });
 });
+
+describe('AnswerDeck resizable code sidebar', () => {
+  const STORAGE_KEY = 'opencluely:code-sidebar-width';
+
+  function firePointer(target: EventTarget, type: string, clientX: number, button = 0) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button, clientX });
+    target.dispatchEvent(event);
+  }
+
+  function mountWithCode(containerWidth = 746) {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: containerWidth,
+      bottom: 400,
+      width: containerWidth,
+      height: 400,
+      toJSON: () => ({}),
+    }));
+    const instance = mount(AnswerDeck, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        entries: [
+          {
+            id: 'code-1',
+            prompt: 'Implement LRU cache',
+            source: 'chat',
+            skillId: 'dsa',
+            content: 'Use a doubly linked list.\n\n```ts\nclass LRUCache {\n  private map = new Map<number, number>();\n}\n```',
+            streaming: false,
+            createdAt: Date.now(),
+          },
+        ],
+        activeIndex: 0,
+        liveTranscript: null,
+        onChangeIndex: vi.fn(),
+        onSubmitFollowUp: vi.fn(),
+        onSolveTranscript: vi.fn(),
+        onCopyText: vi.fn(),
+        onAutoTypeText: vi.fn(),
+        onClearHistory: vi.fn(),
+        onClose: vi.fn(),
+        onInputFocusChange: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const separator = target.querySelector('[role="separator"]') as HTMLElement;
+    const aside = target.querySelector('aside') as HTMLElement;
+    const dispose = () => {
+      unmount(instance);
+      target.remove();
+      rectSpy.mockRestore();
+      localStorage.removeItem(STORAGE_KEY);
+    };
+    return { target, separator, aside, dispose };
+  }
+
+  it('drags to widen past half, clamps min/max, persists, and resets on double-click', () => {
+    localStorage.removeItem(STORAGE_KEY);
+    const { separator, aside, dispose } = mountWithCode(746);
+    try {
+      expect(aside.style.width).toBe('265px');
+      expect(separator.getAttribute('aria-valuemin')).toBe('200');
+      expect(separator.getAttribute('aria-valuemax')).toBe('564');
+      expect(separator.getAttribute('aria-valuenow')).toBe('265');
+
+      // Drag left by 150px -> widens sidebar to 415px (>50% of 746px).
+      firePointer(separator, 'pointerdown', 480);
+      firePointer(window, 'pointermove', 330);
+      flushSync();
+      expect(aside.style.width).toBe('415px');
+      expect(separator.getAttribute('aria-valuenow')).toBe('415');
+      firePointer(window, 'pointerup', 330);
+      flushSync();
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('415');
+
+      // Drag far left -> clamps to max (746 - 180 - 2 = 564).
+      firePointer(separator, 'pointerdown', 330);
+      firePointer(window, 'pointermove', 0);
+      firePointer(window, 'pointerup', 0);
+      flushSync();
+      expect(aside.style.width).toBe('564px');
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('564');
+
+      // Drag far right -> clamps to min (200px).
+      firePointer(separator, 'pointerdown', 180);
+      firePointer(window, 'pointermove', 900);
+      firePointer(window, 'pointerup', 900);
+      flushSync();
+      expect(aside.style.width).toBe('200px');
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('200');
+
+      // Double-click resets to default and clears stored preference.
+      separator.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(aside.style.width).toBe('265px');
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it('supports keyboard resizing and ignores invalid stored widths', () => {
+    localStorage.setItem(STORAGE_KEY, 'not-a-number');
+    const first = mountWithCode(746);
+    try {
+      expect(first.aside.style.width).toBe('265px');
+
+      first.separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      flushSync();
+      expect(first.aside.style.width).toBe('289px');
+
+      first.separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }));
+      flushSync();
+      expect(first.aside.style.width).toBe('349px');
+
+      first.separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      flushSync();
+      expect(first.aside.style.width).toBe('325px');
+
+      first.separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+      flushSync();
+      expect(first.aside.style.width).toBe('564px');
+
+      first.separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      flushSync();
+      expect(first.aside.style.width).toBe('200px');
+
+      first.separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      flushSync();
+      expect(first.aside.style.width).toBe('265px');
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    } finally {
+      first.dispose();
+    }
+  });
+
+  it('restores saved width and clamps it when rendered inside a narrower window', () => {
+    localStorage.setItem(STORAGE_KEY, '500');
+    const narrow = mountWithCode(504);
+    try {
+      // 504 - 180 - 2 = 322px max so the main AI output pane keeps 180px.
+      expect(narrow.aside.style.width).toBe('322px');
+      expect(narrow.separator.getAttribute('aria-valuemax')).toBe('322');
+      // Stored preference remains intact until the user drags/resets.
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('500');
+    } finally {
+      narrow.dispose();
+    }
+  });
+
+  it('ignores non-primary button drags and cleans up window listeners on unmount', () => {
+    localStorage.removeItem(STORAGE_KEY);
+    const { separator, aside, dispose } = mountWithCode(746);
+    try {
+      // Right-click drag must not resize.
+      firePointer(separator, 'pointerdown', 480, 2);
+      firePointer(window, 'pointermove', 300, 2);
+      firePointer(window, 'pointerup', 300, 2);
+      flushSync();
+      expect(aside.style.width).toBe('265px');
+
+      // Start primary drag, unmount mid-drag without pointerup, ensure no lingering writes.
+      firePointer(separator, 'pointerdown', 480, 0);
+      dispose();
+      firePointer(window, 'pointermove', 300, 0);
+      firePointer(window, 'pointerup', 300, 0);
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    } catch (err) {
+      dispose();
+      throw err;
+    }
+  });
+});
