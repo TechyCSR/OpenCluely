@@ -35,6 +35,8 @@ pub struct StoredAnswerEntry {
     pub content: String,
     #[serde(default)]
     pub streaming: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub created_at: u64,
@@ -186,6 +188,14 @@ impl ChatStore {
         }
     }
 
+    pub fn mark_superseded(&mut self, session_id: &str, request_id: &str) {
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == session_id)
+            && let Some(entry) = session.entries.iter_mut().find(|e| e.id == request_id)
+        {
+            entry.superseded = true;
+        }
+    }
+
     pub fn history_messages_for(&self, session_id: &str) -> Vec<ChatMessage> {
         let Some(session) = self.sessions.iter().find(|s| s.id == session_id) else {
             return Vec::new();
@@ -198,9 +208,13 @@ impl ChatStore {
             } else {
                 entry.model_prompt.trim()
             };
-            // Providers reject empty messages (Anthropic answers HTTP 400), so a turn without
-            // user text is skipped whole, which keeps the user/assistant order.
-            if entry.error.is_some() || entry.content.trim().is_empty() || user_text.is_empty() {
+            // Providers reject empty messages (Anthropic answers HTTP 400), and superseded partial
+            // auto-answers must not pollute follow-up turns with incomplete fragments.
+            if entry.error.is_some()
+                || entry.superseded
+                || entry.content.trim().is_empty()
+                || user_text.is_empty()
+            {
                 continue;
             }
             msgs.push(ChatMessage {
@@ -361,6 +375,7 @@ mod tests {
                 ocr_elapsed_ms: None,
                 content: "Use a hash map.".into(),
                 streaming: false,
+                superseded: false,
                 error: None,
                 created_at: 10,
             },
@@ -386,6 +401,7 @@ mod tests {
                 ocr_elapsed_ms: None,
                 content: String::new(),
                 streaming: true,
+                superseded: false,
                 error: None,
                 created_at: 20,
             },
@@ -405,6 +421,7 @@ mod tests {
                 ocr_elapsed_ms: None,
                 content: String::new(),
                 streaming: true,
+                superseded: false,
                 error: None,
                 created_at: 20,
             },
@@ -447,6 +464,7 @@ mod tests {
             ocr_elapsed_ms: None,
             content: content.into(),
             streaming: false,
+            superseded: false,
             error: None,
             created_at: 1,
         }
@@ -509,5 +527,27 @@ mod tests {
         // An empty model_prompt is not written back, so the file format stays the same.
         let saved = serde_json::to_string(&store).unwrap();
         assert!(!saved.contains("modelPrompt"));
+        assert!(!saved.contains("superseded"));
+    }
+
+    #[test]
+    fn superseded_partial_entries_are_excluded_from_replay_history() {
+        let mut store = ChatStore::default();
+        let sid = store.active_session_id.clone();
+        store.upsert_entry_init(&sid, answered("sup-1", "[Auto] How", "How", "Partial..."));
+        store.mark_superseded(&sid, "sup-1");
+        store.upsert_entry_init(
+            &sid,
+            answered(
+                "fin-2",
+                "[Auto] How to scale",
+                "How to scale",
+                "Shard by tenant.",
+            ),
+        );
+        let history = store.active_history_messages();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].text, "How to scale");
+        assert_eq!(history[1].text, "Shard by tenant.");
     }
 }

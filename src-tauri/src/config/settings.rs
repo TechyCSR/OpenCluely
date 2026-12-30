@@ -27,6 +27,15 @@ pub enum LlmProviderId {
     Custom,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseSpeedMode {
+    Instant,
+    #[default]
+    Balanced,
+    Deep,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SttEngineMode {
@@ -87,6 +96,15 @@ pub struct AppSettings {
     /// transcribed once, when it ends, which costs the speech engine (and GPU) far less.
     #[serde(default = "default_true")]
     pub live_captions: bool,
+    /// Automatically answer qualifying interviewer questions detected during live listening.
+    #[serde(default = "default_true")]
+    pub live_auto_answer: bool,
+    /// Format auto-answers as concise speakable teleprompter hooks + short bullets.
+    #[serde(default = "default_true")]
+    pub live_teleprompter_style: bool,
+    /// Controls reasoning budget vs Time-To-First-Token across all AI providers and live EOT.
+    #[serde(default)]
+    pub response_speed: ResponseSpeedMode,
     pub ocr_prefer_text_fast_path: bool,
     pub live_watch_enabled: bool,
     pub live_watch_interval_ms: u32,
@@ -125,8 +143,11 @@ impl Default for AppSettings {
             whisper_model: WhisperModelId::SmallQ5,
             gemini_live_model: default_gemini_live_model(),
             whisper_language: "en".to_string(),
-            vad_silence_ms: 1800,
+            vad_silence_ms: 1200,
             live_captions: true,
+            live_auto_answer: true,
+            live_teleprompter_style: true,
+            response_speed: ResponseSpeedMode::Balanced,
             ocr_prefer_text_fast_path: true,
             live_watch_enabled: false,
             live_watch_interval_ms: 2500,
@@ -320,6 +341,9 @@ mod tests {
         other.active_skill = "system_design".to_string();
         other.stealth.opacity = 0.5;
         other.live_watch_enabled = true;
+        other.live_auto_answer = !base.live_auto_answer;
+        other.live_teleprompter_style = false;
+        other.response_speed = ResponseSpeedMode::Deep;
         assert!(!base.listener_settings_differ(&other));
     }
 
@@ -531,5 +555,26 @@ mod tests {
         assert_eq!(loaded.stt_engine, SttEngineMode::GeminiLive);
         assert_eq!(loaded.gemini_live_model, DEFAULT_GEMINI_LIVE_MODEL);
         assert_saved_values_kept(&loaded);
+    }
+
+    #[test]
+    fn default_settings_enable_auto_balanced_1200ms_and_keep_tap_disabled() {
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.response_speed, ResponseSpeedMode::Balanced);
+        assert_eq!(defaults.vad_silence_ms, 1200);
+        assert!(defaults.live_auto_answer);
+        assert!(!defaults.typer_tap_enabled);
+
+        let mut legacy = serde_json::to_value(&defaults).expect("serialize settings");
+        legacy.as_object_mut().unwrap().remove("liveAutoAnswer");
+        let parsed_legacy: AppSettings =
+            serde_json::from_value(legacy).expect("deserialize legacy");
+        assert!(parsed_legacy.live_auto_answer);
+
+        let mut opted_out = serde_json::to_value(&defaults).expect("serialize settings");
+        opted_out["liveAutoAnswer"] = serde_json::json!(false);
+        let parsed_opt_out: AppSettings =
+            serde_json::from_value(opted_out).expect("deserialize opted out");
+        assert!(!parsed_opt_out.live_auto_answer);
     }
 }
