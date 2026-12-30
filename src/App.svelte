@@ -15,10 +15,12 @@
     CandidateProfile,
     CaptureRect,
     ChatSession,
+    DialogueTurn,
     GitHubRepoStats,
     HudWindowLabel,
     LogEntry,
     ModelDownloadProgress,
+    ParsedDocument,
     StealthStatus,
     StreamDelta,
     TranscriptLine,
@@ -87,6 +89,7 @@
   let panicWipeTick = $state(0);
   let githubStats = $state<GitHubRepoStats | null>(null);
   let liveTranscript = $state<TranscriptLine | null>(null);
+  let dialogue = $state<DialogueTurn[]>([]);
   let fileDragActive = $state(false);
   let dropFeedback = $state<string | null>(null);
   let collapsePopoversTick = $state(0);
@@ -173,15 +176,15 @@
 
     try {
       if (surface === 'settings') {
-        const text = await hud.readDroppedText(firstPath);
+        const doc = await hud.parseDroppedDocument(firstPath);
         const nextProfile: CandidateProfile = {
           ...profile,
-          resumeSummary: text.trim(),
+          resumeSummary: doc.text,
+          resumeFileName: doc.fileName,
         };
         profile = nextProfile;
         await hud.saveCandidateProfile(nextProfile);
-        const fileName = firstPath.split(/[/\\]/).pop() ?? 'file';
-        showDropFeedback(`Loaded resume from ${fileName}`);
+        showDropFeedback(`Loaded resume from ${doc.fileName} (${doc.wordCount} words)`);
       } else if (surface === 'pill' || surface === 'answer') {
         await hud.solveDroppedFile(firstPath);
       }
@@ -209,7 +212,10 @@
     activeIndex = synced.activeIndex;
   }
 
-  function applyDelta(delta: StreamDelta) {
+  const pendingChunks = new Map<string, StreamDelta>();
+  let chunkRafId: number | null = null;
+
+  function applyDeltaImmediate(delta: StreamDelta) {
     const next = applyAnswerDelta(
       chatSessions,
       activeChatId,
@@ -224,6 +230,64 @@
     if (next.missedInit && delta.kind !== 'done') {
       // Recover missing Question prompt if WebView2 woke up after hud:answer-init already fired.
       void refreshLiveReadiness();
+    }
+  }
+
+  function flushPendingChunks(targetRequestId?: string) {
+    if (targetRequestId) {
+      const queued = pendingChunks.get(targetRequestId);
+      if (queued) {
+        pendingChunks.delete(targetRequestId);
+        applyDeltaImmediate(queued);
+      }
+      return;
+    }
+    if (chunkRafId !== null) {
+      cancelAnimationFrame(chunkRafId);
+      chunkRafId = null;
+    }
+    if (pendingChunks.size === 0) return;
+    const queued = Array.from(pendingChunks.values());
+    pendingChunks.clear();
+    for (const item of queued) {
+      applyDeltaImmediate(item);
+    }
+  }
+
+  function applyDelta(delta: StreamDelta) {
+    if (
+      delta.kind === 'chunk' &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      const existing = pendingChunks.get(delta.requestId);
+      if (existing) {
+        existing.text = `${existing.text ?? ''}${delta.text ?? ''}`;
+        if (delta.provider) existing.provider = delta.provider;
+        if (delta.model) existing.model = delta.model;
+        if (delta.latencyMs !== undefined) existing.latencyMs = delta.latencyMs;
+      } else {
+        pendingChunks.set(delta.requestId, { ...delta });
+      }
+      if (chunkRafId === null) {
+        chunkRafId = requestAnimationFrame(() => {
+          chunkRafId = null;
+          flushPendingChunks();
+        });
+      }
+      return;
+    }
+    flushPendingChunks(delta.requestId);
+    applyDeltaImmediate(delta);
+  }
+
+  async function handleToggleAutoAnswer(enabled: boolean) {
+    try {
+      const nextEnabled = await hud.setLiveAutoAnswer(enabled);
+      settings = { ...settings, liveAutoAnswer: nextEnabled };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showDropFeedback(msg);
     }
   }
 
@@ -386,6 +450,9 @@
       hud.onChatsUpdated((payload) => {
         syncChatsFromBackend(payload.sessions, payload.activeSessionId, true);
       }),
+      hud.onProfileUpdated((nextProfile) => {
+        profile = nextProfile;
+      }),
       hud.onFocusFollowup(() => {
         if (surface === 'answer') {
           answerOpen = true;
@@ -421,6 +488,9 @@
       hud.onTranscriptLine((line) => {
         liveTranscript = line;
       }),
+      hud.onDialogueUpdated((turns) => {
+        dialogue = turns;
+      }),
       hud.onShortcutSnap(() => {
         if (surface === 'pill') {
           void handleSnapAction();
@@ -433,6 +503,7 @@
       }),
       hud.onPanicWipe(() => {
         liveTranscript = null;
+        dialogue = [];
         listening = false;
         answerOpen = false;
         activeIndex = 0;
@@ -501,6 +572,9 @@
         if (surface === 'pill' || surface === 'answer' || surface === 'settings') {
           whisperModels = await hud.listWhisperModels();
         }
+        if (surface === 'answer') {
+          dialogue = await hud.getLiveDialogue().catch(() => []);
+        }
         if (surface === 'settings') {
           profile = await hud.getCandidateProfile();
           appLogs = await hud.getAppLogs();
@@ -521,6 +595,11 @@
     })();
 
     return () => {
+      if (chunkRafId !== null) {
+        cancelAnimationFrame(chunkRafId);
+        chunkRafId = null;
+      }
+      pendingChunks.clear();
       window.removeEventListener('focus', onWindowFocus);
       document.removeEventListener('visibilitychange', onDocumentVisibility);
       window.removeEventListener('error', onWindowError);
@@ -605,6 +684,7 @@
     onToggleMic={() => void toggleMicListening()}
     onCycleAudioMode={(mode: AudioSourceMode) =>
       void saveSettings({ ...settings, audioSourceMode: mode })}
+    onToggleAutoAnswer={(enabled) => void handleToggleAutoAnswer(enabled)}
     onSelectSkill={(activeSkill) => void saveSettings({ ...settings, activeSkill })}
     onSelectLanguage={(codingLanguage) => void saveSettings({ ...settings, codingLanguage })}
     onToggleAnswer={() => {
@@ -627,6 +707,7 @@
     {entries}
     {activeIndex}
     {liveTranscript}
+    {dialogue}
     {listening}
     {voiceBlockedReason}
     {aiBlockedReason}
@@ -645,6 +726,15 @@
     onSubmitFollowUp={(prompt) => void handleAskAiPrompt(prompt, 'chat')}
     onSolveTranscript={(text) => void handleAskAiPrompt(text, 'voice')}
     onToggleMic={() => void toggleMicListening()}
+    onToggleAutoAnswer={(enabled) => void handleToggleAutoAnswer(enabled)}
+    onClearTranscript={() => {
+      liveTranscript = null;
+    }}
+    onClearDialogue={() => {
+      liveTranscript = null;
+      dialogue = [];
+      void hud.clearLiveDialogue();
+    }}
     onOpenSettings={() => void hud.toggleSettings(true)}
     onOpenUrl={(url) => void hud.openExternalUrl(url)}
     onCopyText={handleCopy}
@@ -695,6 +785,7 @@
     onInstallUpdate={() => void hud.installAppUpdate().then((st) => (updateState = st)).catch(() => {})}
     onCancelUpdate={() => void hud.cancelAppUpdate().then((st) => (updateState = st)).catch(() => {})}
     onListModels={(provider, key, baseUrl) => hud.listProviderModels(provider, key, baseUrl)}
+    onListLiveModels={(key) => hud.listGeminiLiveModels(key)}
     onSave={saveSettings}
     onSaveKey={(provider, key) =>
       void hud.setProviderApiKey(provider, key).then((keys) => (apiKeysConfigured = keys))}
@@ -723,6 +814,14 @@
       profile = nextProfile;
       void hud.saveCandidateProfile(nextProfile);
     }}
+    onParseDocumentFile={async (file: File): Promise<ParsedDocument> => {
+      if (file.size > 20 * 1024 * 1024) {
+        throw new Error(`File \`${file.name}\` exceeds 20 MB limit`);
+      }
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+      return hud.parseDocumentBytes(file.name, bytes);
+    }}
+    onDistillProfile={(nextProfile) => hud.distillCandidateProfile(nextProfile)}
     onResetDefaults={() =>
       void hud.resetSettingsToDefaults().then((boot) => {
         settings = boot.settings;

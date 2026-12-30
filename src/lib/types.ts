@@ -2,6 +2,8 @@ export type HudWindowLabel = 'pill' | 'answer' | 'snipper' | 'settings' | 'onboa
 
 export type AudioSourceMode = 'mic' | 'loopback' | 'dual';
 
+export type ResponseSpeedMode = 'instant' | 'balanced' | 'deep';
+
 export type LlmProviderId =
   | 'gemini'
   | 'groq'
@@ -78,10 +80,17 @@ export interface RouteTestReport {
   elapsedMs: number;
 }
 
+export type AnswerSourceKind =
+  | 'screen'
+  | 'snip'
+  | 'voice'
+  | 'chat'
+  | 'live_auto';
+
 export interface AnswerEntry {
   id: string;
   prompt: string;
-  source: 'screen' | 'snip' | 'voice' | 'chat';
+  source: AnswerSourceKind;
   skillId: string;
   provider?: string;
   model?: string;
@@ -91,6 +100,13 @@ export interface AnswerEntry {
   streaming: boolean;
   error?: string;
   createdAt: number;
+}
+
+export interface DialogueTurn {
+  id: string;
+  speaker: 'you' | 'interviewer' | string;
+  text: string;
+  timestampMs: number;
 }
 
 export interface ChatSession {
@@ -158,10 +174,29 @@ export interface LogEntry {
   message: string;
 }
 
+export interface AttachedDocument {
+  id: string;
+  label: string;
+  fileName: string;
+  content: string;
+}
+
+export interface ParsedDocument {
+  fileName: string;
+  extension: string;
+  text: string;
+  pageCount?: number | null;
+  wordCount: number;
+  truncated: boolean;
+}
+
 export interface CandidateProfile {
   resumeSummary: string;
+  resumeFileName?: string;
   targetRole: string;
   jobDescription: string;
+  extraDocs?: AttachedDocument[];
+  distilledBrief?: string;
 }
 
 export interface CaptureRect {
@@ -175,7 +210,7 @@ export interface AnswerInitPayload {
   sessionId?: string;
   requestId: string;
   prompt: string;
-  source: 'screen' | 'snip' | 'voice' | 'chat';
+  source: AnswerSourceKind;
   skillId: string;
   ocrElapsedMs?: number;
 }
@@ -220,6 +255,9 @@ export interface AppSettings {
   whisperLanguage: string;
   vadSilenceMs: number;
   liveCaptions: boolean;
+  liveAutoAnswer: boolean;
+  liveTeleprompterStyle: boolean;
+  responseSpeed: ResponseSpeedMode;
   ocrPreferTextFastPath: boolean;
   liveWatchEnabled: boolean;
   liveWatchIntervalMs: number;

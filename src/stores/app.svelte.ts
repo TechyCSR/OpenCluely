@@ -9,11 +9,13 @@ import type {
   CaptureRect,
   ChatSession,
   ChatStorePayload,
+  DialogueTurn,
   GitHubRepoStats,
   HudVisibilitySnapshot,
   LlmProviderId,
   LogEntry,
   ModelDownloadProgress,
+  ParsedDocument,
   ProviderRoute,
   RouteTestReport,
   StealthStatus,
@@ -43,8 +45,11 @@ export const defaultSettings: AppSettings = {
   whisperModel: 'small.q5_0',
   geminiLiveModel: 'gemini-3.5-transcribe-live',
   whisperLanguage: 'en',
-  vadSilenceMs: 1800,
+  vadSilenceMs: 1200,
   liveCaptions: true,
+  liveAutoAnswer: true,
+  liveTeleprompterStyle: true,
+  responseSpeed: 'balanced',
   ocrPreferTextFastPath: true,
   liveWatchEnabled: false,
   liveWatchIntervalMs: 2500,
@@ -253,11 +258,32 @@ export function createHudClient() {
         baseUrl: baseUrl ?? null,
       });
     },
+    async listGeminiLiveModels(apiKey?: string): Promise<string[]> {
+      return invoke<string[]>('list_gemini_live_models', { apiKey: apiKey ?? null });
+    },
+    async setLiveAutoAnswer(enabled: boolean): Promise<boolean> {
+      return invoke<boolean>('set_live_auto_answer', { enabled });
+    },
+    async getLiveDialogue(): Promise<DialogueTurn[]> {
+      return invoke<DialogueTurn[]>('get_live_dialogue');
+    },
+    async clearLiveDialogue(): Promise<void> {
+      return invoke('clear_live_dialogue');
+    },
     async getCandidateProfile(): Promise<CandidateProfile> {
       return invoke<CandidateProfile>('get_candidate_profile');
     },
     async saveCandidateProfile(profile: CandidateProfile): Promise<void> {
       return invoke('save_candidate_profile', { profile });
+    },
+    async parseDroppedDocument(path: string): Promise<ParsedDocument> {
+      return invoke<ParsedDocument>('parse_dropped_document', { path });
+    },
+    async parseDocumentBytes(fileName: string, bytes: number[]): Promise<ParsedDocument> {
+      return invoke<ParsedDocument>('parse_document_bytes', { fileName, bytes });
+    },
+    async distillCandidateProfile(profile: CandidateProfile): Promise<string> {
+      return invoke<string>('distill_candidate_profile', { profile });
     },
     async autoTypeText(text: string): Promise<void> {
       return invoke('auto_type_text', { text });
@@ -319,6 +345,9 @@ export function createHudClient() {
     onTranscriptLine(cb: (line: TranscriptLine) => void) {
       return listen<TranscriptLine>('hud:transcript-line', (e) => cb(e.payload));
     },
+    onDialogueUpdated(cb: (turns: DialogueTurn[]) => void) {
+      return listen<DialogueTurn[]>('hud:dialogue-updated', (e) => cb(e.payload));
+    },
     onShortcutSnap(cb: () => void) {
       return listen('hud:shortcut-snap', () => cb());
     },
@@ -357,6 +386,9 @@ export function createHudClient() {
     },
     onChatsUpdated(cb: (payload: ChatStorePayload) => void) {
       return listen<ChatStorePayload>('hud:chats-updated', (e) => cb(e.payload));
+    },
+    onProfileUpdated(cb: (profile: CandidateProfile) => void) {
+      return listen<CandidateProfile>('hud:profile-updated', (e) => cb(e.payload));
     },
     onFocusFollowup(cb: () => void) {
       return listen('hud:focus-followup', () => cb());

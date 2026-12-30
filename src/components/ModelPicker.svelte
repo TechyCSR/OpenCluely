@@ -10,10 +10,25 @@
     loadModels?: () => Promise<string[]>;
     /** When this text changes (Base URL, stored key), the next open loads the list again. */
     listSource?: string;
+    /** Accessibility label applied to the text input. */
+    inputAriaLabel?: string;
+    /** Placeholder shown in the model text input. */
+    placeholder?: string;
+    /** Message shown when the provider returns an empty model list. */
+    emptyText?: string;
     onChange: (model: string) => void;
   }
 
-  let { value, providerName, loadModels, listSource = '', onChange }: Props = $props();
+  let {
+    value,
+    providerName,
+    loadModels,
+    listSource = '',
+    inputAriaLabel,
+    placeholder = 'Model ID',
+    emptyText,
+    onChange,
+  }: Props = $props();
 
   let open = $state(false);
   let loading = $state(false);
@@ -110,6 +125,7 @@
     <input
       bind:this={inputEl}
       type="text"
+      aria-label={inputAriaLabel}
       {value}
       oninput={(e) => (query = e.currentTarget.value)}
       onchange={(e) => {
@@ -121,7 +137,7 @@
         }
         if (trimmed !== value) onChange(trimmed);
       }}
-      placeholder="Model ID"
+      {placeholder}
       class="flex-1 min-w-0 rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 outline-none focus:border-emerald-400/50"
     />
     {#if loadModels}
@@ -147,7 +163,7 @@
       {:else if loadError}
         <p class="px-2.5 py-1.5 text-[11px] text-rose-300 break-words">{loadError}</p>
       {:else if models !== null && models.length === 0}
-        <p class="px-2.5 py-1.5 text-[11px] text-slate-400">{providerName} listed no chat models.</p>
+        <p class="px-2.5 py-1.5 text-[11px] text-slate-400">{emptyText || `${providerName} listed no chat models.`}</p>
       {:else if shown.length === 0}
         <p class="px-2.5 py-1.5 text-[11px] text-slate-400">No listed model contains "{query.trim()}".</p>
       {:else}
