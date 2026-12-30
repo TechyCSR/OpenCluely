@@ -16,7 +16,8 @@
 //!   the credits, after the setup reply.
 //! - Transcription sessions end after 10 minutes, so the stream opens a new session in time.
 
-use crate::config::settings::AppSettings;
+use crate::config::settings::{AppSettings, ResponseSpeedMode};
+use crate::pipeline::live_dialogue::{UtteranceCompleteness, classify_utterance_completeness};
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -34,24 +35,24 @@ use tracing::{info, warn};
 
 /// Dedicated low-latency transcription model of the Live API.
 pub const DEFAULT_GEMINI_LIVE_MODEL: &str = "gemini-3.5-transcribe-live";
-const GEMINI_LIVE_ENDPOINT: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+pub(crate) const GEMINI_LIVE_ENDPOINT: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 const SAMPLE_RATE: usize = 16_000;
 /// 100 ms of audio per message, as the Live API guide advises.
-const CHUNK_SAMPLES: usize = SAMPLE_RATE / 10;
+pub(crate) const CHUNK_SAMPLES: usize = SAMPLE_RATE / 10;
 /// Audio kept while a session connects or reconnects. Older audio is dropped first.
 const MAX_BACKLOG_SAMPLES: usize = SAMPLE_RATE * 20;
 /// Part of the pause that passes before the quiet timer starts. Measured on the live service:
 /// the final piece arrives 0.7 to 1.6 s after speech ends, and new speech is reported 0.4 to
 /// 1.1 s after it starts. A shorter wait would split one question with a short pause in two.
 const SERVER_FINAL_DELAY_MS: u64 = 600;
-const MIN_TURN_SILENCE_MS: u64 = 250;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
+const MIN_TURN_SILENCE_MS: u64 = 150;
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// Open a new session at the next pause after this session age.
-const SESSION_SOFT_LIMIT: Duration = Duration::from_secs(8 * 60 + 30);
+pub(crate) const SESSION_SOFT_LIMIT: Duration = Duration::from_secs(8 * 60 + 30);
 /// Open a new session at once after this age. The server ends transcription sessions at 10 min.
-const SESSION_HARD_LIMIT: Duration = Duration::from_secs(9 * 60 + 30);
+pub(crate) const SESSION_HARD_LIMIT: Duration = Duration::from_secs(9 * 60 + 30);
 /// Longest wait for the final piece of open speech when a session ends on purpose.
 const DRAIN_WAIT: Duration = Duration::from_millis(3_000);
 /// Wait for late pieces when a session ends on purpose and no speech was open.
@@ -59,7 +60,7 @@ const IDLE_DRAIN_WAIT: Duration = Duration::from_millis(600);
 const MAX_RECONNECT_ATTEMPTS: u32 = 5;
 /// A session that stays up this long counts as healthy, so the retry count starts again.
 const HEALTHY_SESSION: Duration = Duration::from_secs(30);
-const AUDIO_STREAM_END: &str = r#"{"realtimeInput":{"audioStreamEnd":true}}"#;
+pub(crate) const AUDIO_STREAM_END: &str = r#"{"realtimeInput":{"audioStreamEnd":true}}"#;
 
 /// Settings for one Gemini Live stream. It has no `Debug`, so the API key cannot go to a log.
 #[derive(Clone)]
@@ -74,6 +75,8 @@ pub struct GeminiLiveConfig {
     turn_silence: Duration,
     /// The "Live Captions" setting. Off: only final turns go out, as with the other engines.
     live_captions: bool,
+    /// Uses semantic punctuation/completeness to finalize questions quickly while holding mid-clause pauses.
+    adaptive_eot: bool,
 }
 
 impl GeminiLiveConfig {
@@ -85,6 +88,7 @@ impl GeminiLiveConfig {
             language_codes: language_hints(&settings.whisper_language),
             turn_silence: turn_silence_for(settings.vad_silence_ms),
             live_captions: settings.live_captions,
+            adaptive_eot: settings.response_speed != ResponseSpeedMode::Deep,
         }
     }
 }
@@ -115,24 +119,25 @@ fn turn_silence_for(vad_silence_ms: u32) -> Duration {
     Duration::from_millis(
         u64::from(vad_silence_ms)
             .saturating_sub(SERVER_FINAL_DELAY_MS)
-            .max(MIN_TURN_SILENCE_MS),
+            .max(250),
     )
+}
+
+/// Returns `models/<name>`, falling back to `fallback` when empty.
+pub(crate) fn normalize_live_model_name(model: &str, fallback: &str) -> String {
+    let name = model.trim().trim_start_matches("models/").trim();
+    let name = if name.is_empty() { fallback } else { name };
+    format!("models/{name}")
 }
 
 /// Returns `models/<name>`, with the default model for an empty value.
 fn normalize_model_name(model: &str) -> String {
-    let name = model.trim().trim_start_matches("models/").trim();
-    let name = if name.is_empty() {
-        DEFAULT_GEMINI_LIVE_MODEL
-    } else {
-        name
-    };
-    format!("models/{name}")
+    normalize_live_model_name(model, DEFAULT_GEMINI_LIVE_MODEL)
 }
 
 /// Maps the voice language setting ("en", "auto", "hi", "pt-BR", ...) to BCP-47 hints.
 /// An empty list tells the server to detect the language.
-fn language_hints(language: &str) -> Vec<String> {
+pub(crate) fn language_hints(language: &str) -> Vec<String> {
     let code = language.trim();
     if code.is_empty() || code.eq_ignore_ascii_case("auto") {
         return Vec::new();
@@ -195,7 +200,7 @@ fn setup_message(config: &GeminiLiveConfig) -> String {
 }
 
 /// One `realtimeInput` audio message with little-endian 16-bit PCM at 16 kHz.
-fn audio_message(samples: &[f32]) -> String {
+pub(crate) fn encode_realtime_audio_json(samples: &[f32]) -> String {
     let mut pcm = Vec::with_capacity(samples.len() * 2);
     for &sample in samples {
         let value = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
@@ -210,6 +215,10 @@ fn audio_message(samples: &[f32]) -> String {
         }
     })
     .to_string()
+}
+
+fn audio_message(samples: &[f32]) -> String {
+    encode_realtime_audio_json(samples)
 }
 
 /// The parts of one server message that the stream uses.
@@ -257,18 +266,25 @@ struct TurnAssembler {
     speaking: bool,
     quiet_since: Option<Instant>,
     silence: Duration,
+    adaptive_eot: bool,
     /// Last caption sent, so that a piece made final with the same words is not sent again.
     shown: String,
 }
 
 impl TurnAssembler {
+    #[cfg(test)]
     fn new(silence: Duration) -> Self {
+        Self::with_adaptive_eot(silence, false)
+    }
+
+    fn with_adaptive_eot(silence: Duration, adaptive_eot: bool) -> Self {
         Self {
             committed: String::new(),
             interim: String::new(),
             speaking: false,
             quiet_since: None,
             silence,
+            adaptive_eot,
             shown: String::new(),
         }
     }
@@ -324,7 +340,26 @@ impl TurnAssembler {
         if self.is_empty() || self.has_open_piece() {
             return None;
         }
-        self.quiet_since.map(|since| since + self.silence)
+        let wait = if self.adaptive_eot {
+            let preview = self.caption();
+            match classify_utterance_completeness(&preview) {
+                UtteranceCompleteness::CompleteQuestion => self
+                    .silence
+                    .clamp(
+                        Duration::from_millis(MIN_TURN_SILENCE_MS),
+                        Duration::from_millis(180),
+                    )
+                    .min(self.silence),
+                UtteranceCompleteness::Statement => self.silence.min(Duration::from_millis(550)),
+                UtteranceCompleteness::IncompleteTrailing => self
+                    .silence
+                    .max(Duration::from_millis(1_000))
+                    .min(Duration::from_millis(2_200)),
+            }
+        } else {
+            self.silence
+        };
+        self.quiet_since.map(|since| since + wait)
     }
 
     /// Returns the final text of the turn when its quiet time has passed.
@@ -394,7 +429,7 @@ fn append_piece(buffer: &mut String, piece: &str) {
 }
 
 #[derive(Debug)]
-enum SessionEnd {
+pub(crate) enum SessionEnd {
     /// The stop request was handled and the session is closed.
     Finished,
     /// Planned change to a new session (session age or server `goAway`).
@@ -411,7 +446,7 @@ struct SessionOutcome {
     ready: bool,
 }
 
-type LiveSocket =
+pub(crate) type LiveSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 struct StreamState {
@@ -484,7 +519,7 @@ pub async fn run_stream<F>(
     };
     let mut state = StreamState {
         backlog: VecDeque::new(),
-        assembler: TurnAssembler::new(config.turn_silence),
+        assembler: TurnAssembler::with_adaptive_eot(config.turn_silence, config.adaptive_eot),
         finishing: false,
     };
     let mut failures = 0u32;
@@ -534,17 +569,18 @@ pub async fn run_stream<F>(
     state.flush_turn(&mut emit);
 }
 
-fn reconnect_delay(attempt: u32) -> Duration {
+pub(crate) fn reconnect_delay(attempt: u32) -> Duration {
     Duration::from_millis((500u64 << attempt.saturating_sub(1).min(4)).min(8_000))
 }
 
-async fn connect(config: &GeminiLiveConfig) -> Result<LiveSocket, SessionEnd> {
-    let mut request = config
-        .endpoint
-        .as_str()
+pub(crate) async fn connect_live_socket(
+    endpoint: &str,
+    api_key: &str,
+) -> Result<LiveSocket, SessionEnd> {
+    let mut request = endpoint
         .into_client_request()
         .map_err(|err| SessionEnd::Fatal(format!("Gemini Live endpoint is not valid: {err}")))?;
-    let mut key = HeaderValue::from_str(&config.api_key).map_err(|_| {
+    let mut key = HeaderValue::from_str(api_key).map_err(|_| {
         SessionEnd::Fatal(
             "The stored Gemini API key cannot be sent. Save the key again in Settings -> AI Models."
                 .to_string(),
@@ -563,7 +599,11 @@ async fn connect(config: &GeminiLiveConfig) -> Result<LiveSocket, SessionEnd> {
     }
 }
 
-fn classify_connect_error(err: tungstenite::Error) -> SessionEnd {
+async fn connect(config: &GeminiLiveConfig) -> Result<LiveSocket, SessionEnd> {
+    connect_live_socket(&config.endpoint, &config.api_key).await
+}
+
+pub(crate) fn classify_connect_error(err: tungstenite::Error) -> SessionEnd {
     if let tungstenite::Error::Http(response) = &err {
         let status = response.status();
         let body = response
@@ -592,7 +632,7 @@ fn is_fatal_status(status: StatusCode) -> bool {
 
 /// Close codes 1007 (invalid argument, for example a bad key) and 1008 (policy, for example an
 /// unknown model), quota errors, and billing errors do not recover by connecting again.
-fn classify_close(code: u16, reason: &str) -> SessionEnd {
+pub(crate) fn classify_close(code: u16, reason: &str) -> SessionEnd {
     let reason = reason.trim();
     let lower = reason.to_ascii_lowercase();
     let detail = if reason.is_empty() {
@@ -828,6 +868,7 @@ pub(crate) mod testing {
             language_codes: language_hints("en"),
             turn_silence: Duration::from_millis(250),
             live_captions: true,
+            adaptive_eot: false,
         }
     }
 
@@ -1154,6 +1195,26 @@ mod tests {
         assert!(turn.has_open_piece());
         assert_eq!(turn.flush().as_deref(), Some("What is the time"));
         assert_eq!(turn.flush(), None);
+    }
+
+    #[test]
+    fn adaptive_eot_fast_tracks_questions_and_protects_trailing_pauses() {
+        let mut q = TurnAssembler::with_adaptive_eot(Duration::from_millis(1_000), true);
+        let t0 = Instant::now();
+        q.on_final("How would you shard a database?", t0);
+        assert_eq!(q.poll(t0 + Duration::from_millis(170)), None);
+        assert_eq!(
+            q.poll(t0 + Duration::from_millis(185)).as_deref(),
+            Some("How would you shard a database?")
+        );
+
+        let mut inc = TurnAssembler::with_adaptive_eot(Duration::from_millis(400), true);
+        inc.on_final("Walk me through that outage because", t0);
+        assert_eq!(inc.poll(t0 + Duration::from_millis(600)), None);
+        assert_eq!(
+            inc.poll(t0 + Duration::from_millis(1_000)).as_deref(),
+            Some("Walk me through that outage because")
+        );
     }
 
     async fn collect_events(
