@@ -85,4 +85,89 @@ describe('Candidate profile Job Description in Settings', () => {
 
     ui.done();
   });
+
+  it('attaches resume documents, manages up to 2 extra docs, and distills brief via AI', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const onSaveProfile = vi.fn();
+    const onParseDocumentFile = vi.fn(async (file: File) => ({
+      fileName: file.name,
+      extension: 'pdf',
+      text: `Parsed content from ${file.name}`,
+      pageCount: 2,
+      wordCount: 4,
+      truncated: false,
+    }));
+    const onDistillProfile = vi.fn(async () => '- Role: Staff Systems Engineer\n- Key metric: 99.99% uptime');
+
+    const instance = mount(SettingsDrawer, {
+      target,
+      props: {
+        settings: structuredClone(defaultSettings),
+        stealth: { captureExcluded: true, nonActivating: true, layeredStripped: true, summary: 'ok' },
+        apiKeysConfigured: {},
+        whisperModels: [],
+        downloadProgress: null,
+        profile: { targetRole: 'Staff Engineer', resumeSummary: '', jobDescription: '' },
+        onSave: vi.fn(),
+        onSaveKey: vi.fn(),
+        onDownloadWhisper: vi.fn(),
+        onSaveProfile,
+        onParseDocumentFile,
+        onDistillProfile,
+        onClose: vi.fn(),
+        onQuit: vi.fn(),
+      },
+    });
+    flushSync();
+
+    const skillsTab = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Skills & Profile')
+    ) as HTMLButtonElement;
+    skillsTab.click();
+    flushSync();
+
+    const fileInput = target.querySelector('input[type="file"][accept*=".pdf"]') as HTMLInputElement;
+    const fakePdf = new File(['%PDF-1.4'], 'cv_v2.pdf', { type: 'application/pdf' });
+    Object.defineProperty(fileInput, 'files', { value: [fakePdf], configurable: true });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(onSaveProfile).toHaveBeenCalledTimes(1);
+    });
+    flushSync();
+
+    expect(onParseDocumentFile).toHaveBeenCalledTimes(1);
+    expect(onSaveProfile.mock.lastCall?.[0]).toMatchObject({
+      resumeFileName: 'cv_v2.pdf',
+      resumeSummary: 'Parsed content from cv_v2.pdf',
+    });
+
+    const addDocBtn = () =>
+      Array.from(target.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('+ Add Document')
+      );
+    addDocBtn()!.click();
+    flushSync();
+    addDocBtn()!.click();
+    flushSync();
+    // Third slot cannot be added once 2 extra docs are present.
+    expect(addDocBtn()).toBeUndefined();
+    expect(target.querySelector('textarea[aria-label="Additional Document 1"]')).not.toBeNull();
+    expect(target.querySelector('textarea[aria-label="Additional Document 2"]')).not.toBeNull();
+
+    const distillBtn = Array.from(target.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Distill Context with AI')
+    ) as HTMLButtonElement;
+    distillBtn.click();
+    await vi.waitFor(() => {
+      expect(onSaveProfile).toHaveBeenCalledTimes(2);
+    });
+    flushSync();
+
+    expect(onDistillProfile).toHaveBeenCalledTimes(1);
+    expect(onSaveProfile.mock.lastCall?.[0].distilledBrief).toContain('99.99% uptime');
+
+    unmount(instance);
+    target.remove();
+  });
 });

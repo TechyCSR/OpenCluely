@@ -916,7 +916,7 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     target.remove();
   });
 
-  it('shows Experimental badges in Skills & Profile and toggles Tap-to-Type snippet checkbox', () => {
+  it('keeps Experimental badge only on Auto-Watch and toggles Tap-to-Type snippet checkbox without badge', () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
 
@@ -955,7 +955,11 @@ describe('Single-session AnswerDeck, Voice Input, Guide & Logs, and Whisper cont
     const expBadges = Array.from(target.querySelectorAll('span')).filter(
       (el) => el.textContent?.trim() === 'Experimental'
     );
-    expect(expBadges.length).toBeGreaterThanOrEqual(2);
+    expect(expBadges).toHaveLength(1);
+    const tapHeading = Array.from(target.querySelectorAll('span')).find(
+      (el) => el.textContent?.trim() === 'Tap-to-Type Mode'
+    );
+    expect(tapHeading?.parentElement?.textContent).not.toContain('Experimental');
 
     unmount(settingsUi);
     target.innerHTML = '';
