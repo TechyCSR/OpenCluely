@@ -1,4 +1,4 @@
-use crate::config::settings::LlmProviderId;
+use crate::config::settings::{LlmProviderId, ResponseSpeedMode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use eventsource_stream::Eventsource;
@@ -13,12 +13,13 @@ pub struct ChatMessage {
     pub text: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct InferenceRequest {
     pub system_prompt: String,
     pub history: Vec<ChatMessage>,
     pub user_prompt: String,
     pub image_jpeg: Option<Vec<u8>>,
+    pub speed_mode: ResponseSpeedMode,
 }
 
 /// The default Custom route URL. It is a placeholder and must never receive prompts.
@@ -155,6 +156,35 @@ pub fn extract_sse_error(event_type: &str, raw_json: &str) -> Option<String> {
     })
 }
 
+pub const CANCELLED_BY_SUPERSEDED: &str = "Cancelled by newer turn";
+
+async fn wait_cancelled(rx: &mut tokio::sync::watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
+async fn await_or_cancel<T, E>(
+    fut: impl std::future::Future<Output = Result<T, E>>,
+    cancel: &mut Option<tokio::sync::watch::Receiver<bool>>,
+    map_err: impl FnOnce(E) -> String,
+) -> Result<T, String> {
+    match cancel.as_mut() {
+        Some(rx) => tokio::select! {
+            biased;
+            _ = wait_cancelled(rx) => Err(CANCELLED_BY_SUPERSEDED.to_string()),
+            res = fut => res.map_err(map_err),
+        },
+        None => fut.await.map_err(map_err),
+    }
+}
+
 pub async fn stream_provider_response<F>(
     client: &reqwest::Client,
     provider: LlmProviderId,
@@ -162,19 +192,113 @@ pub async fn stream_provider_response<F>(
     base_url: Option<&str>,
     api_key: Option<&str>,
     req: &InferenceRequest,
-    mut on_raw_chunk: F,
+    on_raw_chunk: F,
 ) -> Result<(), String>
 where
     F: FnMut(&str),
 {
-    if provider == LlmProviderId::Custom && custom_base_url(base_url).is_none() {
-        return Err(
-            "Custom route has no Base URL. Set your endpoint in Settings -> AI Models.".to_string(),
-        );
-    }
-    let url = endpoint_for_provider(provider, base_url, model);
+    stream_provider_response_cancelable(
+        client,
+        provider,
+        model,
+        base_url,
+        api_key,
+        req,
+        None,
+        on_raw_chunk,
+    )
+    .await
+}
 
-    let response = match provider {
+fn gemini_thinking_config(model: &str, speed: ResponseSpeedMode) -> Option<Value> {
+    if speed == ResponseSpeedMode::Deep {
+        return None;
+    }
+    let lower = model
+        .trim()
+        .trim_start_matches("models/")
+        .to_ascii_lowercase();
+    if lower.starts_with("gemini-3") {
+        let level = if speed == ResponseSpeedMode::Instant && !lower.contains("pro") {
+            "MINIMAL"
+        } else {
+            "LOW"
+        };
+        return Some(json!({ "thinkingLevel": level }));
+    }
+    if lower.starts_with("gemini-2.5") || lower.contains("thinking") {
+        let budget = match (speed, lower.contains("pro")) {
+            (ResponseSpeedMode::Instant, false) => 0,
+            (ResponseSpeedMode::Instant, true) => 128,
+            (ResponseSpeedMode::Balanced, false) => 256,
+            (ResponseSpeedMode::Balanced, true) => 512,
+            (ResponseSpeedMode::Deep, _) => return None,
+        };
+        return Some(json!({ "thinkingBudget": budget }));
+    }
+    None
+}
+
+fn openai_reasoning_effort(model: &str, speed: ResponseSpeedMode) -> Option<&'static str> {
+    if speed == ResponseSpeedMode::Deep {
+        return None;
+    }
+    let lower = model.trim().to_ascii_lowercase();
+    let is_reasoning = lower.starts_with("o1")
+        || lower.starts_with("o3")
+        || lower.starts_with("o4")
+        || (lower.starts_with("gpt-5") && !lower.contains("chat-latest"));
+    if !is_reasoning {
+        return None;
+    }
+    if speed == ResponseSpeedMode::Instant && lower.starts_with("gpt-5") {
+        Some("minimal")
+    } else {
+        Some("low")
+    }
+}
+
+fn groq_reasoning_effort(model: &str, speed: ResponseSpeedMode) -> Option<&'static str> {
+    if speed == ResponseSpeedMode::Deep {
+        return None;
+    }
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.contains("qwen3") {
+        Some(if speed == ResponseSpeedMode::Instant {
+            "none"
+        } else {
+            "low"
+        })
+    } else if lower.contains("gpt-oss")
+        || lower.contains("deepseek-r1")
+        || lower.contains("thinking")
+    {
+        Some("low")
+    } else {
+        None
+    }
+}
+
+fn openrouter_reasoning_config(speed: ResponseSpeedMode) -> Option<Value> {
+    match speed {
+        ResponseSpeedMode::Instant | ResponseSpeedMode::Balanced => {
+            Some(json!({ "effort": "low", "exclude": true }))
+        }
+        ResponseSpeedMode::Deep => None,
+    }
+}
+
+type ProviderHeaders = Vec<(&'static str, String)>;
+type BuiltPayload = (Value, ProviderHeaders);
+
+fn build_provider_payload(
+    provider: LlmProviderId,
+    model: &str,
+    api_key: Option<&str>,
+    req: &InferenceRequest,
+    use_speed_hints: bool,
+) -> Result<BuiltPayload, String> {
+    match provider {
         LlmProviderId::Gemini => {
             let key = api_key.ok_or_else(|| "Missing Gemini API key".to_string())?;
             let mut contents = Vec::new();
@@ -200,19 +324,20 @@ where
             }
             contents.push(json!({ "role": "user", "parts": user_parts }));
 
+            let mut gen_cfg = json!({ "temperature": 0.25 });
+            if use_speed_hints
+                && let Some(thinking) = gemini_thinking_config(model, req.speed_mode)
+                && let Some(obj) = gen_cfg.as_object_mut()
+            {
+                obj.insert("thinkingConfig".to_string(), thinking);
+            }
+
             let payload = json!({
                 "system_instruction": { "parts": [{ "text": req.system_prompt }] },
                 "contents": contents,
-                "generationConfig": { "temperature": 0.25 }
+                "generationConfig": gen_cfg,
             });
-
-            client
-                .post(url)
-                .header("x-goog-api-key", key)
-                .json(&payload)
-                .send()
-                .await
-                .map_err(|e| format!("Gemini connection error: {e}"))?
+            Ok((payload, vec![("x-goog-api-key", key.to_string())]))
         }
         LlmProviderId::Anthropic => {
             let key = api_key.ok_or_else(|| "Missing Anthropic API key".to_string())?;
@@ -233,22 +358,30 @@ where
             };
             messages.push(json!({ "role": "user", "content": user_content }));
 
+            let system_value = if use_speed_hints && !req.system_prompt.trim().is_empty() {
+                json!([{
+                    "type": "text",
+                    "text": req.system_prompt,
+                    "cache_control": { "type": "ephemeral" }
+                }])
+            } else {
+                json!(req.system_prompt)
+            };
+
             let payload = json!({
                 "model": model,
                 "max_tokens": 4096,
                 "stream": true,
-                "system": req.system_prompt,
+                "system": system_value,
                 "messages": messages
             });
-
-            client
-                .post(url)
-                .header("x-api-key", key)
-                .header("anthropic-version", "2023-06-01")
-                .json(&payload)
-                .send()
-                .await
-                .map_err(|e| format!("Anthropic connection error: {e}"))?
+            Ok((
+                payload,
+                vec![
+                    ("x-api-key", key.to_string()),
+                    ("anthropic-version", "2023-06-01".to_string()),
+                ],
+            ))
         }
         LlmProviderId::Groq
         | LlmProviderId::Openrouter
@@ -269,41 +402,147 @@ where
             };
             messages.push(json!({ "role": "user", "content": user_content }));
 
-            let payload = json!({
+            let mut payload = json!({
                 "model": model,
                 "stream": true,
                 "temperature": 0.25,
                 "messages": messages
             });
 
-            let mut builder = client.post(url).json(&payload);
+            if use_speed_hints && let Some(obj) = payload.as_object_mut() {
+                match provider {
+                    LlmProviderId::Openai => {
+                        if let Some(effort) = openai_reasoning_effort(model, req.speed_mode) {
+                            obj.insert("reasoning_effort".to_string(), json!(effort));
+                        }
+                    }
+                    LlmProviderId::Groq => {
+                        if let Some(effort) = groq_reasoning_effort(model, req.speed_mode) {
+                            obj.insert("reasoning_effort".to_string(), json!(effort));
+                        }
+                    }
+                    LlmProviderId::Openrouter => {
+                        if let Some(reasoning) = openrouter_reasoning_config(req.speed_mode) {
+                            obj.insert("reasoning".to_string(), reasoning);
+                        }
+                    }
+                    LlmProviderId::Ollama | LlmProviderId::Custom => {
+                        let lower = model.trim().to_ascii_lowercase();
+                        if (lower.contains("gpt-oss")
+                            || lower.starts_with("o3")
+                            || lower.starts_with("o4")
+                            || lower.starts_with("gpt-5"))
+                            && let Some(effort) = openai_reasoning_effort(model, req.speed_mode)
+                                .or_else(|| groq_reasoning_effort(model, req.speed_mode))
+                        {
+                            obj.insert("reasoning_effort".to_string(), json!(effort));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut headers = Vec::new();
             if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-                builder = builder.bearer_auth(key);
+                headers.push(("Authorization", format!("Bearer {key}")));
             } else if provider != LlmProviderId::Ollama && provider != LlmProviderId::Custom {
                 return Err(format!("Missing API key for `{provider:?}`"));
             }
             if provider == LlmProviderId::Openrouter {
-                builder = builder
-                    .header("HTTP-Referer", "https://github.com/TechyCSR/OpenCluely")
-                    .header("X-Title", "OpenCluely");
+                headers.push((
+                    "HTTP-Referer",
+                    "https://github.com/TechyCSR/OpenCluely".to_string(),
+                ));
+                headers.push(("X-Title", "OpenCluely".to_string()));
             }
-
-            builder
-                .send()
-                .await
-                .map_err(|e| format!("{provider:?} connection error: {e}"))?
+            Ok((payload, headers))
         }
-    };
+    }
+}
 
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
+fn should_retry_without_speed_hints(status: u16, body: &str) -> bool {
+    if !matches!(status, 400 | 422) {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    [
+        "thinking",
+        "reasoning",
+        "cache_control",
+        "unsupported",
+        "unknown",
+        "unrecognized",
+        "invalid",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_provider_response_cancelable<F>(
+    client: &reqwest::Client,
+    provider: LlmProviderId,
+    model: &str,
+    base_url: Option<&str>,
+    api_key: Option<&str>,
+    req: &InferenceRequest,
+    mut cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    mut on_raw_chunk: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str),
+{
+    if provider == LlmProviderId::Custom && custom_base_url(base_url).is_none() {
+        return Err(
+            "Custom route has no Base URL. Set your endpoint in Settings -> AI Models.".to_string(),
+        );
+    }
+    let url = endpoint_for_provider(provider, base_url, model);
+
+    let try_hints: &[bool] =
+        if req.speed_mode == ResponseSpeedMode::Deep && provider != LlmProviderId::Anthropic {
+            &[false]
+        } else {
+            &[true, false]
+        };
+
+    let mut chosen_response = None;
+    for (attempt, &use_hints) in try_hints.iter().enumerate() {
+        let (payload, headers) = build_provider_payload(provider, model, api_key, req, use_hints)?;
+        let mut builder = client.post(&url).json(&payload);
+        for (name, val) in headers {
+            builder = builder.header(name, val);
+        }
+        let resp = await_or_cancel(builder.send(), &mut cancel, |e| {
+            format!("{provider:?} connection error: {e}")
+        })
+        .await?;
+
+        let status = resp.status();
+        if status.is_success() {
+            chosen_response = Some(resp);
+            break;
+        }
+        let body = resp.text().await.unwrap_or_default();
+        if attempt + 1 < try_hints.len() && should_retry_without_speed_hints(status.as_u16(), &body)
+        {
+            tracing::debug!(
+                ?provider,
+                %model,
+                status = status.as_u16(),
+                "Retrying AI request without optimization hints"
+            );
+            continue;
+        }
         let snippet: String = body.chars().take(180).collect();
         let reason = failure_reason(status.as_u16(), &body);
         return Err(format!(
             "{reason} (HTTP {status} from {provider:?}): {snippet}"
         ));
     }
+
+    let response = chosen_response.ok_or_else(|| format!("{provider:?} request failed"))?;
+    let status = response.status();
 
     // A 200 reply that is a web page or has no text must fail. Before, it ended as an empty
     // answer with no error, so the chat showed nothing.
@@ -335,7 +574,16 @@ where
         }
     } else {
         let mut sse = response.bytes_stream().eventsource();
-        while let Some(event_res) = sse.next().await {
+        loop {
+            let next_evt = match cancel.as_mut() {
+                Some(rx) => tokio::select! {
+                    biased;
+                    _ = wait_cancelled(rx) => return Err(CANCELLED_BY_SUPERSEDED.to_string()),
+                    ev = sse.next() => ev,
+                },
+                None => sse.next().await,
+            };
+            let Some(event_res) = next_evt else { break };
             let event = event_res.map_err(|e| format!("SSE stream error: {e}"))?;
             got_text |=
                 handle_stream_event(provider, &event.event, &event.data, &mut on_raw_chunk)?;
@@ -717,6 +965,7 @@ mod tests {
             history: Vec::new(),
             user_prompt: "Explain sharding".into(),
             image_jpeg: None,
+            speed_mode: ResponseSpeedMode::Instant,
         }
     }
 
@@ -946,5 +1195,182 @@ mod tests {
             None
         );
         assert_eq!(answer_from_json("not json"), None);
+    }
+
+    #[test]
+    fn provider_payloads_apply_speed_and_caching_across_all_families() {
+        let req = sample_request();
+        let (gem25, _) = build_provider_payload(
+            LlmProviderId::Gemini,
+            "gemini-2.5-flash",
+            Some("k"),
+            &req,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            gem25["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+            0
+        );
+
+        let (gem25_pro, _) = build_provider_payload(
+            LlmProviderId::Gemini,
+            "gemini-2.5-pro",
+            Some("k"),
+            &req,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            gem25_pro["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+            128
+        );
+
+        let (gem3, _) = build_provider_payload(
+            LlmProviderId::Gemini,
+            "gemini-3-flash-preview",
+            Some("k"),
+            &req,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            gem3["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "MINIMAL"
+        );
+
+        let (gpt5, _) =
+            build_provider_payload(LlmProviderId::Openai, "gpt-5-mini", Some("k"), &req, true)
+                .unwrap();
+        assert_eq!(gpt5["reasoning_effort"], "minimal");
+
+        let (gpt41, _) =
+            build_provider_payload(LlmProviderId::Openai, "gpt-4.1-mini", Some("k"), &req, true)
+                .unwrap();
+        assert!(gpt41.get("reasoning_effort").is_none());
+
+        let (claude, _) = build_provider_payload(
+            LlmProviderId::Anthropic,
+            "claude-sonnet-4-20250514",
+            Some("k"),
+            &req,
+            true,
+        )
+        .unwrap();
+        assert_eq!(claude["system"][0]["cache_control"]["type"], "ephemeral");
+
+        let (groq_qwen, _) =
+            build_provider_payload(LlmProviderId::Groq, "qwen/qwen3-32b", Some("k"), &req, true)
+                .unwrap();
+        assert_eq!(groq_qwen["reasoning_effort"], "none");
+
+        let (openrouter, _) = build_provider_payload(
+            LlmProviderId::Openrouter,
+            "anthropic/claude-sonnet-4",
+            Some("k"),
+            &req,
+            true,
+        )
+        .unwrap();
+        assert_eq!(openrouter["reasoning"]["exclude"], true);
+
+        let deep_req = InferenceRequest {
+            speed_mode: ResponseSpeedMode::Deep,
+            ..req
+        };
+        let (deep_gem, _) = build_provider_payload(
+            LlmProviderId::Gemini,
+            "gemini-2.5-flash",
+            Some("k"),
+            &deep_req,
+            true,
+        )
+        .unwrap();
+        assert!(deep_gem["generationConfig"].get("thinkingConfig").is_none());
+    }
+
+    #[tokio::test]
+    async fn unsupported_speed_hint_http_400_retries_with_plain_payload() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = Arc::clone(&hits);
+
+        tokio::spawn(async move {
+            for idx in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                hits_bg.fetch_add(1, Ordering::SeqCst);
+                let mut req_buf = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    req_buf.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req_buf);
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text[..end]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
+                        if req_buf.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let body = String::from_utf8_lossy(&req_buf);
+                let resp = if idx == 0 {
+                    assert!(body.contains("reasoning_effort"));
+                    let err_json =
+                        r#"{"error":{"message":"Unsupported parameter: reasoning_effort"}}"#;
+                    format!(
+                        "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        err_json.len(),
+                        err_json
+                    )
+                } else {
+                    assert!(!body.contains("reasoning_effort"));
+                    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Fast retry ok\"}}]}\n\ndata: [DONE]\n\n";
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    )
+                };
+                socket.write_all(resp.as_bytes()).await.unwrap();
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let req = InferenceRequest {
+            system_prompt: "Helpful.".into(),
+            history: Vec::new(),
+            user_prompt: "Ping".into(),
+            image_jpeg: None,
+            speed_mode: ResponseSpeedMode::Instant,
+        };
+        let mut out = String::new();
+        stream_provider_response(
+            &reqwest::Client::new(),
+            LlmProviderId::Custom,
+            "o3-mini",
+            Some(&format!("http://{addr}/v1")),
+            None,
+            &req,
+            |chunk| out.push_str(chunk),
+        )
+        .await
+        .expect("retry without unsupported speed hint should succeed");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(out, "Fast retry ok");
     }
 }

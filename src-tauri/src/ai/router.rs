@@ -1,4 +1,6 @@
-use crate::ai::providers::{InferenceRequest, custom_base_url, stream_provider_response};
+use crate::ai::providers::{
+    CANCELLED_BY_SUPERSEDED, InferenceRequest, custom_base_url, stream_provider_response_cancelable,
+};
 use crate::ai::sanitizer::StreamSanitizer;
 use crate::config::secrets::{load_api_key, redact_sensitive_tokens};
 use crate::config::settings::{LlmProviderId, ProviderRoute};
@@ -131,6 +133,21 @@ pub async fn run_with_failover<F>(
     routes: &[ProviderRoute],
     request_id: &str,
     req: &InferenceRequest,
+    emit: F,
+) -> Result<(), String>
+where
+    F: FnMut(StreamDelta),
+{
+    run_with_failover_cancelable(client, routes, request_id, req, None, emit).await
+}
+
+/// Cancelable streaming inference across enabled routes. Cancelled streams do not trigger failover.
+pub async fn run_with_failover_cancelable<F>(
+    client: &reqwest::Client,
+    routes: &[ProviderRoute],
+    request_id: &str,
+    req: &InferenceRequest,
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
     mut emit: F,
 ) -> Result<(), String>
 where
@@ -170,13 +187,14 @@ where
             latency_ms: None,
         });
 
-        let result = stream_provider_response(
+        let result = stream_provider_response_cancelable(
             client,
             route.provider,
             &route.model,
             route.base_url.as_deref(),
             key.as_deref(),
             req,
+            cancel.clone(),
             |raw| {
                 let clean = sanitizer.push(raw);
                 if !clean.is_empty() {
@@ -224,6 +242,9 @@ where
                     ),
                 });
                 return Ok(());
+            }
+            Err(err) if err == CANCELLED_BY_SUPERSEDED => {
+                return Err(err);
             }
             Err(err) => {
                 let safe_err = redact_sensitive_tokens(&err);

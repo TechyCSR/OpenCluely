@@ -90,6 +90,76 @@ pub async fn list_provider_models(
     parse_model_ids(provider, &body)
 }
 
+/// Loads Gemini Live speech-transcription models (`bidiGenerateContent`) from `/v1beta/models`.
+pub async fn list_gemini_live_models(
+    client: &reqwest::Client,
+    api_key: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let key = api_key
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| "No API key: paste a Gemini key or save one first".to_string())?;
+    let res = client
+        .get(GEMINI_MODELS_URL)
+        .header("x-goog-api-key", key)
+        .send()
+        .await
+        .map_err(|e| {
+            redact_sensitive_tokens(&format!("Could not reach {GEMINI_MODELS_URL}: {e}"))
+        })?;
+    let status = res.status();
+    let body = res.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let snippet: String = body.chars().take(160).collect();
+        return Err(redact_sensitive_tokens(&format!(
+            "HTTP {status}: {snippet}"
+        )));
+    }
+    parse_gemini_live_model_ids(&body)
+}
+
+fn modalities_allow(field: Option<&Value>, required: &str) -> bool {
+    match field.and_then(Value::as_array) {
+        Some(list) if !list.is_empty() => list
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(required))),
+        _ => true,
+    }
+}
+
+/// Filters Gemini `/v1beta/models` entries to models usable directly for Live speech transcription.
+pub fn parse_gemini_live_model_ids(body: &str) -> Result<Vec<String>, String> {
+    let json: Value = serde_json::from_str(body)
+        .map_err(|_| "The server answered, but not with a Gemini model list.".to_string())?;
+    let mut ids: Vec<String> = array(&json, "models")
+        .filter(|m| {
+            m["supportedGenerationMethods"]
+                .as_array()
+                .is_some_and(|ms| ms.iter().any(|x| x == "bidiGenerateContent"))
+        })
+        .filter(|m| {
+            modalities_allow(m.get("inputModalities"), "AUDIO")
+                && modalities_allow(m.get("outputModalities"), "TEXT")
+        })
+        .filter_map(|m| m["name"].as_str())
+        .map(|name| name.strip_prefix("models/").unwrap_or(name).to_string())
+        .filter(|id| {
+            let clean = id.trim();
+            if clean.is_empty() {
+                return false;
+            }
+            let lower = clean.to_ascii_lowercase();
+            lower.contains("transcribe")
+                && !lower.contains("tts")
+                && !lower.contains("embed")
+                && !lower.contains("audio-only")
+        })
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
 /// Reads the model ids from a model-list reply: Gemini `models[].name` (only models that can
 /// generate content), Ollama `models[].name`, and the OpenAI-style `data[].id` for the others.
 pub fn parse_model_ids(provider: LlmProviderId, body: &str) -> Result<Vec<String>, String> {
@@ -187,6 +257,20 @@ mod tests {
         assert_eq!(
             parse_model_ids(LlmProviderId::Custom, bare_array).unwrap(),
             vec!["local-model"]
+        );
+    }
+
+    #[test]
+    fn gemini_live_list_keeps_only_live_transcribe_models() {
+        let body = r#"{"models":[
+            {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-3.5-transcribe-live","supportedGenerationMethods":["bidiGenerateContent"],"inputModalities":["AUDIO"],"outputModalities":["TEXT"]},
+            {"name":"models/gemini-live-1","supportedGenerationMethods":["bidiGenerateContent"],"inputModalities":["TEXT","AUDIO"],"outputModalities":["TEXT","AUDIO"]},
+            {"name":"models/gemini-2.5-flash-native-audio-preview-09-2025","supportedGenerationMethods":["bidiGenerateContent"],"inputModalities":["AUDIO"],"outputModalities":["AUDIO"]}
+        ]}"#;
+        assert_eq!(
+            parse_gemini_live_model_ids(body).unwrap(),
+            vec!["gemini-3.5-transcribe-live"]
         );
     }
 

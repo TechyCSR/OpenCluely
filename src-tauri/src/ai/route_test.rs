@@ -49,6 +49,7 @@ pub async fn test_route(
         history: Vec::new(),
         user_prompt: TEST_PROMPT.to_string(),
         image_jpeg: None,
+        ..Default::default()
     };
     let started = Instant::now();
     let mut sanitizer = StreamSanitizer::default();
