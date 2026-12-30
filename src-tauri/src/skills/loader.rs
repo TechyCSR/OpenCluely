@@ -88,7 +88,10 @@ pub fn resolve_system_prompt(
     if let Some(ctx) = resume_context
         && !ctx.trim().is_empty()
     {
-        prompt.push_str("\n\n## Candidate Context (Local Profile)\n");
+        prompt.push_str("\n\n## Candidate Context & Persona Grounding\n");
+        prompt.push_str(
+            "When answering interview, behavioral, system design, or experience questions, speak naturally in first person as the candidate based on the verified profile context below. Anchor answers in real project names, metrics, architecture choices, and Job Description terminology without inventing employers or numbers. If asked about a tool not listed here, answer accurately and bridge naturally from related documented experience.\n\n",
+        );
         prompt.push_str(ctx.trim());
     }
     prompt
