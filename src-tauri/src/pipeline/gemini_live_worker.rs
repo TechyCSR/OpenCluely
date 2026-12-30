@@ -3,6 +3,7 @@
 
 use super::{NEXT_TRANSCRIPT_TURN, TranscriptEventPayload, now_ms, speaker_label};
 use crate::platform::traits::{AudioChunk, AudioSourceKind};
+use crate::stt::deepgram_live::{self, DeepgramEvent, DeepgramInput, DeepgramLiveConfig};
 use crate::stt::gemini_live::{self, GeminiLiveConfig, LiveEvent, LiveInput};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -10,28 +11,51 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-/// Longest wait for the last Gemini Live words after a stop request.
-const GEMINI_LIVE_STOP_WAIT: Duration = Duration::from_secs(5);
+/// Longest wait for the last live words after a stop request.
+const LIVE_STOP_WAIT: Duration = Duration::from_secs(5);
 
-/// Output of the Gemini Live voice worker. The caller maps it to HUD events.
+/// Output of a streaming voice worker. The caller maps it to HUD events.
 #[derive(Debug)]
 pub enum VoiceUpdate {
     Line(TranscriptEventPayload),
+    EagerQuestion(TranscriptEventPayload),
+    TurnResumed(&'static str),
     Error(String),
     Stopped,
 }
 
-type LiveInputs = Vec<(AudioSourceKind, mpsc::UnboundedSender<LiveInput>)>;
+type LiveInputs<I> = Vec<(AudioSourceKind, mpsc::UnboundedSender<I>)>;
 
-/// Session tasks of one worker and the inputs that feed them. A panic stop aborts the worker,
-/// and then the sessions must stop at once. Dropping this aborts the tasks before it closes the
-/// inputs, because a session whose input closes sends its queued audio.
-struct Sessions {
-    tasks: Vec<JoinHandle<()>>,
-    inputs: LiveInputs,
+trait StreamInputMsg: Send + 'static {
+    fn from_audio(samples: Vec<f32>) -> Self;
+    fn finish_msg() -> Self;
 }
 
-impl Drop for Sessions {
+impl StreamInputMsg for LiveInput {
+    fn from_audio(samples: Vec<f32>) -> Self {
+        Self::Audio(samples)
+    }
+    fn finish_msg() -> Self {
+        Self::Finish
+    }
+}
+
+impl StreamInputMsg for DeepgramInput {
+    fn from_audio(samples: Vec<f32>) -> Self {
+        Self::Audio(samples)
+    }
+    fn finish_msg() -> Self {
+        Self::Finish
+    }
+}
+
+/// Session tasks of one worker and the inputs that feed them. Dropping aborts tasks cleanly.
+struct Sessions<I: StreamInputMsg> {
+    tasks: Vec<JoinHandle<()>>,
+    inputs: LiveInputs<I>,
+}
+
+impl<I: StreamInputMsg> Drop for Sessions<I> {
     fn drop(&mut self) {
         for task in &self.tasks {
             task.abort();
@@ -39,36 +63,43 @@ impl Drop for Sessions {
     }
 }
 
-/// Streams each enabled audio source to its own Gemini Live session, so the speaker label stays
-/// correct, and forwards captions and finished turns. A fatal session error (bad key, unknown
-/// model, quota) stops the capture at once, so the microphone does not stay open.
-pub async fn run_gemini_live_worker<E, S>(
-    config: GeminiLiveConfig,
+enum StreamWorkerEvent {
+    Caption(String),
+    EagerQuestion(String),
+    TurnResumed,
+    Final(String),
+    Fatal(String),
+}
+
+async fn run_multi_source_live_worker<I, F, E, S>(
     sources: Vec<AudioSourceKind>,
     mut rx: mpsc::UnboundedReceiver<AudioChunk>,
     mut err_rx: mpsc::UnboundedReceiver<(AudioSourceKind, String)>,
     mut stop_rx: tokio::sync::oneshot::Receiver<()>,
+    spawn_stream: F,
     mut emit: E,
     stop_capture: S,
 ) where
+    I: StreamInputMsg,
+    F: Fn(
+        AudioSourceKind,
+        mpsc::UnboundedReceiver<I>,
+        mpsc::UnboundedSender<(AudioSourceKind, StreamWorkerEvent)>,
+    ) -> JoinHandle<()>,
     E: FnMut(VoiceUpdate) + Send + 'static,
     S: FnOnce() + Send + 'static,
 {
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel::<(AudioSourceKind, LiveEvent)>();
+    let (event_tx, mut event_rx) =
+        mpsc::unbounded_channel::<(AudioSourceKind, StreamWorkerEvent)>();
     let mut sessions = Sessions {
         tasks: Vec::with_capacity(sources.len()),
         inputs: Vec::with_capacity(sources.len()),
     };
     for source in sources {
-        let (input_tx, input_rx) = mpsc::unbounded_channel::<LiveInput>();
-        let events = event_tx.clone();
-        sessions.tasks.push(tokio::spawn(gemini_live::run_stream(
-            config.clone(),
-            input_rx,
-            move |event| {
-                let _ = events.send((source, event));
-            },
-        )));
+        let (input_tx, input_rx) = mpsc::unbounded_channel::<I>();
+        sessions
+            .tasks
+            .push(spawn_stream(source, input_rx, event_tx.clone()));
         sessions.inputs.push((source, input_tx));
     }
     drop(event_tx);
@@ -96,11 +127,11 @@ pub async fn run_gemini_live_worker<E, S>(
                 None => errors_open = false,
             },
             event = event_rx.recv() => match event {
-                Some((_, LiveEvent::Fatal(message))) => {
+                Some((_, StreamWorkerEvent::Fatal(message))) => {
                     fatal = Some(message);
                     break;
                 }
-                Some((source, event)) => emit_live_line(&mut emit, source, event),
+                Some((source, event)) => emit_stream_event(&mut emit, source, event),
                 None => break,
             },
             _ = &mut stop_rx => {
@@ -118,61 +149,149 @@ pub async fn run_gemini_live_worker<E, S>(
         emit(VoiceUpdate::Stopped);
     }
 
-    // Ask each session for its last words, then forward them until the sessions end.
     for (_, input) in inputs.drain(..) {
-        let _ = input.send(LiveInput::Finish);
+        let _ = input.send(I::finish_msg());
     }
-    let deadline = tokio::time::Instant::now() + GEMINI_LIVE_STOP_WAIT;
+    let deadline = tokio::time::Instant::now() + LIVE_STOP_WAIT;
     while let Ok(Some((source, event))) = tokio::time::timeout_at(deadline, event_rx.recv()).await {
         match event {
-            LiveEvent::Fatal(message) => {
-                warn!(error = %message, "Gemini Live session failed while stopping");
+            StreamWorkerEvent::Fatal(message) => {
+                warn!(error = %message, "Live voice session failed while stopping");
             }
-            event => emit_live_line(&mut emit, source, event),
+            event => emit_stream_event(&mut emit, source, event),
         }
     }
-    // A session that is still open after the wait stops here.
     drop(sessions);
 }
 
-fn emit_live_line<E: FnMut(VoiceUpdate)>(emit: &mut E, source: AudioSourceKind, event: LiveEvent) {
-    let (id, text, is_final) = match event {
-        LiveEvent::Caption(text) => {
+/// Streams each enabled audio source to its own Gemini Live session.
+pub async fn run_gemini_live_worker<E, S>(
+    config: GeminiLiveConfig,
+    sources: Vec<AudioSourceKind>,
+    rx: mpsc::UnboundedReceiver<AudioChunk>,
+    err_rx: mpsc::UnboundedReceiver<(AudioSourceKind, String)>,
+    stop_rx: tokio::sync::oneshot::Receiver<()>,
+    emit: E,
+    stop_capture: S,
+) where
+    E: FnMut(VoiceUpdate) + Send + 'static,
+    S: FnOnce() + Send + 'static,
+{
+    run_multi_source_live_worker(
+        sources,
+        rx,
+        err_rx,
+        stop_rx,
+        move |source, input_rx, events| {
+            let cfg = config.clone();
+            tokio::spawn(gemini_live::run_stream(cfg, input_rx, move |ev| {
+                let mapped = match ev {
+                    LiveEvent::Caption(t) => StreamWorkerEvent::Caption(t),
+                    LiveEvent::Final(t) => StreamWorkerEvent::Final(t),
+                    LiveEvent::Fatal(m) => StreamWorkerEvent::Fatal(m),
+                };
+                let _ = events.send((source, mapped));
+            }))
+        },
+        emit,
+        stop_capture,
+    )
+    .await;
+}
+
+/// Streams each enabled audio source to its own Deepgram WebSocket (Flux v2 or Nova-3 v1) session.
+pub async fn run_deepgram_live_worker<E, S>(
+    config: DeepgramLiveConfig,
+    sources: Vec<AudioSourceKind>,
+    rx: mpsc::UnboundedReceiver<AudioChunk>,
+    err_rx: mpsc::UnboundedReceiver<(AudioSourceKind, String)>,
+    stop_rx: tokio::sync::oneshot::Receiver<()>,
+    emit: E,
+    stop_capture: S,
+) where
+    E: FnMut(VoiceUpdate) + Send + 'static,
+    S: FnOnce() + Send + 'static,
+{
+    run_multi_source_live_worker(
+        sources,
+        rx,
+        err_rx,
+        stop_rx,
+        move |source, input_rx, events| {
+            let cfg = config.clone();
+            tokio::spawn(deepgram_live::run_deepgram_stream(
+                cfg,
+                input_rx,
+                move |ev| {
+                    let mapped = match ev {
+                        DeepgramEvent::Caption(t) => StreamWorkerEvent::Caption(t),
+                        DeepgramEvent::EagerTurn(t) => StreamWorkerEvent::EagerQuestion(t),
+                        DeepgramEvent::TurnResumed => StreamWorkerEvent::TurnResumed,
+                        DeepgramEvent::Final(t) => StreamWorkerEvent::Final(t),
+                        DeepgramEvent::Fatal(m) => StreamWorkerEvent::Fatal(m),
+                    };
+                    let _ = events.send((source, mapped));
+                },
+            ))
+        },
+        emit,
+        stop_capture,
+    )
+    .await;
+}
+
+fn emit_stream_event<E: FnMut(VoiceUpdate)>(
+    emit: &mut E,
+    source: AudioSourceKind,
+    event: StreamWorkerEvent,
+) {
+    let speaker = speaker_label(source);
+    let (is_eager, id, text, is_final) = match event {
+        StreamWorkerEvent::Caption(text) => {
             let next = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
-            (
-                format!("live-{}-{next}", speaker_label(source)),
-                text,
-                false,
-            )
+            (false, format!("live-{speaker}-{next}"), text, false)
         }
-        LiveEvent::Final(text) => {
+        StreamWorkerEvent::EagerQuestion(text) => {
+            let next = NEXT_TRANSCRIPT_TURN.load(Ordering::Acquire);
+            (true, format!("live-{speaker}-{next}"), text, false)
+        }
+        StreamWorkerEvent::TurnResumed => {
+            emit(VoiceUpdate::TurnResumed(speaker));
+            return;
+        }
+        StreamWorkerEvent::Final(text) => {
             let seq = NEXT_TRANSCRIPT_TURN.fetch_add(1, Ordering::AcqRel) + 1;
-            (format!("turn-{seq}"), text, true)
+            (false, format!("turn-{seq}"), text, true)
         }
-        LiveEvent::Fatal(_) => return,
+        StreamWorkerEvent::Fatal(_) => return,
     };
     if text.trim().is_empty() {
         return;
     }
-    emit(VoiceUpdate::Line(TranscriptEventPayload {
+    let payload = TranscriptEventPayload {
         id,
-        speaker: speaker_label(source),
+        speaker,
         text,
         is_final,
         timestamp: now_ms(),
-    }));
-}
-
-fn send_live_audio(inputs: &LiveInputs, chunk: AudioChunk) {
-    if let Some((_, input)) = inputs.iter().find(|(source, _)| *source == chunk.source) {
-        let _ = input.send(LiveInput::Audio(chunk.samples));
+    };
+    if is_eager {
+        emit(VoiceUpdate::EagerQuestion(payload));
+    } else {
+        emit(VoiceUpdate::Line(payload));
     }
 }
 
-fn finish_live_input(inputs: &mut LiveInputs, source: AudioSourceKind) {
+fn send_live_audio<I: StreamInputMsg>(inputs: &LiveInputs<I>, chunk: AudioChunk) {
+    if let Some((_, input)) = inputs.iter().find(|(source, _)| *source == chunk.source) {
+        let _ = input.send(I::from_audio(chunk.samples));
+    }
+}
+
+fn finish_live_input<I: StreamInputMsg>(inputs: &mut LiveInputs<I>, source: AudioSourceKind) {
     inputs.retain(|(input_source, input)| {
         if *input_source == source {
-            let _ = input.send(LiveInput::Finish);
+            let _ = input.send(I::finish_msg());
             false
         } else {
             true
