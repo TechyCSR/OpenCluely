@@ -42,6 +42,9 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 whisper-rs = "0.16"
 tauri-plugin-updater = "2"
+pdf_oxide = { version = "0.3.82", default-features = false, features = ["legacy-crypto"] }
+docx-lite = "0.2"
+cfb = "0.17"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.27"
