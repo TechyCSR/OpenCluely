@@ -118,8 +118,8 @@ pub struct WindowCoordinator {
 
 impl WindowCoordinator {
     pub fn snapshot(&self) -> HudVisibilitySnapshot {
-        self.state.lock().map_or_else(
-            |_| HudVisibilitySnapshot {
+        self.state.lock().map_or(
+            HudVisibilitySnapshot {
                 hud_visible: true,
                 answer_open: false,
                 settings_open: false,
