@@ -27,7 +27,7 @@ use crate::platform::macos::stealth::{
 };
 
 pub const ALL_OVERLAY_LABELS: [&str; 5] = ["pill", "answer", "snipper", "settings", "onboarding"];
-pub const PILL_WIDTH_LOGICAL: i32 = 560;
+pub const PILL_WIDTH_LOGICAL: i32 = 604;
 pub const PILL_HEIGHT_COLLAPSED: i32 = 48;
 pub const PILL_HEIGHT_BANNER: i32 = 88;
 pub const PILL_HEIGHT_POPOVER: i32 = 236;

@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod config;
+pub mod documents;
 pub mod logger;
 pub mod pipeline;
 pub mod platform;
@@ -9,13 +10,17 @@ pub mod updater;
 pub mod window_coordinator;
 
 use ai::providers::verify_provider_api_key;
-use ai::router::{StreamDelta, ai_routes_readiness_error};
+use ai::router::{StreamDelta, ai_routes_readiness_error, run_with_failover_cancelable};
 use config::chats::{
     ChatSession, ChatStore, StoredAnswerEntry, load_chats, now_ms, replay_prompt_text, save_chats,
 };
 use config::secrets;
-use config::settings::{AppSettings, LlmProviderId, WhisperModelId, load_settings, save_settings};
+use config::settings::{
+    AppSettings, LlmProviderId, ResponseSpeedMode, WhisperModelId, load_settings, save_settings,
+};
+use documents::ParsedDocument;
 use logger::LogEntry;
+use pipeline::live_dialogue::DialogueTurn;
 use pipeline::{CaptureSummary, PipelineRuntime, PromptRunInput, read_dropped_text_file};
 use platform::traits::{CaptureRect, KeyTyper, StealthConfig, StealthStatus, TyperOptions};
 use serde::Serialize;
@@ -238,6 +243,7 @@ fn reset_settings_to_defaults(
         ..Default::default()
     };
     save_settings(&app, &next)?;
+    state.pipeline.sync_live_flags(&next);
     {
         let mut guard = state
             .settings
@@ -245,6 +251,9 @@ fn reset_settings_to_defaults(
             .map_err(|_| "settings lock poisoned".to_string())?;
         *guard = next.clone();
     }
+    state.pipeline.clear_dialogue();
+    state.pipeline.cancel_active_auto_answer();
+    let _ = app.emit("hud:dialogue-updated", Vec::<DialogueTurn>::new());
     let _ = state
         .coordinator
         .apply_stealth_to_all(&app, &next.stealth)?;
@@ -287,6 +296,10 @@ fn update_settings(
     next: AppSettings,
 ) -> Result<StealthStatus, String> {
     save_settings(&app, &next)?;
+    state.pipeline.sync_live_flags(&next);
+    if !next.live_auto_answer {
+        state.pipeline.cancel_active_auto_answer();
+    }
     let prev = {
         let mut guard = state
             .settings
@@ -375,6 +388,7 @@ fn execute_panic_wipe(app: &AppHandle, state: &AppState) -> Result<HudVisibility
     let _ = state.pipeline.abort_listening();
     stop_auto_watch(app, state);
     state.pipeline.clear_history();
+    let _ = app.emit("hud:dialogue-updated", Vec::<DialogueTurn>::new());
     if let Ok(mut chats) = state.chats.lock() {
         chats.reset_all_sessions();
         let _ = save_chats(app, &chats);
@@ -526,6 +540,7 @@ fn complete_onboarding(
     let mut final_settings = next;
     final_settings.onboarding_completed = true;
     save_settings(&app, &final_settings)?;
+    state.pipeline.sync_live_flags(&final_settings);
     if let Ok(mut guard) = state.settings.lock() {
         *guard = final_settings.clone();
     }
@@ -663,6 +678,121 @@ struct SessionDeltaEvent<'a> {
     delta: &'a StreamDelta,
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn begin_chat_stream_card(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+    request_id: &str,
+    preview_prompt: &str,
+    model_prompt: &str,
+    source: &str,
+    skill_id: &str,
+    ocr_elapsed_ms: Option<u64>,
+    open_if_visible: bool,
+    window_gap_px: u32,
+) -> Result<Vec<ai::providers::ChatMessage>, String> {
+    let history_for_session = if let Ok(mut chats) = state.chats.lock() {
+        let hist = chats.history_messages_for(session_id);
+        chats.upsert_entry_init(
+            session_id,
+            StoredAnswerEntry {
+                id: request_id.to_string(),
+                prompt: preview_prompt.to_string(),
+                model_prompt: model_prompt.to_string(),
+                source: source.to_string(),
+                skill_id: skill_id.to_string(),
+                provider: None,
+                model: None,
+                latency_ms: None,
+                ocr_elapsed_ms,
+                content: String::new(),
+                streaming: true,
+                superseded: false,
+                error: None,
+                created_at: now_ms(),
+            },
+        );
+        let _ = app.emit("hud:chats-updated", &*chats);
+        hist
+    } else {
+        state.pipeline.snapshot_history()
+    };
+
+    if open_if_visible {
+        state
+            .coordinator
+            .open_answer_deck_if_visible(app, window_gap_px)?;
+    } else {
+        let _ = state.coordinator.open_answer_deck(app, window_gap_px);
+    }
+
+    let mut init_payload = serde_json::json!({
+        "sessionId": session_id,
+        "requestId": request_id,
+        "prompt": preview_prompt,
+        "source": source,
+        "skillId": skill_id,
+    });
+    if let Some(ms) = ocr_elapsed_ms {
+        init_payload["ocrElapsedMs"] = serde_json::json!(ms);
+    }
+    let _ = app.emit_to("answer", "hud:answer-init", init_payload);
+    Ok(history_for_session)
+}
+
+pub(crate) fn emit_chat_stream_delta(app: &AppHandle, session_id: &str, delta: &StreamDelta) {
+    let _ = app.emit_to(
+        "answer",
+        "hud:answer-delta",
+        SessionDeltaEvent { session_id, delta },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finalize_chat_stream_card(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+    request_id: &str,
+    provider: Option<String>,
+    model: Option<String>,
+    latency_ms: Option<u64>,
+    content: Option<String>,
+    error: Option<String>,
+) {
+    if let Ok(mut chats) = state.chats.lock() {
+        chats.finalize_entry(
+            session_id, request_id, provider, model, latency_ms, content, error,
+        );
+        let _ = save_chats(app, &chats);
+        sync_active_chat_history(state, &chats);
+        let _ = app.emit("hud:chats-updated", &*chats);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finalize_superseded_chat_stream_card(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+    request_id: &str,
+    provider: Option<String>,
+    model: Option<String>,
+    latency_ms: Option<u64>,
+    content: Option<String>,
+) {
+    if let Ok(mut chats) = state.chats.lock() {
+        chats.mark_superseded(session_id, request_id);
+        chats.finalize_entry(
+            session_id, request_id, provider, model, latency_ms, content, None,
+        );
+        let _ = save_chats(app, &chats);
+        sync_active_chat_history(state, &chats);
+        let _ = app.emit("hud:chats-updated", &*chats);
+    }
+}
+
 fn emit_loading_answer_card(
     app: &AppHandle,
     state: &AppState,
@@ -687,6 +817,7 @@ fn emit_loading_answer_card(
                 ocr_elapsed_ms: None,
                 content: String::new(),
                 streaming: true,
+                superseded: false,
                 error: None,
                 created_at: now_ms(),
             },
@@ -768,52 +899,23 @@ async fn dispatch_answer_prompt(
         .map_err(|_| "profile lock poisoned".to_string())?
         .clone();
 
-    let history_for_session = if let Ok(mut chats) = state.chats.lock() {
-        let hist = chats.history_messages_for(&req.session_id);
-        chats.upsert_entry_init(
-            &req.session_id,
-            StoredAnswerEntry {
-                id: req.request_id.clone(),
-                prompt: req.preview_prompt.clone(),
-                // Follow-ups replay this, not the short preview (and never an empty message).
-                model_prompt: replay_prompt_text(&req.prompt, req.image_jpeg.is_some()),
-                source: req.source.clone(),
-                skill_id: settings.active_skill.clone(),
-                provider: None,
-                model: None,
-                latency_ms: None,
-                ocr_elapsed_ms: req.ocr_elapsed_ms,
-                content: String::new(),
-                streaming: true,
-                error: None,
-                created_at: now_ms(),
-            },
-        );
-        let _ = app.emit("hud:chats-updated", &*chats);
-        hist
-    } else {
-        state.pipeline.snapshot_history()
-    };
+    let history_for_session = begin_chat_stream_card(
+        app,
+        state,
+        &req.session_id,
+        &req.request_id,
+        &req.preview_prompt,
+        &replay_prompt_text(&req.prompt, req.image_jpeg.is_some()),
+        &req.source,
+        &settings.active_skill,
+        req.ocr_elapsed_ms,
+        true,
+        settings.window_gap_px,
+    )?;
 
     if state.panic_generation.load(Ordering::Acquire) != start_panic_gen {
         return Err("Cancelled by panic wipe".to_string());
     }
-    // Auto-Watch ticks and answers that finish capture after a Hide must not show the deck.
-    state
-        .coordinator
-        .open_answer_deck_if_visible(app, settings.window_gap_px)?;
-
-    let mut init_payload = serde_json::json!({
-        "sessionId": req.session_id,
-        "requestId": req.request_id,
-        "prompt": req.preview_prompt,
-        "source": req.source,
-        "skillId": settings.active_skill,
-    });
-    if let Some(ms) = req.ocr_elapsed_ms {
-        init_payload["ocrElapsedMs"] = serde_json::json!(ms);
-    }
-    let _ = app.emit_to("answer", "hud:answer-init", init_payload);
 
     let target_session_id = req.session_id.clone();
     let request_id_copy = req.request_id.clone();
@@ -861,14 +963,7 @@ async fn dispatch_answer_prompt(
                 {
                     partial_answer.push_str(text);
                 }
-                let _ = app.emit_to(
-                    "answer",
-                    "hud:answer-delta",
-                    SessionDeltaEvent {
-                        session_id: &target_session_id,
-                        delta: &delta,
-                    },
-                );
+                emit_chat_stream_delta(app, &target_session_id, &delta);
             },
         )
         .await;
@@ -886,20 +981,17 @@ async fn dispatch_answer_prompt(
         ),
     };
 
-    if let Ok(mut chats) = state.chats.lock() {
-        chats.finalize_entry(
-            &target_session_id,
-            &request_id_copy,
-            last_provider,
-            last_model,
-            last_latency,
-            final_content,
-            final_error,
-        );
-        let _ = save_chats(app, &chats);
-        sync_active_chat_history(state, &chats);
-        let _ = app.emit("hud:chats-updated", &*chats);
-    }
+    finalize_chat_stream_card(
+        app,
+        state,
+        &target_session_id,
+        &request_id_copy,
+        last_provider,
+        last_model,
+        last_latency,
+        final_content,
+        final_error,
+    );
 
     stream_res.map(|_| ())
 }
@@ -1135,6 +1227,16 @@ fn read_dropped_text(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn parse_dropped_document(path: String) -> Result<ParsedDocument, String> {
+    documents::parse_document_path(&PathBuf::from(path))
+}
+
+#[tauri::command]
+fn parse_document_bytes(file_name: String, bytes: Vec<u8>) -> Result<ParsedDocument, String> {
+    documents::parse_document_bytes(&file_name, &bytes)
+}
+
+#[tauri::command]
 fn list_whisper_models(state: State<AppState>) -> Vec<WhisperModelSpec> {
     state.pipeline.whisper.list_models()
 }
@@ -1351,6 +1453,63 @@ async fn list_provider_models(
 }
 
 #[tauri::command]
+async fn list_gemini_live_models(
+    state: State<'_, AppState>,
+    api_key: Option<String>,
+) -> Result<Vec<String>, String> {
+    let key = api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| secrets::load_api_key("gemini"));
+    ai::model_list::list_gemini_live_models(&state.pipeline.http_client, key.as_deref()).await
+}
+
+#[tauri::command]
+fn set_live_auto_answer(
+    app: AppHandle,
+    state: State<AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    let current = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?
+        .clone();
+
+    if enabled && let Some(err) = ai_routes_readiness_error(&current.routes) {
+        return Err(err);
+    }
+
+    let updated = {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        guard.live_auto_answer = enabled;
+        guard.clone()
+    };
+    save_settings(&app, &updated)?;
+    state.pipeline.sync_live_flags(&updated);
+    if !enabled {
+        state.pipeline.cancel_active_auto_answer();
+    }
+    let _ = app.emit("hud:settings-updated", &updated);
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn get_live_dialogue(state: State<AppState>) -> Vec<DialogueTurn> {
+    state.pipeline.snapshot_dialogue()
+}
+
+#[tauri::command]
+fn clear_live_dialogue(app: AppHandle, state: State<AppState>) {
+    state.pipeline.clear_dialogue();
+    state.pipeline.cancel_active_auto_answer();
+    let _ = app.emit("hud:dialogue-updated", Vec::<DialogueTurn>::new());
+}
+
+#[tauri::command]
 fn get_candidate_profile(state: State<AppState>) -> CandidateProfile {
     state.profile.lock().map(|p| p.clone()).unwrap_or_default()
 }
@@ -1363,9 +1522,79 @@ fn save_candidate_profile(
 ) -> Result<(), String> {
     save_profile(&app, &profile)?;
     if let Ok(mut guard) = state.profile.lock() {
-        *guard = profile;
+        *guard = profile.clone();
     }
+    let _ = app.emit("hud:profile-updated", &profile);
     Ok(())
+}
+
+#[tauri::command]
+async fn distill_candidate_profile(
+    state: State<'_, AppState>,
+    profile: CandidateProfile,
+) -> Result<String, String> {
+    let raw_input = profile.to_distiller_input();
+    if raw_input.trim().is_empty() {
+        return Err(
+            "Add your Target Role, Resume, Job Description, or attached documents before generating a context brief."
+                .to_string(),
+        );
+    }
+    let settings = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?
+        .clone();
+    if let Some(err) = ai_routes_readiness_error(&settings.routes) {
+        return Err(err);
+    }
+    let req = ai::providers::InferenceRequest {
+        system_prompt: "You distill a candidate's resume, role, job description, and project documents into a dense, ultra-scannable factual brief for real-time interview answering.\n\
+            Rules:\n\
+            - Output concise Markdown bullets under clear headings: Role Fit, Key Projects & Metrics, Core Stack Matching JD, Behavioral Story Hooks.\n\
+            - Keep exact project names, numbers, latency/scale figures, and ownership verbs.\n\
+            - Stay under 450 words so every live answer keeps sub-second latency.\n\
+            - Never invent companies, numbers, or technologies absent from the input."
+            .to_string(),
+        history: Vec::new(),
+        user_prompt: format!("Distill this candidate profile into a compact factual brief:\n\n{raw_input}"),
+        image_jpeg: None,
+        speed_mode: ResponseSpeedMode::Instant,
+    };
+    let req_id = format!("distill-{}", now_ms());
+    let mut distilled = String::new();
+    let mut stream_err = None;
+    run_with_failover_cancelable(
+        &state.pipeline.stream_client,
+        &settings.routes,
+        &req_id,
+        &req,
+        None,
+        |delta| match delta.kind {
+            "chunk" => {
+                if let Some(text) = delta.text {
+                    distilled.push_str(&text);
+                }
+            }
+            "error" => {
+                if let Some(err) = delta.error {
+                    stream_err = Some(err);
+                }
+            }
+            _ => {}
+        },
+    )
+    .await?;
+    if let Some(err) = stream_err
+        && distilled.trim().is_empty()
+    {
+        return Err(err);
+    }
+    let clean = distilled.trim().to_string();
+    if clean.is_empty() {
+        return Err("AI returned an empty context brief".to_string());
+    }
+    Ok(clean)
 }
 
 #[tauri::command]
@@ -1886,6 +2115,7 @@ pub fn run() {
             }
 
             let pipeline = Arc::new(PipelineRuntime::new(models_dir));
+            pipeline.sync_live_flags(&loaded);
             pipeline.set_history(chats.active_history_messages());
             app.manage(AppState {
                 settings: Mutex::new(loaded),
@@ -1967,6 +2197,9 @@ pub fn run() {
             complete_onboarding,
             start_listening,
             stop_listening,
+            set_live_auto_answer,
+            get_live_dialogue,
+            clear_live_dialogue,
             create_chat_session,
             select_chat_session,
             delete_chat_session,
@@ -1975,6 +2208,8 @@ pub fn run() {
             ask_ai_prompt,
             solve_dropped_file,
             read_dropped_text,
+            parse_dropped_document,
+            parse_document_bytes,
             list_whisper_models,
             download_whisper_model,
             pause_whisper_download,
@@ -1988,7 +2223,9 @@ pub fn run() {
             test_ai_route,
             get_candidate_profile,
             save_candidate_profile,
+            distill_candidate_profile,
             list_provider_models,
+            list_gemini_live_models,
             save_skill_prompt,
             auto_type_text,
             start_tap_type,
