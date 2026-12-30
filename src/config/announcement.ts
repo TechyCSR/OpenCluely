@@ -18,6 +18,6 @@ export const ANNOUNCEMENT_CONFIG: AnnouncementConfig = {
   speedSeconds: 24,
   items: [
     'macOS V2 is now live (Apple Silicon & Intel)',
-    'Download v2.1.0 for Windows & macOS ->',
+    'Download v2.2.0 for Windows & macOS ->',
   ],
 };

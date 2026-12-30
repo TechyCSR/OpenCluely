@@ -8,23 +8,23 @@ const latestPosts = allPublishedPosts.slice(0, 6);
 const morePosts = allPublishedPosts.slice(6);
 
 const FALLBACK_RELEASE = {
-  tag_name: 'v2.1.0',
-  published_at: '2026-12-21T06:30:00Z',
+  tag_name: 'v2.2.0',
+  published_at: '2026-12-30T07:13:58Z',
   assets: [
     {
-      name: 'OpenCluely_2.1.0_x64-setup.exe',
-      size: 6291456,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0/OpenCluely_2.1.0_x64-setup.exe',
+      name: 'OpenCluely_2.2.0_x64-setup.exe',
+      size: 11035403,
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.2.0/OpenCluely_2.2.0_x64-setup.exe',
     },
     {
-      name: 'OpenCluely_2.1.0_aarch64.dmg',
-      size: 8300000,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0/OpenCluely_2.1.0_aarch64.dmg',
+      name: 'OpenCluely_2.2.0_aarch64.dmg',
+      size: 13473550,
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.2.0/OpenCluely_2.2.0_aarch64.dmg',
     },
     {
-      name: 'OpenCluely_2.1.0_x64.dmg',
-      size: 8500000,
-      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.1.0/OpenCluely_2.1.0_x64.dmg',
+      name: 'OpenCluely_2.2.0_x64.dmg',
+      size: 14360024,
+      browser_download_url: 'https://github.com/TechyCSR/OpenCluely/releases/download/v2.2.0/OpenCluely_2.2.0_x64.dmg',
     },
   ],
 };
@@ -53,8 +53,8 @@ async function loadInitialRelease() {
 }
 
 const initialRelease = await loadInitialRelease();
-const initialVer = (initialRelease.tag_name || 'v2.0.4').replace(/^v/i, '');
-const initialDate = (initialRelease.published_at || '2026-12-09').slice(0, 10);
+const initialVer = (initialRelease.tag_name || 'v2.2.0').replace(/^v/i, '');
+const initialDate = (initialRelease.published_at || '2026-12-30').slice(0, 10);
 
 const jsonLd = [
   {
@@ -289,7 +289,7 @@ const jsonLd = [
       <div class="sec-head reveal">
         <span class="eyebrow">Why V2 hits different</span>
         <h2>Screen-share invisible AI overlay, rebuilt in Rust</h2>
-        <p>Your lightweight invisible AI desktop copilot rebuilt from scratch, ~6 MB on Windows and ~8 MB on macOS with zero Electron bloat.</p>
+        <p>Your lightweight invisible AI desktop copilot rebuilt from scratch, ~11 MB on Windows and ~13 MB on macOS with zero Electron bloat.</p>
       </div>
       <div class="grid-3">
         <article class="card spotlight reveal">
@@ -859,7 +859,7 @@ npx tauri build --bundles nsis</code></pre>
         verWrap.innerHTML = '';
         var tag = el('span', 'tag');
         tag.appendChild(el('span', 'dot'));
-        tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.1.0') + ' '));
+        tag.appendChild(document.createTextNode(' ' + (rel.tag_name || 'v2.2.0') + ' '));
         if (rel.published_at) tag.appendChild(el('span', 'when', '· released ' + fmtAgo(rel.published_at)));
         verWrap.appendChild(tag);
         verWrap.classList.remove('hidden');
