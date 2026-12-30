@@ -6,6 +6,7 @@
     Cpu,
     Download,
     Eye,
+    FileText,
     Info,
     Keyboard,
     Mic,
@@ -18,6 +19,7 @@
     Sparkles,
     Star,
     Trash2,
+    Upload,
     X,
   } from 'lucide-svelte';
   import { version as packageVersion } from '../../package.json';
@@ -34,12 +36,15 @@
   import type {
     AppSettings,
     AppUpdateState,
+    AttachedDocument,
     CandidateProfile,
     GitHubRepoStats,
     LlmProviderId,
     LogEntry,
     ModelDownloadProgress,
+    ParsedDocument,
     ProviderRoute,
+    ResponseSpeedMode,
     RouteTestReport,
     StealthStatus,
     WhisperModelId,
@@ -75,6 +80,7 @@
     onCancelUpdate?: () => void;
     /** Model ids that the provider lists; throws with the reason on failure. */
     onListModels?: (provider: LlmProviderId, key?: string, baseUrl?: string) => Promise<string[]>;
+    onListLiveModels?: (apiKey?: string) => Promise<string[]>;
     onRefreshLogs?: () => void;
     onClearLogs?: () => void;
     onCopyText?: (text: string) => void;
@@ -82,6 +88,8 @@
     /** Sends one short prompt through a route; throws with the reason on failure. */
     onTestRoute?: (route: ProviderRoute, key?: string) => Promise<RouteTestReport>;
     onSaveProfile: (profile: CandidateProfile) => void;
+    onParseDocumentFile?: (file: File) => Promise<ParsedDocument>;
+    onDistillProfile?: (profile: CandidateProfile) => Promise<string>;
     onResetDefaults?: () => void;
     onRestartOnboarding?: () => void;
     onClose: () => void;
@@ -116,12 +124,15 @@
     onInstallUpdate,
     onCancelUpdate,
     onListModels,
+    onListLiveModels,
     onRefreshLogs,
     onClearLogs,
     onCopyText,
     onOpenUrl,
     onTestRoute,
     onSaveProfile,
+    onParseDocumentFile,
+    onDistillProfile,
     onResetDefaults,
     onRestartOnboarding,
     onClose,
@@ -149,7 +160,11 @@
   }
   let profileDraft = $state<CandidateProfile>(untrack(() => clonePlain(profile)));
   let profileStatus = $state<string | null>(null);
+  let profileStatusError = $state(false);
   let profileStatusTimer: ReturnType<typeof setTimeout> | null = null;
+  let distillingProfile = $state(false);
+  let resumeFileInput = $state<HTMLInputElement | null>(null);
+  let extraFileInputs = $state<Record<number, HTMLInputElement | null>>({});
   let keyInputs = $state<Record<string, string>>({});
   let keyStatus = $state<string | null>(null);
   let keyStatusError = $state(false);
@@ -198,6 +213,122 @@
       profileDraft = clonePlain(profile);
     }
   });
+
+  function setProfileNotice(msg: string, isError = false) {
+    profileStatusError = isError;
+    profileStatus = msg;
+    if (profileStatusTimer) clearTimeout(profileStatusTimer);
+    profileStatusTimer = setTimeout(() => {
+      profileStatus = null;
+    }, 4000);
+  }
+
+  async function parseAttachedFile(file: File): Promise<ParsedDocument> {
+    if (file.size > 20 * 1024 * 1024) {
+      throw new Error(`File \`${file.name}\` exceeds 20 MB limit`);
+    }
+    if (onParseDocumentFile) {
+      return onParseDocumentFile(file);
+    }
+    const text = await file.text();
+    const trimmed = text.trim();
+    const words = trimmed ? trimmed.split(/\s+/).length : 0;
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? 'txt';
+    return {
+      fileName: file.name,
+      extension: ext,
+      text: trimmed,
+      wordCount: words,
+      truncated: false,
+    };
+  }
+
+  async function handleResumeFilePick(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const parsed = await parseAttachedFile(file);
+      const next: CandidateProfile = {
+        ...clonePlain(profileDraft),
+        resumeSummary: parsed.text,
+        resumeFileName: parsed.fileName,
+      };
+      profileDraft = next;
+      onSaveProfile(next);
+      setProfileNotice(`Attached ${parsed.fileName} (${parsed.wordCount} words)`);
+    } catch (err) {
+      setProfileNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  function addExtraDocSlot() {
+    const existing = clonePlain(profileDraft.extraDocs ?? []);
+    if (existing.length >= 2) return;
+    existing.push({
+      id: `doc-${Date.now()}-${existing.length + 1}`,
+      label: existing.length === 0 ? 'Project / Role Context' : 'Additional Reference',
+      fileName: '',
+      content: '',
+    });
+    profileDraft = { ...clonePlain(profileDraft), extraDocs: existing };
+  }
+
+  function removeExtraDocSlot(idx: number) {
+    const nextDocs = clonePlain(profileDraft.extraDocs ?? []).filter((_, i) => i !== idx);
+    const next: CandidateProfile = { ...clonePlain(profileDraft), extraDocs: nextDocs };
+    profileDraft = next;
+    onSaveProfile(next);
+  }
+
+  async function handleExtraDocFilePick(idx: number, e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const parsed = await parseAttachedFile(file);
+      const docs = clonePlain(profileDraft.extraDocs ?? []);
+      const baseDoc: AttachedDocument = docs[idx] ?? {
+        id: `doc-${Date.now()}-${idx + 1}`,
+        label: parsed.fileName.replace(/\.[^.]+$/, ''),
+        fileName: parsed.fileName,
+        content: parsed.text,
+      };
+      docs[idx] = {
+        ...baseDoc,
+        label: baseDoc.label.trim() || parsed.fileName.replace(/\.[^.]+$/, ''),
+        fileName: parsed.fileName,
+        content: parsed.text,
+      };
+      const next: CandidateProfile = { ...clonePlain(profileDraft), extraDocs: docs };
+      profileDraft = next;
+      onSaveProfile(next);
+      setProfileNotice(`Attached ${parsed.fileName} (${parsed.wordCount} words)`);
+    } catch (err) {
+      setProfileNotice(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  async function handleDistillProfile() {
+    if (!onDistillProfile) return;
+    distillingProfile = true;
+    try {
+      const brief = await onDistillProfile(clonePlain(profileDraft));
+      const next: CandidateProfile = {
+        ...clonePlain(profileDraft),
+        distilledBrief: brief,
+      };
+      profileDraft = next;
+      onSaveProfile(next);
+      setProfileNotice('Generated & saved AI context brief');
+    } catch (err) {
+      setProfileNotice(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      distillingProfile = false;
+    }
+  }
 
   function saveKeyInput(provider: string, label: string) {
     const raw = (keyInputs[provider] ?? '').trim();
@@ -463,6 +594,40 @@
     <div class="flex-1 overflow-y-auto hud-scroll p-4 space-y-4 text-xs">
       {#if activeTab === 'models'}
         <div class="space-y-2.5">
+          <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.04] p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <div class="font-medium text-emerald-200">Response Speed &amp; Reasoning</div>
+                <div class="text-[11px] text-slate-400">Applies across Gemini 2.5/3, OpenAI o-series/GPT-5, Groq, Anthropic, &amp; OpenRouter</div>
+              </div>
+              <div class="inline-flex rounded-lg border border-white/10 bg-black/35 p-0.5 shrink-0">
+                {#each [
+                  { id: 'instant', label: 'Instant' },
+                  { id: 'balanced', label: 'Balanced' },
+                  { id: 'deep', label: 'Deep' },
+                ] as mode (mode.id)}
+                  <button
+                    type="button"
+                    aria-pressed={draft.responseSpeed === mode.id}
+                    onclick={() => {
+                      const next = clonePlain(draft);
+                      next.responseSpeed = mode.id as ResponseSpeedMode;
+                      commit(next);
+                    }}
+                    class="rounded-md px-2.5 py-1 text-[10px] font-medium transition-colors cursor-pointer {draft.responseSpeed === mode.id
+                      ? 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/35'
+                      : 'text-slate-400 hover:text-slate-200'}"
+                  >
+                    {mode.label}
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <p class="text-[10px] text-slate-400">
+              Balanced uses light reasoning for crisp, reliable answers; Instant minimizes thinking budgets &amp; fires early live drafts; Deep unlocks full reasoning.
+            </p>
+          </div>
+
           <div class="flex items-center justify-between gap-2">
             <p class="text-[11px] text-slate-400">
               Enable ordered fallback providers. Keys save directly into {osLabels.credStore}.
@@ -643,7 +808,7 @@
                 options={[
                   { id: 'local_whisper', label: 'Offline Voice (No API Key)' },
                   { id: 'groq_whisper', label: 'Groq Cloud Voice' },
-                  { id: 'deepgram', label: 'Deepgram Nova-3' },
+                  { id: 'deepgram', label: 'Deepgram Streaming (Flux / Nova-3)' },
                   { id: 'azure_rest', label: 'Azure Speech' },
                   { id: 'gemini_live', label: 'Gemini Live (Real-Time)' },
                 ]}
@@ -737,9 +902,9 @@
               </div>
               <input
                 type="range"
-                min="700"
+                min="300"
                 max="3200"
-                step="100"
+                step="50"
                 value={draft.vadSilenceMs}
                 oninput={(e) => {
                   draft.vadSilenceMs = Number(e.currentTarget.value);
@@ -843,23 +1008,80 @@
                   {apiKeysConfigured.gemini ? 'Gemini Key Stored' : 'Gemini Key Needed (AI Models tab)'}
                 </span>
               </div>
-              <input
-                type="text"
-                aria-label="Gemini Live Model"
+              <ModelPicker
                 value={draft.geminiLiveModel}
-                onchange={(e) => {
+                providerName="Gemini Live Transcribe"
+                inputAriaLabel="Gemini Live Model"
+                placeholder="gemini-3.5-transcribe-live"
+                emptyText="No live transcription models listed for this Gemini key."
+                listSource={`${apiKeysConfigured.gemini}|${(keyInputs.gemini ?? '').trim()}`}
+                loadModels={onListLiveModels
+                  ? () => onListLiveModels((keyInputs.gemini ?? '').trim() || undefined)
+                  : undefined}
+                onChange={(model) => {
                   const next = clonePlain(draft);
-                  next.geminiLiveModel = e.currentTarget.value.trim();
+                  next.geminiLiveModel = model;
                   commit(next);
                 }}
-                placeholder="gemini-3.5-transcribe-live"
-                class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-mono text-slate-200 outline-none focus:border-emerald-400/50"
               />
               <p class="text-[10px] text-slate-400">
-                Your mic and the speaker audio each get their own live session, so captions keep the right speaker. Sessions renew by themselves before Google's 10-minute limit.
+                Your mic and the speaker audio each get their own live transcribe session, so captions keep the right speaker. Sessions renew automatically before Google's 10-minute limit.
               </p>
             </div>
           {/if}
+
+          <div class="pt-2 border-t border-white/10 space-y-2.5">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-medium text-emerald-200">Auto-Answer &amp; Live Dialogue</span>
+              <span class="text-[10px] text-slate-400">Hands-free live answers</span>
+            </div>
+
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-1.5 font-medium">
+                  <span>Auto-Answer Spoken Questions</span>
+                  <button type="button" onclick={() => toggleInfo('liveAutoAnswer')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                    <Info class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div class="text-[11px] text-slate-400">Automatically answer genuine interviewer questions on Speaker audio</div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Auto-Answer Spoken Questions"
+                checked={draft.liveAutoAnswer}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.liveAutoAnswer = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+            {#if openInfoKey === 'liveAutoAnswer'}
+              <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
+                Works across Offline Whisper, Groq, Deepgram, Azure, and Gemini Live. Ignores greetings or filler ("okay", "sounds good"), cancels older streams if interrupted, and keeps both speakers in rolling dialogue context.
+              </p>
+            {/if}
+
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="font-medium">Speakable Teleprompter Style</div>
+                <div class="text-[11px] text-slate-400">Start live answers with one natural first-person spoken opener + crisp bullets</div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Speakable Teleprompter Style"
+                checked={draft.liveTeleprompterStyle}
+                onchange={(e) => {
+                  const next = clonePlain(draft);
+                  next.liveTeleprompterStyle = e.currentTarget.checked;
+                  commit(next);
+                }}
+                class="accent-emerald-400 cursor-pointer"
+              />
+            </div>
+          </div>
 
           <div class="pt-2 border-t border-white/10 space-y-2">
             <div class="flex items-center gap-1.5 font-medium">
@@ -1187,9 +1409,6 @@
               <div>
                 <div class="flex items-center gap-1.5 font-medium">
                   <span>Tap-to-Type Mode</span>
-                  <span class="rounded bg-amber-500/20 border border-amber-400/30 px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider text-amber-200">
-                    Experimental
-                  </span>
                   <button type="button" onclick={() => toggleInfo('tapType')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="How Tap-to-Type actually works">
                     <Info class="w-3.5 h-3.5" />
                   </button>
@@ -1214,17 +1433,59 @@
             {/if}
           </div>
 
-          <div class="pt-3 border-t border-white/10 space-y-2">
-            <div class="flex items-center gap-1.5 font-medium">
-              <span>Your Resume & Role Context (Optional)</span>
-              <button type="button" onclick={() => toggleInfo('profile')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
-                <Info class="w-3.5 h-3.5" />
-              </button>
+          <div class="pt-3 border-t border-white/10 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 font-medium">
+                <span>Your Resume &amp; Role Context (Optional)</span>
+                <button type="button" onclick={() => toggleInfo('profile')} class="text-slate-400 hover:text-emerald-300 cursor-pointer" title="What does this do?">
+                  <Info class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <input
+                  bind:this={resumeFileInput}
+                  type="file"
+                  accept=".pdf,.docx,.doc,.txt,.md,.markdown"
+                  onchange={handleResumeFilePick}
+                  class="hidden"
+                />
+                <button
+                  type="button"
+                  onclick={() => resumeFileInput?.click()}
+                  class="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-emerald-500/20 px-2.5 py-1 text-[10px] font-medium text-emerald-200 cursor-pointer"
+                >
+                  <Upload class="w-3 h-3" /> Attach Resume (PDF/DOCX/DOC)
+                </button>
+              </div>
             </div>
             {#if openInfoKey === 'profile'}
               <p class="text-[10px] text-emerald-200/90 bg-emerald-500/10 rounded-lg px-2.5 py-1.5">
-                Saved only on your PC so AI can tailor interview/meeting replies to your background. You can also drop a .txt/.md resume file here.
+                Saved locally on your PC so AI answers naturally in first person using your real projects, metrics, and role terminology. Supports attaching or dropping PDF, DOCX, legacy DOC, TXT, and Markdown files.
               </p>
+            {/if}
+            {#if profileDraft.resumeFileName}
+              <div class="flex items-center justify-between rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] text-emerald-200">
+                <span class="inline-flex items-center gap-1.5 truncate">
+                  <FileText class="w-3 h-3 shrink-0" />
+                  <span class="truncate">{profileDraft.resumeFileName}</span>
+                </span>
+                <button
+                  type="button"
+                  onclick={() => {
+                    const next: CandidateProfile = {
+                      ...clonePlain(profileDraft),
+                      resumeFileName: '',
+                      resumeSummary: '',
+                    };
+                    profileDraft = next;
+                    onSaveProfile(next);
+                  }}
+                  class="text-slate-300 hover:text-rose-200 ml-2 cursor-pointer"
+                  title="Clear attached resume"
+                >
+                  <X class="w-3 h-3" />
+                </button>
+              </div>
             {/if}
             <input
               type="text"
@@ -1237,7 +1498,7 @@
               rows="3"
               aria-label="Resume Summary"
               bind:value={profileDraft.resumeSummary}
-              placeholder="Paste key resume highlights / projects (stored strictly locally)..."
+              placeholder="Attach PDF/DOC/DOCX above or paste key resume highlights / project details..."
               class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none"
             ></textarea>
             <textarea
@@ -1247,23 +1508,118 @@
               placeholder="Paste target job description / requirements (stored strictly locally)..."
               class="w-full rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50 resize-none"
             ></textarea>
-            <div class="flex items-center gap-3">
+
+            <!-- Up to 2 Additional Context Documents (Full JD, Project Architecture, Company Notes) -->
+            <div class="pt-1 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-medium text-slate-300">Additional Context Documents (Up to 2)</span>
+                {#if (profileDraft.extraDocs?.length ?? 0) < 2}
+                  <button
+                    type="button"
+                    onclick={addExtraDocSlot}
+                    class="rounded-lg bg-white/10 hover:bg-cyan-500/20 px-2 py-0.5 text-[10px] font-medium text-cyan-200 cursor-pointer"
+                  >
+                    + Add Document
+                  </button>
+                {/if}
+              </div>
+              {#each profileDraft.extraDocs ?? [] as doc, docIdx (doc.id)}
+                <div class="rounded-lg border border-white/10 bg-black/25 p-2.5 space-y-1.5">
+                  <div class="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      aria-label={`Additional Document ${docIdx + 1} Label`}
+                      bind:value={doc.label}
+                      placeholder="Label (e.g. Full JD or Project Architecture)"
+                      class="flex-1 rounded border border-white/10 bg-black/40 px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-emerald-400/50"
+                    />
+                    <input
+                      bind:this={extraFileInputs[docIdx]}
+                      type="file"
+                      accept=".pdf,.docx,.doc,.txt,.md,.markdown"
+                      onchange={(e) => void handleExtraDocFilePick(docIdx, e)}
+                      class="hidden"
+                    />
+                    <button
+                      type="button"
+                      onclick={() => extraFileInputs[docIdx]?.click()}
+                      class="inline-flex items-center gap-1 rounded bg-white/10 hover:bg-emerald-500/20 px-2 py-1 text-[10px] text-emerald-200 cursor-pointer"
+                    >
+                      <Upload class="w-3 h-3" /> File
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => removeExtraDocSlot(docIdx)}
+                      class="rounded p-1 text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                      title="Remove document"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {#if doc.fileName}
+                    <div class="text-[10px] text-cyan-300/90 font-mono truncate">Attached: {doc.fileName}</div>
+                  {/if}
+                  <textarea
+                    rows="2"
+                    aria-label={`Additional Document ${docIdx + 1}`}
+                    bind:value={doc.content}
+                    placeholder="Attached document text or extra notes for AI..."
+                    class="w-full rounded border border-white/10 bg-black/40 px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-emerald-400/50 resize-none"
+                  ></textarea>
+                </div>
+              {/each}
+            </div>
+
+            {#if profileDraft.distilledBrief}
+              <div class="rounded-lg border border-emerald-400/25 bg-emerald-500/[0.06] p-2.5 space-y-1">
+                <div class="flex items-center justify-between text-[10px]">
+                  <span class="font-medium text-emerald-200">AI Context Brief (Injected First for Fast Grounding)</span>
+                  <button
+                    type="button"
+                    onclick={() => {
+                      const next: CandidateProfile = { ...clonePlain(profileDraft), distilledBrief: '' };
+                      profileDraft = next;
+                      onSaveProfile(next);
+                    }}
+                    class="text-slate-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    Clear Brief
+                  </button>
+                </div>
+                <textarea
+                  rows="3"
+                  aria-label="Distilled Context Brief"
+                  bind:value={profileDraft.distilledBrief}
+                  class="w-full rounded border border-white/10 bg-black/40 px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-emerald-400/50 resize-none"
+                ></textarea>
+              </div>
+            {/if}
+
+            <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onclick={() => {
                   onSaveProfile(clonePlain(profileDraft));
-                  profileStatus = 'Saved profile locally';
-                  if (profileStatusTimer) clearTimeout(profileStatusTimer);
-                  profileStatusTimer = setTimeout(() => {
-                    profileStatus = null;
-                  }, 3000);
+                  setProfileNotice('Saved profile locally');
                 }}
                 class="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 px-3 py-1 text-[11px] font-medium text-emerald-200 cursor-pointer"
               >
                 Save Local Profile
               </button>
+              {#if onDistillProfile}
+                <button
+                  type="button"
+                  disabled={distillingProfile}
+                  onclick={() => void handleDistillProfile()}
+                  class="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 disabled:opacity-45 px-2.5 py-1 text-[11px] font-medium text-cyan-200 cursor-pointer"
+                  title="Creates a concise grounded fact sheet from your resume, JD, and extra docs for faster live answers"
+                >
+                  <Sparkles class="w-3 h-3" />
+                  <span>{distillingProfile ? 'Distilling...' : 'Distill Context with AI'}</span>
+                </button>
+              {/if}
               {#if profileStatus}
-                <span class="text-[11px] text-emerald-300">{profileStatus}</span>
+                <span class="text-[11px] {profileStatusError ? 'text-rose-300' : 'text-emerald-300'}">{profileStatus}</span>
               {/if}
             </div>
           </div>

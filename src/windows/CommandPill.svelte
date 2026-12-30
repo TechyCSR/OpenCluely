@@ -38,6 +38,7 @@
     onSnip: () => void;
     onToggleMic: () => void;
     onCycleAudioMode: (mode: AudioSourceMode) => void;
+    onToggleAutoAnswer?: (enabled: boolean) => void;
     onSelectSkill: (skillId: string) => void;
     onSelectLanguage: (langId: string) => void;
     onToggleAnswer: () => void;
@@ -65,6 +66,7 @@
     onSnip,
     onToggleMic,
     onCycleAudioMode,
+    onToggleAutoAnswer,
     onSelectSkill,
     onSelectLanguage,
     onToggleAnswer,
@@ -265,6 +267,25 @@
             ? 'SYS'
             : 'MIC'}
       </button>
+
+      {#if onToggleAutoAnswer}
+        <button
+          type="button"
+          aria-pressed={settings.liveAutoAnswer}
+          onclick={() => {
+            collapseAllMenus();
+            onToggleAutoAnswer(!settings.liveAutoAnswer);
+          }}
+          class="rounded px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider transition-colors cursor-pointer {settings.liveAutoAnswer
+            ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/35'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-white/10'}"
+          title={settings.liveAutoAnswer
+            ? 'Auto-Answer ON: spoken interviewer questions answer live (click to pause)'
+            : 'Auto-Answer OFF: click to auto-answer spoken interviewer questions'}
+        >
+          AUTO
+        </button>
+      {/if}
     </div>
 
     <div class="h-4 w-px bg-white/10 shrink-0"></div>

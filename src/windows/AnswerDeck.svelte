@@ -10,6 +10,7 @@
     GripHorizontal,
     Keyboard,
     Loader2,
+    MessageSquare,
     Mic,
     MicOff,
     PanelRightClose,
@@ -22,13 +23,21 @@
     Square,
     Trash2,
     X,
+    Zap,
   } from 'lucide-svelte';
   import { handleDragRegionMouseDown } from '../lib/drag';
   import { getOsLabels } from '../lib/platform';
   import { renderAssistantMarkdown } from '../lib/markdown';
   import { errorNeedsSettingsAction } from '../lib/readiness';
   import { stripReasoningTags } from '../lib/sanitizer';
-  import type { AnswerEntry, AppSettings, ChatSession, TranscriptLine, TyperStatusPayload } from '../lib/types';
+  import type {
+    AnswerEntry,
+    AppSettings,
+    ChatSession,
+    DialogueTurn,
+    TranscriptLine,
+    TyperStatusPayload,
+  } from '../lib/types';
 
   interface Props {
     platformOs?: string;
@@ -38,6 +47,7 @@
     entries: AnswerEntry[];
     activeIndex: number;
     liveTranscript: TranscriptLine | null;
+    dialogue?: DialogueTurn[];
     listening?: boolean;
     voiceBlockedReason?: string | null;
     aiBlockedReason?: string | null;
@@ -54,6 +64,9 @@
     onSubmitFollowUp: (prompt: string) => void;
     onSolveTranscript: (text: string) => void;
     onToggleMic?: () => void;
+    onToggleAutoAnswer?: (enabled: boolean) => void;
+    onClearTranscript?: () => void;
+    onClearDialogue?: () => void;
     onOpenSettings?: () => void;
     onOpenUrl?: (url: string) => void;
     onCopyText: (text: string) => void;
@@ -75,6 +88,7 @@
     entries,
     activeIndex,
     liveTranscript,
+    dialogue = [],
     listening = false,
     voiceBlockedReason = null,
     aiBlockedReason = null,
@@ -91,6 +105,9 @@
     onSubmitFollowUp,
     onSolveTranscript,
     onToggleMic,
+    onToggleAutoAnswer,
+    onClearTranscript,
+    onClearDialogue,
     onOpenSettings,
     onOpenUrl,
     onCopyText,
@@ -108,14 +125,18 @@
   let copiedFeedback = $state(false);
   let sidebarCopied = $state(false);
   let showCodeSidebar = $state(true);
+  let showTranscriptPanel = $state(false);
   let selectedSnippetIndex = $state(0);
   let tapSnippetKey = $state<string | null>(null);
   let followUpInput = $state<HTMLInputElement | null>(null);
   let scrollContainer = $state<HTMLDivElement | null>(null);
-  let lastDictatedId = '';
   let lastSnippetCount = 0;
   let lastFocusTick = 0;
   let lastPanicTick = 0;
+  const renderedEntryCache = new Map<
+    string,
+    { content: string; strip: boolean; cleanedText: string; rendered: ReturnType<typeof renderAssistantMarkdown> }
+  >();
 
   const effectiveSessions = $derived(
     sessions.length > 0
@@ -129,18 +150,40 @@
   const activeChat = $derived(effectiveSessions[activeSessionIndex] ?? effectiveSessions[0]);
 
   const latestEntry = $derived(entries[activeIndex] ?? entries[entries.length - 1] ?? null);
-  const renderedEntries = $derived(
-    entries.map((entry) => {
+  const renderedEntries = $derived.by(() => {
+    if (entries.length === 0 || renderedEntryCache.size > 120) {
+      renderedEntryCache.clear();
+    }
+    return entries.map((entry) => {
+      if (!entry.streaming) {
+        const cached = renderedEntryCache.get(entry.id);
+        if (cached && cached.content === entry.content && cached.strip === showCodeSidebar) {
+          return {
+            entry,
+            cleanedText: cached.cleanedText,
+            rendered: cached.rendered,
+          };
+        }
+      }
       const cleanedText = stripReasoningTags(entry.content);
+      const rendered = renderAssistantMarkdown(cleanedText, {
+        stripCodeBlocksToSidebar: showCodeSidebar,
+      });
+      if (!entry.streaming) {
+        renderedEntryCache.set(entry.id, {
+          content: entry.content,
+          strip: showCodeSidebar,
+          cleanedText,
+          rendered,
+        });
+      }
       return {
         entry,
         cleanedText,
-        rendered: renderAssistantMarkdown(cleanedText, {
-          stripCodeBlocksToSidebar: showCodeSidebar,
-        }),
+        rendered,
       };
-    })
-  );
+    });
+  });
   const latestRendered = $derived(renderedEntries[renderedEntries.length - 1] ?? null);
 
   const allCodeSnippets = $derived.by(() => {
@@ -210,17 +253,6 @@
       ? ''
       : `background: rgba(11, 13, 18, ${Math.max(0.35, Math.min(0.98, settings.stealth.opacity)).toFixed(2)});`
   );
-
-  // Append finalized microphone speech into the chat input box for effortless voice follow-ups.
-  $effect(() => {
-    const line = liveTranscript;
-    if (!line || !line.isFinal || line.speaker !== 'you') return;
-    if (line.id === lastDictatedId) return;
-    lastDictatedId = line.id;
-    const spoken = line.text.trim();
-    if (!spoken) return;
-    followUp = followUp.trim() ? `${followUp.trim()} ${spoken}` : spoken;
-  });
 
   // Auto-scroll conversation thread as answers arrive or stream.
   $effect(() => {
@@ -300,6 +332,8 @@
         return 'Screen';
       case 'voice':
         return 'Voice';
+      case 'live_auto':
+        return 'Auto';
       default:
         return 'Chat';
     }
@@ -378,6 +412,37 @@
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
+        {#if onToggleAutoAnswer}
+          <button
+            type="button"
+            aria-pressed={settings.liveAutoAnswer}
+            onclick={() => onToggleAutoAnswer(!settings.liveAutoAnswer)}
+            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-mono uppercase transition-colors cursor-pointer {settings.liveAutoAnswer
+              ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/35'
+              : 'bg-white/[0.06] text-slate-300 hover:text-white'}"
+            title={settings.liveAutoAnswer
+              ? 'Auto-Answer ON: spoken interviewer questions answer live'
+              : 'Auto-Answer OFF: toggle live interviewer auto-answers'}
+          >
+            <Zap class="w-3 h-3" />
+            <span>Auto</span>
+          </button>
+        {/if}
+
+        {#if dialogue.length > 0 || listening}
+          <button
+            type="button"
+            onclick={() => (showTranscriptPanel = !showTranscriptPanel)}
+            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer {showTranscriptPanel
+              ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
+              : 'bg-white/[0.06] text-slate-300 hover:text-white'}"
+            title="Show or hide live 2-speaker conversation transcript"
+          >
+            <MessageSquare class="w-3 h-3" />
+            <span>Transcript{dialogue.length > 0 ? ` (${dialogue.length})` : ''}</span>
+          </button>
+        {/if}
+
         {#if allCodeSnippets.length > 0}
           <button
             type="button"
@@ -569,7 +634,7 @@
       <div class="px-3 py-1.5 border-b border-white/10 bg-cyan-950/30 text-[11px] flex items-center justify-between gap-2 shrink-0">
         <div class="flex items-center gap-2 min-w-0">
           <span class="font-mono uppercase text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 shrink-0 {listening ? 'led-pulse' : ''}">
-            {liveTranscript ? (liveTranscript.speaker === 'you' ? 'You' : 'Speaker') : `Mic · ${settings.audioSourceMode.toUpperCase()}`}
+            {liveTranscript ? (liveTranscript.speaker === 'you' ? 'You' : 'Interviewer') : `Mic · ${settings.audioSourceMode.toUpperCase()}`}
           </span>
           <!-- A live caption keeps its newest words visible: the RTL box cuts the start, <bdi> keeps the text LTR. -->
           <span
@@ -580,19 +645,75 @@
             <bdi>{liveTranscript ? liveTranscript.text : 'Listening for speech... speak or play system audio.'}</bdi>
           </span>
         </div>
-        {#if liveTranscript?.isFinal && liveTranscript.text.trim()}
-          <button
-            type="button"
-            aria-disabled={Boolean(aiBlockedReason)}
-            onclick={() => onSolveTranscript(liveTranscript.text)}
-            class="shrink-0 rounded px-2 py-0.5 text-[10px] font-medium {aiBlockedReason
-              ? 'bg-rose-500/20 text-rose-200 opacity-65 cursor-not-allowed'
-              : 'bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 cursor-pointer'}"
-            title={aiBlockedReason ?? 'Send transcript to AI'}
-          >
-            Answer
-          </button>
-        {/if}
+        <div class="flex items-center gap-1 shrink-0">
+          {#if liveTranscript?.isFinal && liveTranscript.text.trim()}
+            <button
+              type="button"
+              aria-disabled={Boolean(aiBlockedReason)}
+              onclick={() => onSolveTranscript(liveTranscript.text)}
+              class="shrink-0 rounded px-2 py-0.5 text-[10px] font-medium {aiBlockedReason
+                ? 'bg-rose-500/20 text-rose-200 opacity-65 cursor-not-allowed'
+                : 'bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 cursor-pointer'}"
+              title={aiBlockedReason ?? 'Send transcript to AI'}
+            >
+              Answer
+            </button>
+          {/if}
+          {#if liveTranscript?.text.trim() || dialogue.length > 0}
+            <button
+              type="button"
+              aria-label="Clear recorded text"
+              onclick={() => {
+                onClearTranscript?.();
+                onClearDialogue?.();
+              }}
+              class="inline-flex items-center gap-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] text-slate-300 bg-white/10 hover:bg-rose-500/25 hover:text-rose-100 cursor-pointer transition-colors"
+              title="Clear recorded caption text and conversation context"
+            >
+              <X class="w-3 h-3" />
+              <span>Clear</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    <!-- Expandable 2-Speaker Live Dialogue Transcript -->
+    {#if showTranscriptPanel && dialogue.length > 0}
+      <div class="px-3 py-2 border-b border-white/10 bg-black/35 max-h-[148px] overflow-y-auto hud-scroll space-y-1.5 shrink-0">
+        <div class="flex items-center justify-between text-[10px] text-slate-400">
+          <span class="font-mono uppercase tracking-wider">Live Dialogue ({dialogue.length})</span>
+          {#if onClearDialogue}
+            <button
+              type="button"
+              onclick={onClearDialogue}
+              class="hover:text-rose-300 transition-colors cursor-pointer"
+            >
+              Clear
+            </button>
+          {/if}
+        </div>
+        {#each dialogue as turn (turn.id)}
+          <div class="flex items-start justify-between gap-2 text-[11px] leading-snug">
+            <div class="min-w-0">
+              <span class="inline-block font-mono uppercase text-[9px] px-1 py-0.5 rounded mr-1.5 {turn.speaker === 'you'
+                ? 'bg-emerald-500/20 text-emerald-200'
+                : 'bg-cyan-500/20 text-cyan-200'}">
+                {turn.speaker === 'you' ? 'You' : 'Interviewer'}
+              </span>
+              <span class="text-slate-200">{turn.text}</span>
+            </div>
+            {#if turn.speaker === 'interviewer'}
+              <button
+                type="button"
+                onclick={() => onSolveTranscript(turn.text)}
+                class="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium bg-white/10 hover:bg-cyan-500/25 text-cyan-200 cursor-pointer"
+              >
+                Ask AI
+              </button>
+            {/if}
+          </div>
+        {/each}
       </div>
     {/if}
 
@@ -786,7 +907,7 @@
             ? voiceBlockedReason
             : listening
               ? `Stop voice listening (${getOsLabels(platformOs).micKey})`
-              : `Voice input into chat (${getOsLabels(platformOs).micKey})`}
+              : `Voice input for AI dialogue context (${getOsLabels(platformOs).micKey})`}
         >
           {#if listening}
             <Mic class="w-3.5 h-3.5 text-cyan-300" />
@@ -806,8 +927,8 @@
           placeholder={aiBlockedReason
             ? 'AI API key not set. Configure in Settings...'
             : listening
-              ? 'Listening... speak or type follow-up in this session...'
-              : 'Ask follow-up in same session (text or mic)...'}
+              ? 'Listening (speech saved to AI context)... type manual question here...'
+              : 'Ask follow-up in this session (type here)...'}
           class="flex-1 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 outline-none select-text"
         />
 
